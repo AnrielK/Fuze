@@ -111,7 +111,7 @@ struct ArtHeader<Extra: View>: View {
             .frame(height: height)
             // Jen obrázek: text níže jede normálně se stránkou.
             .visualEffect { content, proxy in
-                content.stretchy(proxy, height: height, scale: stretchy && !compactMotion, parallax: false)
+                content.stretchy(proxy, height: height, scale: stretchy && !compactMotion, parallax: stretchy)
             }
             // Maska je až za posunem, takže přechod do pozadí zůstává vždy u spodního okraje
             // a nevznikne ostrá hrana. Sahá vysoko nad obrázek, aby při zvětšení nic neořízla.
@@ -205,8 +205,12 @@ extension VisualEffect {
     /// Zvětšení při přetažení nahoře a paralaxa při posunu, podle polohy ve ScrollView.
     func stretchy(_ proxy: GeometryProxy, height: CGFloat, scale: Bool, parallax: Bool) -> some VisualEffect {
         let y = proxy.frame(in: .scrollView(axis: .vertical)).minY
+        // Stažení dolů: zvětšení od spodního okraje, aby nahoře nevzniklo prázdné místo.
+        // Posun nahoru: obrázek se postupně přibližuje.
+        let pull = scale && y > 0 ? 1 + y / height : 1
+        let zoom = parallax && y < 0 ? 1 + min(-y, height) / height * 0.5 : 1
         return self
-            .scaleEffect(scale && y > 0 ? 1 + y / height : 1, anchor: .bottom)
-            .offset(y: 0)
+            .scaleEffect(pull, anchor: .bottom)
+            .scaleEffect(zoom, anchor: .center)
     }
 }
