@@ -184,6 +184,20 @@ final class PiPController: NSObject {
     @ObservationIgnored private var videoAspect: CGFloat = 16 / 9
     /// Skryje obraz v přehrávači, aby pod PiP nezůstal zamrzlý poslední snímek.
     @ObservationIgnored var setInlineHidden: ((Bool) -> Void)?
+    @ObservationIgnored private var waitingForMetal = false
+
+    /// Metal má zase obraz, náhled z PiP se může schovat.
+    func outputRestored() {
+        guard waitingForMetal, !isActive else { return }
+        waitingForMetal = false
+        Task {
+            // Krátká rezerva, než se první snímek opravdu objeví na displeji.
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !isActive else { return }
+            layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
+            layer.isHidden = true
+        }
+    }
 
     /// Systém bere velikost PiP okna i animaci z rámu vrstvy, proto má přesně poměr stran videa.
     func setVideoSize(width: Int, height: Int) {
@@ -244,6 +258,7 @@ final class PiPController: NSObject {
         isActive = true
         isStarting = true
         restoring = false
+        waitingForMetal = false
         layoutLayer()
         renderer.resetFrameCount()
         renderer.setEnabled(true)
@@ -304,13 +319,15 @@ final class PiPController: NSObject {
                     break
                 }
             }
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(for: .milliseconds(50))
             guard let self, !self.isActive else { return }
+            // Poslední snímek z PiP zůstane vidět, dokud Metal nevykreslí nový obraz.
             self.renderer.setEnabled(false)
-            self.player?.setOutput(software: false)
-            self.layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
-            self.layer.isHidden = true
+            self.waitingForMetal = true
             self.setInlineHidden?(false)
+            self.player?.setOutput(software: false)
+            try? await Task.sleep(for: .seconds(5))
+            self.outputRestored()
         }
     }
 }

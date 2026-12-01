@@ -76,6 +76,8 @@ final class MPVPlayer {
         case .loaded: isLoaded = true
         case .ended: hasEnded = true
         case .failed(let message): error = message
+        case .restarted:
+            pip.outputRestored()
         case .video(let width, let height, let gamma):
             isHDR = ["pq", "hlg"].contains(gamma)
             if !aspectNudged { videoSize = (width, height) }

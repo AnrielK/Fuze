@@ -20,6 +20,8 @@ enum PlayerEvent {
     case failed(String)
     /// Rozměry obrazu a přenosová funkce (pq / hlg znamená HDR).
     case video(width: Int, height: Int, gamma: String)
+    /// Po přeskoku nebo obnově obrazu je k dispozici nový snímek.
+    case restarted
 }
 
 /// Kam mpv kreslí: Metal (běžné přehrávání, HDR) nebo do paměti pro obraz v obraze.
@@ -150,6 +152,8 @@ final class MPVCore {
                 return
             case MPV_EVENT_FILE_LOADED:
                 send(.loaded)
+            case MPV_EVENT_PLAYBACK_RESTART:
+                send(.restarted)
             case MPV_EVENT_END_FILE:
                 guard let data = event.data else { break }
                 let end = data.assumingMemoryBound(to: mpv_event_end_file.self).pointee
