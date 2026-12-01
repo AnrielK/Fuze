@@ -3,3 +3,6 @@ build/
 *.ipa
 .DS_Store
 Fuze/Info.plist
+Config/Local.xcconfig
+DerivedData/
+xcuserdata/

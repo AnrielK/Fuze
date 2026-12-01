@@ -23,8 +23,25 @@ Vlastní implementace; neobsahuje kód ani grafiku jiné aplikace.
 - torrentové zdroje (pouze `infoHash`) se nezobrazují
 
 ## Build
-GitHub Actions (`Build unsigned IPA`) vytvoří artefakt `Fuze-unsigned-ipa`.
 
-Lokálně na Macu: `brew install xcodegen && xcodegen generate && open Fuze.xcodeproj`
+### GitHub Actions
+Workflow `Build unsigned IPA` vytvoří artefakt `Fuze-unsigned-ipa` (nepodepsaná IPA k vlastnímu podepsání).
 
-This product uses the TMDB API but is not endorsed or certified by TMDB.
+### Mac a Xcode
+Potřebuješ Mac s Xcode 26 nebo novějším a [Homebrew](https://brew.sh).
+
+```bash
+git clone https://github.com/AnrielK/Fuze.git
+cd Fuze
+./scripts/mac-setup.sh
+```
+
+Skript nainstaluje XcodeGen, vytvoří `Config/Local.xcconfig`, vygeneruje `Fuze.xcodeproj` a otevře ho.
+
+1. Do `Config/Local.xcconfig` doplň `DEVELOPMENT_TEAM` (Team ID z Xcode → Settings → Accounts) a vlastní `PRODUCT_BUNDLE_IDENTIFIER`. S bezplatným Apple ID musí být bundle ID unikátní.
+2. Spusť znovu `xcodegen generate` (nebo `./scripts/mac-setup.sh`), aby se nastavení načetlo.
+3. V Xcode vyber iPhone (připojený kabelem, nebo simulátor) a dej Run (⌘R). Při prvním otevření Xcode stáhne balíček MPVKit, chvíli to trvá.
+4. Na iPhonu povol vývojářský režim (Nastavení → Soukromí a zabezpečení → Režim pro vývojáře) a důvěřuj svému certifikátu (Nastavení → Obecné → Správa VPN a zařízení).
+
+Projekt `Fuze.xcodeproj` se generuje z `project.yml` a necommituje se. Po přidání nebo přejmenování souborů spusť `xcodegen generate`.
+S bezplatným Apple ID platí podpis 7 dní, pak appku z Xcode nainstaluj znovu.

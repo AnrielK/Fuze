@@ -17,6 +17,9 @@ targets:
     type: application
     platform: iOS
     sources: [Fuze]
+    configFiles:
+      Debug: Config/Base.xcconfig
+      Release: Config/Base.xcconfig
     dependencies:
       - package: MPVKit
         product: MPVKit
@@ -43,5 +46,4 @@ targets:
         NSLocalNetworkUsageDescription: Fuze se připojuje k addonům v místní síti.
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.anrielk.fuze
         TARGETED_DEVICE_FAMILY: "1,2"

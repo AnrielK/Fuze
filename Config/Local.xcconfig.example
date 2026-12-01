@@ -1,0 +1,7 @@
+// Zkopíruj jako Config/Local.xcconfig a vyplň.
+// Team ID najdeš v Xcode → Settings → Accounts, nebo na developer.apple.com → Membership.
+DEVELOPMENT_TEAM = XXXXXXXXXX
+CODE_SIGN_STYLE = Automatic
+
+// S bezplatným Apple ID musí být bundle ID unikátní, např. s tvým jménem.
+PRODUCT_BUNDLE_IDENTIFIER = com.tvojejmeno.fuze
