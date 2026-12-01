@@ -411,12 +411,6 @@ struct HeroCarousel: View {
             let art = await ArtCache.art(items[page].preview, store: store, tmdb: tmdb.client)
             if !Task.isCancelled { ambient.url = art.backdrop ?? art.image }
         }
-        // Automatické listování; ruční posun odpočet restartuje.
-        .task(id: page) {
-            try? await Task.sleep(for: .seconds(8))
-            guard !Task.isCancelled, items.count > 1 else { return }
-            withAnimation { page = (page + 1) % items.count }
-        }
     }
 }
 

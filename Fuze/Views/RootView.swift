@@ -6,6 +6,7 @@ struct RootView: View {
     @State private var selection = Section.home
     @State private var previous = Section.home
     @State private var searching = false
+    @Environment(Ambient.self) private var ambient
 
     var body: some View {
         TabView(selection: $selection) {
@@ -30,7 +31,8 @@ struct RootView: View {
                 .presentationBackground {
                     ZStack {
                         Rectangle().fill(.ultraThinMaterial)
-                        Color(white: 0.12).opacity(0.35)
+                        AmbientBackground(url: ambient.url, strength: 0.45, base: .clear)
+                        Color.black.opacity(0.2)
                     }
                     .ignoresSafeArea()
                 }

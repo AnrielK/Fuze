@@ -52,6 +52,8 @@ struct SearchView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            // Navigace jinak kreslí vlastní neprůhledné pozadí přes pozadí okna.
+            .containerBackground(.clear, for: .navigation)
             .navigationTitle("Hledat")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

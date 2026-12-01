@@ -108,16 +108,19 @@ struct ArtHeader<Extra: View>: View {
                 LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: UnitPoint(x: 0.5, y: 0.45), endPoint: .bottom)
             }
             .frame(height: height)
-            .mask {
-                LinearGradient(stops: [.init(color: .black, location: 0),
-                                       .init(color: .black, location: 0.55),
-                                       .init(color: .black.opacity(0.6), location: 0.78),
-                                       .init(color: .clear, location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-            }
             // Jen obrázek: text níže jede normálně se stránkou.
             .visualEffect { content, proxy in
                 content.stretchy(proxy, height: height, scale: stretchy && !compactMotion, parallax: stretchy)
+            }
+            // Maska je až za posunem, takže přechod do pozadí zůstává vždy u spodního okraje
+            // a nevznikne ostrá hrana. Sahá vysoko nad obrázek, aby při zvětšení nic neořízla.
+            .mask(alignment: .bottom) {
+                LinearGradient(stops: [.init(color: .black, location: 0),
+                                       .init(color: .black, location: 0.85),
+                                       .init(color: .black.opacity(0.6), location: 0.927),
+                                       .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: height * 3)
             }
             VStack(spacing: 10) {
                 if let logo = art.logo {
