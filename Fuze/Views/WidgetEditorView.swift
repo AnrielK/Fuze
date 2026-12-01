@@ -9,6 +9,7 @@ enum EditorRoute: Hashable {
 }
 
 struct WidgetEditorView: View {
+    @Environment(Ambient.self) private var ambient
     @Environment(AddonStore.self) private var store
     @Environment(WidgetStore.self) private var widgets
     @Environment(\.dismiss) private var dismiss
@@ -67,7 +68,7 @@ struct WidgetEditorView: View {
                 }
                 .padding()
             }
-            .background(Color.fuzeBackground)
+            .containerBackground(.clear, for: .navigation)
             .navigationTitle("Tvoje widgety")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -88,8 +89,12 @@ struct WidgetEditorView: View {
                     withAnimation { widgets.edit(store.addons) { $0.removeAll() } }
                 }
             }
-            .sheet(isPresented: $exporting) { ExportWidgetsView() }
-            .sheet(isPresented: $importing) { ImportWidgetsView() }
+            .sheet(isPresented: $exporting) {
+                ExportWidgetsView().presentationBackground { GlassSheetBackground(url: ambient.url) }
+            }
+            .sheet(isPresented: $importing) {
+                ImportWidgetsView().presentationBackground { GlassSheetBackground(url: ambient.url) }
+            }
         }
     }
 
@@ -145,7 +150,7 @@ private struct ChooseStyleView: View {
         // Náhledy používají první katalog, aby bylo vidět, jak bude styl vypadat s opravdovými plakáty.
         let sample = HomeRow.all(store.addons).first?.source ?? .watchlist
         WidgetData(source: sample, content: list)
-            .background(Color.fuzeBackground)
+            .containerBackground(.clear, for: .navigation)
             .navigationTitle("Vyber styl")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -225,7 +230,7 @@ private struct ChooseSourceView: View {
             }
             .padding()
         }
-        .background(Color.fuzeBackground)
+        .containerBackground(.clear, for: .navigation)
         .navigationTitle("Zdroj obsahu")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -287,7 +292,7 @@ private struct NewWidgetView: View {
             }
             .padding()
         }
-        .background(Color.fuzeBackground)
+        .containerBackground(.clear, for: .navigation)
         .navigationTitle("Nový widget")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -440,7 +445,7 @@ private struct ExportWidgetsView: View {
                 }
                 .padding()
             }
-            .background(Color.fuzeBackground)
+            .containerBackground(.clear, for: .navigation)
             .navigationTitle("Export widgetů")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -522,7 +527,7 @@ private struct ImportWidgetsView: View {
                 }
                 .padding()
             }
-            .background(Color.fuzeBackground)
+            .containerBackground(.clear, for: .navigation)
             .navigationTitle("Import widgetů")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -728,7 +733,7 @@ private struct WidgetSettingsView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(Color.fuzeBackground)
+        .containerBackground(.clear, for: .navigation)
         .navigationTitle("Upravit widget")
         .navigationBarTitleDisplayMode(.inline)
     }

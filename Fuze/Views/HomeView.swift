@@ -47,7 +47,11 @@ struct HomeView: View {
                 .accessibilityLabel("Profil a úpravy")
             }
             .toolbar(.hidden, for: .navigationBar)
-            .fullScreenCover(isPresented: $editing) { WidgetEditorView() }
+            .sheet(isPresented: $editing) {
+                WidgetEditorView()
+                    .presentationDetents([.large])
+                    .presentationBackground { GlassSheetBackground(url: ambient.url) }
+            }
             .fuzeDestinations()
         }
     }

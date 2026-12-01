@@ -76,36 +76,165 @@ struct CatalogRow: View {
 }
 
 /// Celý katalog v mřížce, další stránky se načítají při posunu.
+/// Celý katalog v mřížce, další stránky se načítají při posunu. Filtry řadí a třídí načtené tituly.
 struct CatalogGridView: View {
     let route: CatalogRoute
+
+    private enum Sort: String, CaseIterable {
+        case original = "Původní pořadí", random = "Náhodně", titleAZ = "Název A→Z", titleZA = "Název Z→A"
+        case newest = "Nejnovější", oldest = "Nejstarší"
+    }
+
+    private enum Years: String, CaseIterable {
+        case all = "Všechny roky", thisYear = "Letos", last2 = "Poslední 2 roky", last5 = "Posledních 5 let"
+        case classic = "Klasika (před 2000)"
+
+        func matches(_ year: Int?) -> Bool {
+            let now = Calendar.current.component(.year, from: .now)
+            switch self {
+            case .all: return true
+            case .thisYear: return year == now
+            case .last2: return (year ?? 0) >= now - 1
+            case .last5: return (year ?? 0) >= now - 4
+            case .classic: return (year ?? 9999) < 2000
+            }
+        }
+    }
+
+    private enum Letters: String, CaseIterable {
+        case all = "Všechny názvy", af = "A – F", gl = "G – L", mr = "M – R", sz = "S – Z", digits = "# (0–9)"
+
+        func matches(_ name: String) -> Bool {
+            guard self != .all else { return true }
+            let folded = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+            guard let first = folded.first(where: { $0.isLetter || $0.isNumber }) else { return false }
+            switch self {
+            case .all: return true
+            case .digits: return first.isNumber
+            case .af: return ("a"..."f").contains(String(first))
+            case .gl: return ("g"..."l").contains(String(first))
+            case .mr: return ("m"..."r").contains(String(first))
+            case .sz: return ("s"..."z").contains(String(first))
+            }
+        }
+    }
 
     @State private var items: [MetaPreview] = []
     @State private var exhausted = false
     @State private var loading = false
     @State private var error: String?
+    @State private var sort = Sort.original
+    @State private var years = Years.all
+    @State private var letters = Letters.all
+    @State private var hideWithoutPoster = false
+    @State private var shuffled: [String] = []
+
+    private var filtering: Bool {
+        sort != .original || years != .all || letters != .all || hideWithoutPoster
+    }
+
+    private var visible: [MetaPreview] {
+        var list = items.filter {
+            years.matches($0.year.flatMap(Int.init)) && letters.matches($0.name)
+                && (!hideWithoutPoster || $0.poster != nil)
+        }
+        switch sort {
+        case .original: break
+        case .random:
+            let order = Dictionary(shuffled.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+            list.sort { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
+        case .titleAZ: list.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .titleZA: list.sort { $0.name.localizedStandardCompare($1.name) == .orderedDescending }
+        case .newest: list.sort { ($0.year ?? "") > ($1.year ?? "") }
+        case .oldest: list.sort { ($0.year ?? "9999") < ($1.year ?? "9999") }
+        }
+        return list
+    }
 
     var body: some View {
+        let list = visible
         ScrollView {
+            if filtering {
+                HStack {
+                    Label("\(list.count) výsledků", systemImage: "line.3.horizontal.decrease.circle.fill")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    if loading { ProgressView().controlSize(.small) }
+                    Spacer()
+                    Button("Zrušit") { clearFilters() }.font(.subheadline).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal)
+                .padding(.top, 8)
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], spacing: 18) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                ForEach(Array(list.enumerated()), id: \.offset) { index, item in
                     NavigationLink(value: item) { PosterCard(item: item, width: nil) }
                         .buttonStyle(.plain)
                         .onAppear {
-                            if index == items.count - 1 { Task { await loadMore() } }
+                            if index == list.count - 1 { Task { await loadMore() } }
                         }
                 }
             }
             .padding()
-            if loading { ProgressView().padding() }
+            if loading && !filtering { ProgressView().padding() }
         }
         .overlay {
             if let error, items.isEmpty {
                 ContentUnavailableView("Nelze načíst", systemImage: "exclamationmark.triangle", description: Text(error))
+            } else if filtering && list.isEmpty && !loading {
+                ContentUnavailableView("Nic neodpovídá filtrům", systemImage: "line.3.horizontal.decrease.circle")
             }
         }
         .background(Color.fuzeBackground)
         .navigationTitle(route.row.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { filterMenu }
+        }
         .task { if items.isEmpty { await loadMore() } }
+        // S filtrem se načte celý katalog (nejvýš 600 titulů), aby výsledky nebyly jen z první stránky.
+        .task(id: filtering) {
+            guard filtering else { return }
+            while !exhausted && items.count < 600 && !Task.isCancelled {
+                await loadMore()
+            }
+        }
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            Picker("Řadit podle", selection: Binding(get: { sort }, set: { value in
+                if value == .random { shuffled = items.map(\.id).shuffled() }
+                sort = value
+            })) {
+                ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Picker("Filtr podle roku", selection: $years) {
+                ForEach(Years.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Picker("Filtr podle názvu", selection: $letters) {
+                ForEach(Letters.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Section("Zobrazení") {
+                Toggle("Skrýt bez plakátu", isOn: $hideWithoutPoster)
+            }
+            if filtering {
+                Button("Zrušit všechny filtry", systemImage: "xmark.circle", role: .destructive) { clearFilters() }
+            }
+        } label: {
+            Image(systemName: filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+        }
+        .accessibilityLabel("Filtry")
+    }
+
+    private func clearFilters() {
+        sort = .original
+        years = .all
+        letters = .all
+        hideWithoutPoster = false
     }
 
     private func loadMore() async {
@@ -120,6 +249,7 @@ struct CatalogGridView: View {
             let fresh = page.filter { !known.contains($0.id) }
             if fresh.isEmpty || !route.row.catalog.supportsSkip { exhausted = true }
             items += fresh
+            if sort == .random { shuffled += fresh.map(\.id).shuffled() }
         } catch {
             if Task.isCancelled { return }
             if items.isEmpty { self.error = error.localizedDescription }
