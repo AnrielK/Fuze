@@ -664,7 +664,13 @@ private struct WidgetTile: View {
                 HStack(spacing: 3) { cell(urls, 2); cell(urls, 3) }
             }
             .overlay {
-                LinearGradient(colors: [.black.opacity(0.75), .clear], startPoint: .top, endPoint: .center)
+                // Mlha nahoře pod názvem a dole jako u Fusion.
+                LinearGradient(stops: [.init(color: Color(white: 0.22).opacity(0.92), location: 0),
+                                       .init(color: Color(white: 0.22).opacity(0.55), location: 0.22),
+                                       .init(color: .clear, location: 0.48),
+                                       .init(color: .clear, location: 0.68),
+                                       .init(color: Color(white: 0.22).opacity(0.75), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
             }
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 2) {

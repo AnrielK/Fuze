@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 
 struct WidgetState {
     let items: [WidgetItem]
@@ -85,7 +86,7 @@ struct RemoteImage: View {
     var symbol = "film"
 
     var body: some View {
-        AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: {
+        CachedImage(url: url) { $0.resizable().scaledToFill() } placeholder: {
             Rectangle().fill(.white.opacity(0.07))
                 .overlay(Image(systemName: symbol).foregroundStyle(.tertiary))
         }
@@ -611,5 +612,192 @@ struct StylePreview: View {
             }
         }
         .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Mezipaměť obrázků
+
+/// Kvalita stahovaných obrázků z TMDB.
+enum ImageQuality: String, CaseIterable, Identifiable {
+    case high, balanced, dataSaver
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .high: "Vysoká"
+        case .balanced: "Vyvážená"
+        case .dataSaver: "Úspora dat"
+        }
+    }
+}
+
+/// Obrázky v paměti a na disku (Caches/Images) s limitem velikosti a stáří.
+final class ImageCache: @unchecked Sendable {
+    static let shared = ImageCache()
+
+    static let qualityKey = "imageQuality"
+    static let sizeKey = "imageCacheMB"
+    static let daysKey = "imageCacheDays"
+
+    private let memory = NSCache<NSURL, UIImage>()
+    private let directory: URL
+    private let session: URLSession
+    private let lock = NSLock()
+    private var writes = 0
+
+    private init() {
+        memory.totalCostLimit = 120 * 1024 * 1024
+        directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Images", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let config = URLSessionConfiguration.default
+        config.urlCache = nil
+        config.httpMaximumConnectionsPerHost = 6
+        session = URLSession(configuration: config)
+    }
+
+    static var quality: ImageQuality {
+        ImageQuality(rawValue: UserDefaults.standard.string(forKey: qualityKey) ?? "") ?? .balanced
+    }
+    static var limitMB: Int {
+        let value = UserDefaults.standard.integer(forKey: sizeKey)
+        return value > 0 ? value : 200
+    }
+    static var days: Int {
+        let value = UserDefaults.standard.integer(forKey: daysKey)
+        return value > 0 ? value : 3
+    }
+
+    /// U TMDB obrázků zvolí velikost podle nastavené kvality.
+    static func adjusted(_ url: URL) -> URL {
+        guard url.host?.contains("image.tmdb.org") == true else { return url }
+        var parts = url.path.split(separator: "/").map(String.init)
+        guard parts.count >= 4, parts[0] == "t", parts[1] == "p" else { return url }
+        let size = parts[2]
+        switch quality {
+        case .high: return url
+        case .balanced: if size == "original" { parts[2] = "w1280" }
+        case .dataSaver:
+            if ["original", "w1280"].contains(size) { parts[2] = "w780" }
+            else if ["w780", "w500"].contains(size) { parts[2] = "w342" }
+            else if size.hasPrefix("h") { parts[2] = "w185" }
+        }
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.path = "/" + parts.joined(separator: "/")
+        return components?.url ?? url
+    }
+
+    func cached(_ url: URL?) -> UIImage? {
+        guard let url else { return nil }
+        return memory.object(forKey: Self.adjusted(url) as NSURL)
+    }
+
+    func image(for original: URL) async -> UIImage? {
+        let url = Self.adjusted(original)
+        if let hit = memory.object(forKey: url as NSURL) { return hit }
+        let file = directory.appendingPathComponent(Self.key(url))
+        let maxAge = TimeInterval(Self.days) * 86_400
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+           let created = attributes[.creationDate] as? Date, Date.now.timeIntervalSince(created) < maxAge,
+           let data = try? Data(contentsOf: file), let image = await Self.decode(data) {
+            // Datum změny slouží jako poslední použití pro mazání nejstarších.
+            try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: file.path)
+            store(image, data.count, url)
+            return image
+        }
+        guard let (data, response) = try? await session.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode ?? 200 < 400,
+              let image = await Self.decode(data) else { return nil }
+        store(image, data.count, url)
+        try? FileManager.default.removeItem(at: file)
+        try? data.write(to: file, options: .atomic)
+        lock.lock(); writes += 1; let trim = writes % 25 == 0; lock.unlock()
+        if trim { Task.detached(priority: .background) { self.trim() } }
+        return image
+    }
+
+    private func store(_ image: UIImage, _ bytes: Int, _ url: URL) {
+        memory.setObject(image, forKey: url as NSURL, cost: max(bytes, Int(image.size.width * image.size.height * image.scale * image.scale * 4)))
+    }
+
+    private static func decode(_ data: Data) async -> UIImage? {
+        guard let image = UIImage(data: data) else { return nil }
+        return await image.byPreparingForDisplay() ?? image
+    }
+
+    private static func key(_ url: URL) -> String {
+        SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func files() -> [(url: URL, size: Int, created: Date, used: Date)] {
+        let keys: [URLResourceKey] = [.fileSizeKey, .creationDateKey, .contentModificationDateKey]
+        let list = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys)) ?? []
+        return list.compactMap { url in
+            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
+            return (url, values.fileSize ?? 0, values.creationDate ?? .distantPast, values.contentModificationDate ?? .distantPast)
+        }
+    }
+
+    /// Smaže prošlé obrázky a pak nejdéle nepoužité, dokud se nevejde do limitu.
+    func trim() {
+        let maxAge = TimeInterval(Self.days) * 86_400
+        var total = 0
+        var kept: [(url: URL, size: Int, created: Date, used: Date)] = []
+        for file in files() {
+            if Date.now.timeIntervalSince(file.created) > maxAge {
+                try? FileManager.default.removeItem(at: file.url)
+            } else {
+                kept.append(file)
+                total += file.size
+            }
+        }
+        let limit = Self.limitMB * 1024 * 1024
+        for file in kept.sorted(by: { $0.used < $1.used }) where total > limit {
+            try? FileManager.default.removeItem(at: file.url)
+            total -= file.size
+        }
+    }
+
+    func diskUsage() -> Int { files().reduce(0) { $0 + $1.size } }
+
+    func clear() {
+        memory.removeAllObjects()
+        for file in files() { try? FileManager.default.removeItem(at: file.url) }
+    }
+}
+
+/// Náhrada AsyncImage, která používá ImageCache, takže obrázky po návratu neblikají.
+struct CachedImage<Content: View, Placeholder: View>: View {
+    let url: URL?
+    let content: (Image) -> Content
+    let placeholder: () -> Placeholder
+    @State private var loaded: UIImage?
+    @State private var loadedURL: URL?
+
+    init(url: URL?, @ViewBuilder content: @escaping (Image) -> Content,
+         @ViewBuilder placeholder: @escaping () -> Placeholder) {
+        self.url = url
+        self.content = content
+        self.placeholder = placeholder
+    }
+
+    var body: some View {
+        let image = (loadedURL == url ? loaded : nil) ?? ImageCache.shared.cached(url)
+        Group {
+            if let image {
+                content(Image(uiImage: image))
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: url) {
+            guard let url, ImageCache.shared.cached(url) == nil else { return }
+            let result = await ImageCache.shared.image(for: url)
+            if !Task.isCancelled {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    loaded = result
+                    loadedURL = url
+                }
+            }
+        }
     }
 }

@@ -88,7 +88,7 @@ struct AmbientBackground: View {
             Color.clear
                 .overlay {
                     if let url {
-                        AsyncImage(url: url) { image in
+                        CachedImage(url: url) { image in
                             image.resizable().scaledToFill()
                         } placeholder: {
                             Color.clear

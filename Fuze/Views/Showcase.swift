@@ -99,7 +99,7 @@ struct ArtHeader<Extra: View>: View {
             ZStack {
                 Color.clear
                     .overlay {
-                        AsyncImage(url: art.image) { $0.resizable().scaledToFill() } placeholder: {
+                        CachedImage(url: art.image) { $0.resizable().scaledToFill() } placeholder: {
                             Color.clear
                         }
                     }
@@ -125,7 +125,7 @@ struct ArtHeader<Extra: View>: View {
             }
             VStack(spacing: 10) {
                 if let logo = art.logo {
-                    AsyncImage(url: logo) { $0.resizable().scaledToFit() } placeholder: { title }
+                    CachedImage(url: logo) { $0.resizable().scaledToFit() } placeholder: { title }
                         .frame(maxWidth: compact ? 320 : 340, maxHeight: compact ? 120 : 140)
                         .accessibilityLabel(art.title)
                 } else {

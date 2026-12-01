@@ -11,7 +11,7 @@ struct PosterCard: View {
             Color.clear
                 .aspectRatio(2 / 3, contentMode: .fit)
                 .overlay {
-                    AsyncImage(url: item.poster.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: {
+                    CachedImage(url: item.poster.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: {
                         Rectangle().fill(.white.opacity(0.08))
                             .overlay(Image(systemName: "film").foregroundStyle(.secondary))
                     }
