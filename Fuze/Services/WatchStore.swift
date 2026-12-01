@@ -61,6 +61,11 @@ final class WatchStore {
         UserDefaults.standard.set(Array(watched), forKey: Self.watchedKey)
     }
 
+    func removeAll() {
+        entries = []
+        save()
+    }
+
     func remove(_ context: PlaybackContext) {
         entries.removeAll { $0.id == context.key }
         save()

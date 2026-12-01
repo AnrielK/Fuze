@@ -18,7 +18,7 @@ struct HomeView: View {
             }
             .ignoresSafeArea(edges: .top)
             .scrollEdgeEffectHidden(true, for: .top)
-            .background(AmbientBackground(url: ambient.url))
+            .background(AmbientBackground(url: ambient.url, strength: 0.16))
             .overlay {
                 if store.addons.isEmpty && !store.isLoading && widgets.custom == nil {
                     ContentUnavailableView("Žádný obsah", systemImage: "puzzlepiece.extension",

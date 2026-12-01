@@ -105,7 +105,8 @@ struct ArtHeader<Extra: View>: View {
                     }
                     .clipped()
                 // Ztmavení pod textem, aby byl čitelný.
-                LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: UnitPoint(x: 0.5, y: 0.45), endPoint: .bottom)
+                LinearGradient(colors: [.clear, Color.fuzeBackground.opacity(0.75)],
+                               startPoint: UnitPoint(x: 0.5, y: 0.4), endPoint: .bottom)
             }
             .frame(height: height)
             // Jen obrázek: text níže jede normálně se stránkou.
@@ -116,8 +117,8 @@ struct ArtHeader<Extra: View>: View {
             // a nevznikne ostrá hrana. Sahá vysoko nad obrázek, aby při zvětšení nic neořízla.
             .mask(alignment: .bottom) {
                 LinearGradient(stops: [.init(color: .black, location: 0),
-                                       .init(color: .black, location: 0.85),
-                                       .init(color: .black.opacity(0.6), location: 0.927),
+                                       .init(color: .black, location: 0.8),
+                                       .init(color: .black.opacity(0.55), location: 0.9),
                                        .init(color: .clear, location: 1)],
                                startPoint: .top, endPoint: .bottom)
                     .frame(height: height * 3)

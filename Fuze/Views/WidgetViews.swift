@@ -129,6 +129,8 @@ struct WidgetView: View {
                 } else if state.loading {
                     Rectangle().fill(.white.opacity(0.04)).frame(height: 580)
                 }
+            } else if widget.source == .continueWatching {
+                ContinueSection(title: widgets.title(widget, addons: store.addons), style: widget.style, items: state.items)
             } else if !state.items.isEmpty || state.loading || state.error != nil {
                 VStack(alignment: .leading, spacing: 12) {
                     SectionHeader(title: widgets.title(widget, addons: store.addons),
@@ -142,6 +144,64 @@ struct WidgetView: View {
                     }
                 }
             }
+    }
+}
+
+/// Pokračovat ve sledování: nadpis s nabídkou a prázdný stav místo skrytí.
+private struct ContinueSection: View {
+    @Environment(WatchStore.self) private var watch
+    let title: String
+    let style: WidgetStyle
+    let items: [WidgetItem]
+    @State private var confirmClear = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Menu {
+                Button("Vše lokálně", systemImage: "checkmark") {}
+                Button("Vše z Traktu", systemImage: "play.rectangle") {}
+                    .disabled(true)
+                Divider()
+                Button("Vymazat místní historii", systemImage: "trash", role: .destructive) { confirmClear = true }
+                    .disabled(watch.entries.isEmpty)
+            } label: {
+                HStack(spacing: 8) {
+                    Text(title).font(.title3.bold()).lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .glassEffect(.regular.interactive(), in: .capsule)
+            }
+            .padding(.horizontal)
+            .confirmationDialog("Vymazat rozkoukané?", isPresented: $confirmClear, titleVisibility: .visible) {
+                Button("Vymazat", role: .destructive) { watch.removeAll() }
+            } message: {
+                Text("Smaže se jen seznam rozkoukaných v tomto zařízení.")
+            }
+
+            if items.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(.white.opacity(0.08))
+                        .frame(width: 260, height: 146)
+                        .overlay {
+                            VStack(spacing: 4) {
+                                Text("Zatím nic").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                                Text("Rozkoukané filmy a díly se objeví tady")
+                                    .font(.caption).foregroundStyle(.tertiary).multilineTextAlignment(.center)
+                            }
+                            .padding()
+                        }
+                    Capsule().fill(.white.opacity(0.08)).frame(width: 140, height: 10)
+                    Capsule().fill(.white.opacity(0.06)).frame(width: 80, height: 10)
+                }
+                .padding(.horizontal)
+            } else {
+                WidgetBody(style: style == .hero ? .wide : style, items: items)
+            }
+        }
     }
 }
 
@@ -382,20 +442,34 @@ struct HeroCarousel: View {
     @Environment(TMDBSettings.self) private var tmdb
     @Environment(Ambient.self) private var ambient
     let items: [WidgetItem]
-    @State private var page = 0
+    @State private var page: Int? = 0
     private let height: CGFloat = 580
 
     var body: some View {
         VStack(spacing: 14) {
-            TabView(selection: $page) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    ItemLink(item: item) {
-                        ArtLoader(preview: item.preview) { ArtHeader(carousel: $0, height: height) }
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                        ItemLink(item: item) {
+                            ArtLoader(preview: item.preview) { ArtHeader(carousel: $0, height: height) }
+                        }
+                        .containerRelativeFrame(.horizontal)
+                        // Obsah stránky stojí na místě a stránka se přes něj jen posouvá,
+                        // takže se nový obrázek odkrývá přes starý.
+                        .visualEffect { content, proxy in
+                            content.offset(x: -proxy.frame(in: .scrollView(axis: .horizontal)).minX)
+                        }
+                        .clipped()
+                        .zIndex(Double(index))
+                        .id(index)
                     }
-                    .tag(index)
                 }
+                .scrollTargetLayout()
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $page)
+            .scrollIndicators(.hidden)
+            .scrollClipDisabled()
             .frame(height: height)
             // Při stažení dolů se zvětší celý banner, aby nahoře nevzniklo prázdné místo.
             .visualEffect { content, proxy in
@@ -403,11 +477,11 @@ struct HeroCarousel: View {
             }
             .zIndex(-1)
 
-            if items.count > 1 { PageDots(count: items.count, current: page) }
+            if items.count > 1 { PageDots(count: items.count, current: page ?? 0) }
         }
         // Pozadí obrazovky přebírá barvy aktuální stránky.
         .task(id: page) {
-            guard page < items.count else { return }
+            guard let page, page < items.count else { return }
             let art = await ArtCache.art(items[page].preview, store: store, tmdb: tmdb.client)
             if !Task.isCancelled { ambient.url = art.backdrop ?? art.image }
         }
