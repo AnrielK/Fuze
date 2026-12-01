@@ -35,6 +35,8 @@ final class MPVPlayer {
     @ObservationIgnored private var pending: (url: URL, headers: [String: String], start: Double)?
     @ObservationIgnored private var layer: CAMetalLayer?
     @ObservationIgnored private var temporaryFiles: [URL] = []
+    @ObservationIgnored private var videoSize = (width: 0, height: 0)
+    @ObservationIgnored private var aspectNudged = false
 
     func load(url: URL, headers: [String: String], start: Double) {
         pending = (url, headers, start)
@@ -65,7 +67,9 @@ final class MPVPlayer {
         case .loaded: isLoaded = true
         case .ended: hasEnded = true
         case .failed(let message): error = message
-        case .video(_, _, let gamma): isHDR = ["pq", "hlg"].contains(gamma)
+        case .video(let width, let height, let gamma):
+            isHDR = ["pq", "hlg"].contains(gamma)
+            if !aspectNudged { videoSize = (width, height) }
         }
     }
 
@@ -106,10 +110,17 @@ final class MPVPlayer {
     func setSpeed(_ speed: Double) { core?.set("speed", String(speed)) }
     func selectAudio(_ id: Int) { core?.set("aid", String(id)) }
     func selectSubtitle(_ id: Int?) { core?.set("sid", id.map(String.init) ?? "no") }
-    /// Vypnutí a zapnutí obrazové stopy vytvoří výstup znovu v aktuální velikosti.
+    /// mpv si velikost vrstvy přečte jen při změně parametrů obrazu. Nepatrná změna poměru stran
+    /// (o 0,01 %) ho k tomu donutí bez restartu dekodéru, takže obraz po otočení naskočí hned.
     func reconfigureVideo() {
-        setVideoEnabled(false)
-        setVideoEnabled(true)
+        guard videoSize.width > 0, videoSize.height > 0 else {
+            setVideoEnabled(false)
+            setVideoEnabled(true)
+            return
+        }
+        aspectNudged.toggle()
+        let aspect = Double(videoSize.width) / Double(videoSize.height) * 1.0001
+        core?.set("video-aspect-override", aspectNudged ? String(format: "%.6f", aspect) : "no")
     }
 
     /// Na pozadí se vypíná obraz, jinak po návratu zůstane černá obrazovka.

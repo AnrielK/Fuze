@@ -15,6 +15,14 @@ final class SampleBufferRenderer: @unchecked Sendable {
     private var pool: CVPixelBufferPool?
     private var poolSize = (width: 0, height: 0)
     private var format: CMVideoFormatDescription?
+    private var rendered = 0
+
+    /// Počet už vykreslených snímků; PiP se spouští až s obrazem.
+    var frameCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return rendered
+    }
 
     init(layer: AVSampleBufferDisplayLayer) {
         self.layer = layer
@@ -130,6 +138,9 @@ final class SampleBufferRenderer: @unchecked Sendable {
         let renderer = layer.sampleBufferRenderer
         if renderer.status == .failed { renderer.flush() }
         renderer.enqueue(sample)
+        lock.lock()
+        rendered += 1
+        lock.unlock()
     }
 }
 
@@ -142,6 +153,8 @@ final class PiPController: NSObject {
     private(set) var time: Double = 0
     private(set) var duration: Double = 0
     private(set) var isPaused = false
+    /// Proč se obraz v obraze nespustil.
+    var message: String?
 
     @ObservationIgnored let layer = AVSampleBufferDisplayLayer()
     @ObservationIgnored private var controller: AVPictureInPictureController?
@@ -149,6 +162,7 @@ final class PiPController: NSObject {
     @ObservationIgnored private var renderer: SampleBufferRenderer?
     @ObservationIgnored private var timebase: CMTimebase?
     @ObservationIgnored private var restoring = false
+    @ObservationIgnored private var starting: Task<Void, Never>?
     /// Hlavní přehrávač převezme pozici; `resume` značí návrat do aplikace.
     @ObservationIgnored var onFinish: ((_ time: Double, _ resume: Bool) -> Void)?
     @ObservationIgnored var onEnded: (() -> Void)?
@@ -178,8 +192,14 @@ final class PiPController: NSObject {
         self.controller = controller
     }
 
+    /// Spustí druhý přehrávač a PiP okno otevře, jakmile má první snímek a systém PiP dovolí.
     func start(url: URL, headers: [String: String], at time: Double, options: [String: String]) {
-        guard !isActive, let controller else { return }
+        guard !isActive else { return }
+        message = nil
+        guard let controller else {
+            message = "Obraz v obraze není v tomto zařízení dostupný."
+            return
+        }
         let renderer = SampleBufferRenderer(layer: layer)
         var all = options
         all["start"] = String(format: "%.2f", time)
@@ -187,17 +207,47 @@ final class PiPController: NSObject {
         isPaused = false
         let core = MPVCore(output: .software(renderer), url: url, headers: headers, start: 0,
                            languages: [], extra: all) { [weak self] in self?.handle($0) }
-        guard let core else { return }
+        guard let core else {
+            message = "Obraz v obraze: přehrávač se nepodařilo spustit."
+            return
+        }
         self.core = core
         self.renderer = renderer
         isActive = true
         restoring = false
-        controller.invalidatePlaybackState()
-        controller.startPictureInPicture()
+        starting = Task { [weak self] in
+            let deadline = Date.now.addingTimeInterval(8)
+            while Date.now < deadline, !Task.isCancelled {
+                guard let self else { return }
+                if renderer.frameCount > 0 && controller.isPictureInPicturePossible {
+                    controller.invalidatePlaybackState()
+                    controller.startPictureInPicture()
+                    self.starting = nil
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let self, !Task.isCancelled else { return }
+            let reason = renderer.frameCount == 0 ? "žádný obraz" : "systém PiP nepovolil"
+            self.fail("Obraz v obraze se nespustil (\(reason)).")
+        }
     }
 
     func stop() {
-        controller?.stopPictureInPicture()
+        if let starting {
+            starting.cancel()
+            self.starting = nil
+            fail(nil)
+        } else {
+            controller?.stopPictureInPicture()
+        }
+    }
+
+    private func fail(_ text: String?) {
+        let position = time
+        teardown()
+        message = text
+        onFinish?(position, true)
     }
 
     private func teardown() {
@@ -226,8 +276,14 @@ final class PiPController: NSObject {
         case .ended:
             onEnded?()
             stop()
-        case .failed:
-            stop()
+        case .failed(let text):
+            if starting != nil {
+                starting?.cancel()
+                starting = nil
+                fail("Obraz v obraze: \(text)")
+            } else {
+                stop()
+            }
         default:
             break
         }
@@ -255,9 +311,7 @@ extension PiPController: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
                                                 failedToStartPictureInPictureWithError error: Error) {
         MainActor.assumeIsolated {
-            let position = time
-            teardown()
-            onFinish?(position, true)
+            fail("Obraz v obraze se nespustil: \(error.localizedDescription)")
         }
     }
 }

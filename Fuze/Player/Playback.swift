@@ -45,8 +45,10 @@ struct PlayerScreen: View {
             .onAppear {
                 try? AVAudioSession.sharedInstance().setActive(true)
                 UIApplication.shared.isIdleTimerDisabled = true
+                OrientationLock.set(.allButUpsideDown)
             }
             .onDisappear {
+                OrientationLock.set(.portrait)
                 UIApplication.shared.isIdleTimerDisabled = false
                 try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             }

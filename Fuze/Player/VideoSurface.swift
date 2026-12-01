@@ -48,7 +48,7 @@ final class MetalView: UIView {
             // mpv si velikost přečte jen při nastavení výstupu, po otočení se proto musí obnovit.
             resizeTask?.cancel()
             resizeTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(350))
+                try? await Task.sleep(for: .milliseconds(120))
                 // Na pozadí iOS mění rozměry kvůli snímkům obrazovky; tam se obraz nezapíná.
                 guard !Task.isCancelled, let self, UIApplication.shared.applicationState != .background else { return }
                 metal.drawableSize = self.lastSize
@@ -68,9 +68,10 @@ final class PlayerContainerView: UIView {
         self.pipLayer = pipLayer
         super.init(frame: .zero)
         backgroundColor = .black
-        layer.addSublayer(pipLayer)
         metal.backgroundColor = .black
         addSubview(metal)
+        // Nad obrazem mpv: bez snímků je průhledná, při spouštění PiP v ní běží náhled.
+        layer.addSublayer(pipLayer)
     }
 
     required init?(coder: NSCoder) { fatalError() }

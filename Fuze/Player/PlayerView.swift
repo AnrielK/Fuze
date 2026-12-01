@@ -166,6 +166,10 @@ struct PlayerView: View {
                 Text(message).font(.caption).padding(8).glassEffect()
                     .onTapGesture { player.subtitleError = nil }
             }
+            if let message = player.pip.message {
+                Text(message).font(.caption).padding(8).glassEffect()
+                    .onTapGesture { player.pip.message = nil }
+            }
             Spacer()
             if player.error == nil {
                 HStack(spacing: 32) {
