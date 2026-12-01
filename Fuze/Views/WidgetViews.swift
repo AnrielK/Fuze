@@ -401,7 +401,7 @@ struct HeroCarousel: View {
     }
 }
 
-// MARK: - Malé náhledy stylů pro editor
+// MARK: - Náhledy stylů pro editor
 
 struct StylePreview: View {
     let style: WidgetStyle
@@ -414,71 +414,110 @@ struct StylePreview: View {
     }
 
     private func name(_ index: Int) -> String { index < items.count ? items[index].name : " " }
+    private func year(_ index: Int) -> String { index < items.count ? items[index].year ?? " " : " " }
 
     var body: some View {
         Group {
             switch style {
             case .hero:
-                Color.clear.frame(height: 170)
+                Color.clear.aspectRatio(3 / 4, contentMode: .fit)
                     .overlay { RemoteImage(url: url(0)) }
-                    .overlay { LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .center, endPoint: .bottom) }
-                    .overlay(alignment: .bottom) { Text(name(0)).font(.title3.weight(.heavy)).padding(10) }
-                    .clipShape(.rect(cornerRadius: 14))
-            case .spotlight:
-                VStack(alignment: .leading, spacing: 6) {
-                    Color.clear.frame(height: 110)
-                        .overlay { RemoteImage(url: url(0, wide: true)) }
-                        .overlay(alignment: .topLeading) { Text(name(0)).font(.headline).padding(8).shadow(radius: 4) }
-                        .clipShape(.rect(cornerRadius: 10))
-                    HStack(spacing: 6) {
-                        ForEach(1..<4, id: \.self) { FramedImage(url: url($0, wide: true), ratio: 16 / 9, corner: 6) }
+                    .overlay { LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom) }
+                    .overlay(alignment: .bottom) {
+                        VStack(spacing: 8) {
+                            Text(name(0)).font(.title.weight(.heavy)).multilineTextAlignment(.center).lineLimit(2)
+                            PageDots(count: 5, current: 0)
+                        }
+                        .padding(16)
                     }
-                }
-                .padding(8)
-                .background(.white.opacity(0.06), in: .rect(cornerRadius: 14))
-            case .cinematic:
-                HStack(spacing: 8) {
-                    FramedImage(url: url(1, wide: true), ratio: 0.35, corner: 10)
-                    Color.clear.frame(height: 130)
+                    .clipShape(.rect(cornerRadius: 20))
+            case .spotlight:
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.clear.aspectRatio(16 / 10, contentMode: .fit)
                         .overlay { RemoteImage(url: url(0, wide: true)) }
-                        .overlay(alignment: .bottom) { Text(name(0)).font(.headline).padding(8).shadow(radius: 4) }
-                        .clipShape(.rect(cornerRadius: 14))
-                        .layoutPriority(1)
-                    FramedImage(url: url(2, wide: true), ratio: 0.35, corner: 10)
+                        .overlay { LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .center) }
+                        .overlay(alignment: .topLeading) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(name(0)).font(.title2.bold()).lineLimit(1)
+                                Text(year(0)).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                            }
+                            .padding(16)
+                        }
+                        .clipped()
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(1..<4, id: \.self) { index in
+                            VStack(alignment: .leading, spacing: 2) {
+                                FramedImage(url: url(index, wide: true), ratio: 16 / 9, corner: 8)
+                                Text(name(index)).font(.caption.weight(.medium)).lineLimit(1)
+                                Text(year(index)).font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(12)
                 }
+                .background {
+                    RemoteImage(url: url(0, wide: true)).blur(radius: 30).overlay(Color.black.opacity(0.45))
+                }
+                .clipShape(.rect(cornerRadius: 20))
+            case .cinematic:
+                Color.clear.aspectRatio(16 / 10, contentMode: .fit)
+                    .overlay { RemoteImage(url: url(0, wide: true)) }
+                    .overlay { LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom) }
+                    .overlay(alignment: .bottom) {
+                        VStack(spacing: 2) {
+                            Text(name(0)).font(.title.bold()).lineLimit(1)
+                            Text(year(0)).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                        }
+                        .padding(14)
+                    }
+                    .clipShape(.rect(cornerRadius: 20))
             case .wide:
-                HStack(spacing: 8) {
+                VStack(spacing: 10) {
                     ForEach(0..<2, id: \.self) { index in
-                        FramedImage(url: url(index, wide: true), ratio: 16 / 9, corner: 10)
-                            .overlay(alignment: .bottom) { ProgressView(value: 0.3 + Double(index) * 0.3).tint(.white).padding(6) }
+                        HStack(spacing: 12) {
+                            FramedImage(url: url(index, wide: true), ratio: 16 / 9, corner: 12)
+                                .frame(width: 170)
+                                .overlay(alignment: .bottom) {
+                                    ProgressView(value: 0.35 + Double(index) * 0.3).tint(.white).padding(8)
+                                }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(name(index)).font(.subheadline.weight(.semibold)).lineLimit(2)
+                                Text(year(index)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
                     }
                 }
             case .classic, .numbered:
-                HStack(spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
                     ForEach(0..<3, id: \.self) { index in
-                        VStack(alignment: .leading, spacing: 2) {
-                            FramedImage(url: url(index), corner: 10)
+                        VStack(spacing: 6) {
+                            FramedImage(url: url(index), corner: 14)
                                 .overlay(alignment: .topLeading) {
                                     if style == .numbered {
-                                        Text("\(index + 1)").font(.system(size: 30, weight: .black, design: .rounded))
-                                            .shadow(radius: 4).padding(.leading, 6)
+                                        Text("\(index + 1)")
+                                            .font(.system(size: 44, weight: .black, design: .rounded))
+                                            .shadow(color: .black.opacity(0.7), radius: 6)
+                                            .padding(.leading, 8)
                                     }
                                 }
-                            Text(name(index)).font(.caption2).lineLimit(1)
+                            Text(name(index)).font(.caption).lineLimit(1)
                         }
                     }
                 }
             case .cards:
                 ZStack {
-                    ForEach([2, 1, 0], id: \.self) { index in
-                        FramedImage(url: url(index), corner: 12)
-                            .frame(width: 92)
-                            .rotationEffect(.degrees(Double(index - 1) * -9))
-                            .offset(x: CGFloat(index - 1) * -46)
-                            .shadow(radius: 6)
+                    ForEach([3, 4, 1, 2, 0], id: \.self) { index in
+                        let offset = CGFloat([0, -1, 1, -2, 2][index])
+                        FramedImage(url: url(index), corner: 18)
+                            .frame(width: index == 0 ? 170 : 150)
+                            .scaleEffect(1 - abs(offset) * 0.06)
+                            .rotationEffect(.degrees(Double(offset) * 3))
+                            .offset(x: offset * 40)
+                            .shadow(color: .black.opacity(0.6), radius: 10)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 160)
+                .frame(maxWidth: .infinity, minHeight: 280)
             }
         }
         .allowsHitTesting(false)

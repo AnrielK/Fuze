@@ -21,6 +21,8 @@ struct TMDBInfo {
     let revenue: Int64?
     let cast: [TMDBPerson]
     var imdbID: String?
+    var votes: Int?
+    var certification: String?
     var trailers: [TMDBVideo] = []
     var related: [MetaPreview] = []
     var reviews: [TMDBReview] = []
@@ -185,12 +187,30 @@ struct TMDBClient {
             let revenue: Int64?
             let images: Images?
             let imdbId: String?
+            let voteCount: Int?
+            let releaseDates: ReleaseDates?
+            let contentRatings: ContentRatings?
             let externalIds: External?
             let videos: VideoList?
             let recommendations: RelatedList?
             let reviews: ReviewList?
 
             struct External: Decodable { let imdbId: String? }
+            struct ReleaseDates: Decodable {
+                struct Country: Decodable {
+                    struct Release: Decodable { let certification: String? }
+                    let iso31661: String
+                    let releaseDates: [Release]
+                }
+                let results: [Country]
+            }
+            struct ContentRatings: Decodable {
+                struct Country: Decodable {
+                    let iso31661: String
+                    let rating: String?
+                }
+                let results: [Country]
+            }
             struct Video: Decodable {
                 let key: String
                 let name: String
@@ -226,7 +246,8 @@ struct TMDBClient {
         }
         let code = String(language.prefix(2))
         let details: Details = try await get("\(isSeries ? "tv" : "movie")/\(tmdbID)",
-                                             ["append_to_response": "credits,images,videos,recommendations,reviews,external_ids",
+                                             ["append_to_response": "credits,images,videos,recommendations,reviews,external_ids,"
+                                                + (isSeries ? "content_ratings" : "release_dates"),
                                               "include_image_language": "\(code),en,null",
                                               "include_video_language": "\(code),en"])
         /// SVG obrázky AsyncImage neumí zobrazit.
@@ -272,6 +293,15 @@ struct TMDBClient {
                         revenue: details.revenue,
                         cast: Array(cast))
         result.imdbID = Self.text(details.imdbId ?? details.externalIds?.imdbId)
+        result.votes = details.voteCount.flatMap { $0 > 0 ? $0 : nil }
+        let region = Locale.current.region?.identifier ?? "CZ"
+        func certification(_ code: String) -> String? {
+            let movie = details.releaseDates?.results.first { $0.iso31661 == code }?
+                .releaseDates.compactMap { Self.text($0.certification) }.first
+            let show = details.contentRatings?.results.first { $0.iso31661 == code }?.rating
+            return movie ?? Self.text(show)
+        }
+        result.certification = certification(region) ?? certification("US")
         result.trailers = Array(trailers)
         result.related = related
         result.reviews = Array(reviews)

@@ -144,7 +144,15 @@ struct MetaDetail: Decodable {
     let genres: [String]?
     let imdbRating: String?
     let runtime: String?
+    let cast: [String]?
+    let director: [String]?
+    let trailerStreams: [Lossy<Trailer>]?
     let videos: [Lossy<Video>]?
+
+    struct Trailer: Decodable, Hashable {
+        let title: String?
+        let ytId: String
+    }
 
     struct Video: Decodable, Hashable {
         let id: String
@@ -185,6 +193,7 @@ struct MetaDetail: Decodable {
 
     private enum Keys: String, CodingKey {
         case name, description, poster, background, logo, releaseInfo, genres, imdbRating, runtime, videos
+        case cast, director, trailerStreams
     }
 
     init(from decoder: Decoder) throws {
@@ -198,6 +207,9 @@ struct MetaDetail: Decodable {
         imdbRating = (try? c.decode(String.self, forKey: .imdbRating))
             ?? (try? c.decode(Double.self, forKey: .imdbRating)).map { String($0) }
         runtime = try? c.decode(String.self, forKey: .runtime)
+        cast = try? c.decode([String].self, forKey: .cast)
+        director = try? c.decode([String].self, forKey: .director)
+        trailerStreams = try? c.decode([Lossy<Trailer>].self, forKey: .trailerStreams)
         // Některé addony posílají rok jako číslo.
         releaseInfo = (try? c.decode(String.self, forKey: .releaseInfo))
             ?? (try? c.decode(Int.self, forKey: .releaseInfo)).map(String.init)

@@ -10,6 +10,7 @@ struct Showcase {
     var title: String
     var overview: String?
     var rating: Double?
+    var votes: Int?
     var facts: [String]
 
     init(preview: MetaPreview) {
@@ -39,7 +40,10 @@ struct Showcase {
         title = info.title ?? title
         overview = info.overview ?? overview
         rating = info.rating ?? rating
-        facts = [info.year, info.genres.first, info.runtimeText].compactMap { $0 }
+        votes = info.votes
+        let year = info.year ?? facts.first
+        let runtime = info.runtimeText ?? facts.last.flatMap { $0.contains("min") ? $0 : nil }
+        facts = [year, info.genres.first, info.certification, runtime].compactMap { $0 }
     }
 
     @MainActor
@@ -56,12 +60,16 @@ struct Showcase {
 
 struct FactsLine: View {
     let rating: Double?
+    var votes: Int? = nil
     let facts: [String]
 
     var body: some View {
         HStack(spacing: 8) {
             if let rating {
                 Text(rating.formatted(.number.precision(.fractionLength(1)))).foregroundStyle(.green)
+            }
+            if let votes {
+                Text(votes.formatted(.number.notation(.compactName))).foregroundStyle(.secondary)
             }
             if !facts.isEmpty { Text(facts.joined(separator: " • ")) }
         }
@@ -70,10 +78,11 @@ struct FactsLine: View {
     }
 }
 
-struct ArtHeader: View {
+struct ArtHeader<Extra: View>: View {
     let art: Showcase
     let height: CGFloat
     var showOverview = true
+    @ViewBuilder var extra: () -> Extra
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -85,8 +94,8 @@ struct ArtHeader: View {
                     }
                 }
                 .clipped()
-            LinearGradient(colors: [.clear, Color.fuzeBackground.opacity(0.7), Color.fuzeBackground],
-                           startPoint: UnitPoint(x: 0.5, y: 0.45), endPoint: .bottom)
+            LinearGradient(colors: [.clear, Color.fuzeBackground.opacity(0.75), Color.fuzeBackground],
+                           startPoint: UnitPoint(x: 0.5, y: 0.4), endPoint: .bottom)
             VStack(spacing: 10) {
                 if let logo = art.logo {
                     AsyncImage(url: logo) { $0.resizable().scaledToFit() } placeholder: { title }
@@ -95,7 +104,7 @@ struct ArtHeader: View {
                 } else {
                     title
                 }
-                FactsLine(rating: art.rating, facts: art.facts)
+                FactsLine(rating: art.rating, votes: art.votes, facts: art.facts)
                 if showOverview, let overview = art.overview {
                     Text(overview)
                         .font(.subheadline)
@@ -103,6 +112,7 @@ struct ArtHeader: View {
                         .lineLimit(2)
                         .foregroundStyle(.white.opacity(0.85))
                 }
+                extra()
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 12)
@@ -111,12 +121,20 @@ struct ArtHeader: View {
         .contentShape(.rect)
     }
 
-    private var title: some View {
+    private var title: some View { titleText }
+
+    private var titleText: some View {
         Text(art.title)
             .font(.system(size: 40, weight: .heavy))
             .multilineTextAlignment(.center)
             .lineLimit(2)
             .minimumScaleFactor(0.5)
+    }
+}
+
+extension ArtHeader where Extra == EmptyView {
+    init(art: Showcase, height: CGFloat, showOverview: Bool = true) {
+        self.init(art: art, height: height, showOverview: showOverview) { EmptyView() }
     }
 }
 

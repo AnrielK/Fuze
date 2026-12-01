@@ -1,10 +1,11 @@
 import SwiftUI
-import UniformTypeIdentifiers
+import UIKit
 
-private enum EditorRoute: Hashable {
+enum EditorRoute: Hashable {
     case settings(String)
     case styles
-    case new(WidgetStyle)
+    case source(WidgetStyle)
+    case new(WidgetStyle, WidgetSource?)
 }
 
 struct WidgetEditorView: View {
@@ -12,9 +13,9 @@ struct WidgetEditorView: View {
     @Environment(WidgetStore.self) private var widgets
     @Environment(\.dismiss) private var dismiss
     @State private var path: [EditorRoute] = []
+    @State private var exporting = false
     @State private var importing = false
     @State private var confirmRemoveAll = false
-    @State private var message: String?
 
     private let columns = [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)]
 
@@ -61,15 +62,10 @@ struct WidgetEditorView: View {
                         withAnimation { widgets.restoreStarter() }
                     }
                     actionButton("Odebrat vše", "trash") { confirmRemoveAll = true }
-                    ShareLink(item: WidgetExport(data: widgets.exportData(store.addons)),
-                              preview: SharePreview("Widgety Fuze")) {
-                        actionLabel("Exportovat", "square.and.arrow.up")
-                    }
-                    .buttonStyle(.plain)
+                    actionButton("Exportovat", "square.and.arrow.up") { exporting = true }
                     actionButton("Importovat", "square.and.arrow.down") { importing = true }
                 }
                 .padding()
-                if let message { Text(message).font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
             }
             .background(Color.fuzeBackground)
             .navigationTitle("Tvoje widgety")
@@ -82,8 +78,9 @@ struct WidgetEditorView: View {
             .navigationDestination(for: EditorRoute.self) { route in
                 switch route {
                 case .settings(let id): WidgetSettingsView(widgetID: id)
-                case .styles: ChooseStyleView()
-                case .new(let style): NewWidgetView(style: style) { path = [] }
+                case .styles: ChooseStyleView { path.append(.source($0)) }
+                case .source(let style): ChooseSourceView(style: style) { path.append($0) }
+                case .new(let style, let source): NewWidgetView(style: style, fixedSource: source) { path = [] }
                 }
             }
             .confirmationDialog("Odebrat všechny widgety?", isPresented: $confirmRemoveAll, titleVisibility: .visible) {
@@ -91,38 +88,555 @@ struct WidgetEditorView: View {
                     withAnimation { widgets.edit(store.addons) { $0.removeAll() } }
                 }
             }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-                do {
-                    let url = try result.get()
-                    let access = url.startAccessingSecurityScopedResource()
-                    defer { if access { url.stopAccessingSecurityScopedResource() } }
-                    try widgets.importData(Data(contentsOf: url))
-                    message = "Widgety jsou naimportované."
-                } catch {
-                    message = "Import se nepovedl: \(error.localizedDescription)"
-                }
-            }
+            .sheet(isPresented: $exporting) { ExportWidgetsView() }
+            .sheet(isPresented: $importing) { ImportWidgetsView() }
         }
     }
 
     private func actionButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { actionLabel(title, symbol) }.buttonStyle(.plain)
-    }
-
-    private func actionLabel(_ title: String, _ symbol: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .frame(width: 38, height: 38)
-                .background(.white.opacity(0.1), in: .circle)
-            Text(title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
-            Spacer(minLength: 0)
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .frame(width: 38, height: 38)
+                    .background(.white.opacity(0.1), in: .circle)
+                Text(title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .background(.white.opacity(0.06), in: .capsule)
         }
-        .padding(12)
-        .background(.white.opacity(0.06), in: .capsule)
+        .buttonStyle(.plain)
     }
 }
 
-/// Dlaždice s koláží prvních čtyř plakátů.
+/// Zaoblená karta s jemným okrajem, společná pro editor, export a import.
+struct EditorCard<Content: View>: View {
+    var padding: CGFloat = 16
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white.opacity(0.06), in: .rect(cornerRadius: 24))
+            .overlay(RoundedRectangle(cornerRadius: 24).stroke(.white.opacity(0.08)))
+    }
+}
+
+struct RadioMark: View {
+    let on: Bool
+
+    var body: some View {
+        Image(systemName: on ? "checkmark.circle.fill" : "circle")
+            .font(.title2)
+            .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+            .symbolRenderingMode(.hierarchical)
+            .accessibilityLabel(on ? "Vybráno" : "Nevybráno")
+    }
+}
+
+private struct ChooseStyleView: View {
+    @Environment(AddonStore.self) private var store
+    let onContinue: (WidgetStyle) -> Void
+    @State private var selected: WidgetStyle = .classic
+    @State private var shuffle = 0
+
+    var body: some View {
+        // Náhledy používají první katalog, aby bylo vidět, jak bude styl vypadat s opravdovými plakáty.
+        let sample = HomeRow.all(store.addons).first?.source ?? .watchlist
+        WidgetData(source: sample, content: list)
+            .background(Color.fuzeBackground)
+            .navigationTitle("Vyber styl")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Pokračovat") { onContinue(selected) }
+                }
+            }
+    }
+
+    private func list(_ state: WidgetState) -> some View {
+        let items = state.items.map(\.preview)
+        let rotated = items.isEmpty ? items : Array(items[(shuffle * 3) % items.count...] + items[..<((shuffle * 3) % items.count)])
+        return ScrollView {
+            VStack(spacing: 16) {
+                HStack {
+                    Text("VYBER STYL WIDGETU").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Zamíchat náhledy") { withAnimation { shuffle += 1 } }
+                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.glass)
+                        .disabled(items.count < 4)
+                }
+                ForEach(WidgetStyle.allCases) { style in
+                    Button {
+                        selected = style
+                    } label: {
+                        EditorCard {
+                            VStack(alignment: .leading, spacing: 14) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(style.name).font(.headline)
+                                        Text(style.summary).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    RadioMark(on: selected == style)
+                                }
+                                StylePreview(style: style, items: rotated)
+                            }
+                        }
+                        .overlay {
+                            if selected == style {
+                                RoundedRectangle(cornerRadius: 24).stroke(.white.opacity(0.5), lineWidth: 1.5)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding()
+        }
+    }
+}
+
+private struct ChooseSourceView: View {
+    let style: WidgetStyle
+    let onPick: (EditorRoute) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("VYBER ZDROJ OBSAHU").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                option("Katalogy addonů", "Položky z katalogů nainstalovaných addonů", "square.3.layers.3d") {
+                    onPick(.new(style, nil))
+                }
+                option("Můj seznam", "Uloženo v tomto zařízení", "bookmark.fill") {
+                    onPick(.new(style, .watchlist))
+                }
+                option("Pokračovat ve sledování", "Rozkoukané filmy a díly", "play.circle.fill") {
+                    onPick(.new(style, .continueWatching))
+                }
+            }
+            .padding()
+        }
+        .background(Color.fuzeBackground)
+        .navigationTitle("Zdroj obsahu")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func option(_ title: String, _ detail: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.title3)
+                    .frame(width: 46, height: 46)
+                    .background(.white.opacity(0.1), in: .circle)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline)
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .background(.white.opacity(0.07), in: .capsule)
+            .overlay(Capsule().stroke(.white.opacity(0.15)))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct NewWidgetView: View {
+    @Environment(AddonStore.self) private var store
+    @Environment(WidgetStore.self) private var widgets
+    let style: WidgetStyle
+    /// Pevný zdroj (Můj seznam, rozkoukané); bez něj se vybírá katalog.
+    let fixedSource: WidgetSource?
+    let onAdded: () -> Void
+
+    @State private var title = ""
+    @State private var picked: WidgetSource?
+    @State private var open: Set<String> = []
+
+    private var source: WidgetSource? { fixedSource ?? picked }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Image(systemName: "textformat").foregroundStyle(.secondary)
+                    TextField(source.map { WidgetStore.sourceName($0, addons: store.addons) } ?? "Název widgetu (nepovinné)",
+                              text: $title)
+                }
+                .padding(14)
+                .background(.white.opacity(0.07), in: .capsule)
+
+                Text("Styl: \(style.name)").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
+
+                if fixedSource == nil {
+                    ForEach(store.addons) { addon in addonGroup(addon) }
+                    if store.addons.isEmpty {
+                        Text("Nemáš nainstalovaný žádný addon s katalogy.").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding()
+        }
+        .background(Color.fuzeBackground)
+        .navigationTitle("Nový widget")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Přidat") {
+                    guard let source else { return }
+                    let name = title.trimmingCharacters(in: .whitespaces)
+                    widgets.edit(store.addons) {
+                        $0.append(HomeWidget(style: style, source: source, title: name.isEmpty ? nil : name))
+                    }
+                    onAdded()
+                }
+                .disabled(source == nil)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func addonGroup(_ addon: Addon) -> some View {
+        let rows = addon.manifest.catalogs.filter { !$0.requiresInput }.map { HomeRow(addon: addon, catalog: $0) }
+        if !rows.isEmpty {
+            let expanded = open.contains(addon.id)
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    withAnimation(.snappy) {
+                        if expanded { open.remove(addon.id) } else { open.insert(addon.id) }
+                    }
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "square.3.layers.3d")
+                            .frame(width: 40, height: 40)
+                            .background(.white.opacity(0.1), in: .circle)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(addon.manifest.name).font(.headline)
+                            Text(rows.count == 1 ? "1 katalog" : rows.count < 5 ? "\(rows.count) katalogy" : "\(rows.count) katalogů")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.down").rotationEffect(.degrees(expanded ? 180 : 0))
+                    }
+                    .padding(12)
+                    .background(.white.opacity(0.07), in: .capsule)
+                    .overlay(Capsule().stroke(.white.opacity(0.15)))
+                }
+                .buttonStyle(.plain)
+                if expanded {
+                    ForEach(rows) { row in
+                        Button {
+                            picked = row.source
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(row.title)
+                                    Text(row.subtitle).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                RadioMark(on: picked == row.source)
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 8)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Export a import
+
+private struct ExportWidgetsView: View {
+    @Environment(AddonStore.self) private var store
+    @Environment(WidgetStore.self) private var widgets
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: Set<String> = []
+    @State private var includeAddons = true
+    @State private var copied = false
+
+    var body: some View {
+        let list = widgets.widgets(store.addons)
+        let chosen = list.filter { selected.contains($0.id) }
+        let bundle = widgets.bundle(chosen, addons: store.addons, includeAddons: includeAddons)
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    EditorCard {
+                        HStack {
+                            Image(systemName: "square.3.layers.3d")
+                            Text("\(widgetCount(list.count)) k dispozici").font(.headline)
+                            Spacer()
+                            Button(selected.count == list.count ? "Zrušit výběr" : "Vybrat vše") {
+                                selected = selected.count == list.count ? [] : Set(list.map(\.id))
+                            }
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                    EditorCard(padding: 0) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(list.enumerated()), id: \.element.id) { index, widget in
+                                if index > 0 { Divider().padding(.leading, 60) }
+                                Button {
+                                    if selected.contains(widget.id) { selected.remove(widget.id) } else { selected.insert(widget.id) }
+                                } label: {
+                                    HStack(spacing: 14) {
+                                        RadioMark(on: selected.contains(widget.id))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(widgets.title(widget, addons: store.addons)).font(.headline)
+                                            Text("\(widget.style.name) · \(WidgetStore.sourceName(widget.source, addons: store.addons))")
+                                                .font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(16)
+                                    .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    EditorCard {
+                        Toggle("Přiložit adresy addonů", isOn: $includeAddons)
+                        Text("Při importu se chybějící addony nainstalují samy. Adresa addonu může obsahovat tvůj přístupový token, sdílej ji jen s lidmi, kterým věříš.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    EditorCard {
+                        Label("Shrnutí exportu", systemImage: "info.circle").font(.headline)
+                        Text(chosen.isEmpty ? "Nic není vybráno. Vyber aspoň jeden widget."
+                             : "\(widgetCount(chosen.count)), addonů: \(bundle.addons?.count ?? 0).")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Button {
+                        UIPasteboard.general.string = bundle.json()
+                        copied = true
+                    } label: {
+                        Label(copied ? "Zkopírováno do schránky" : "Exportovat \(widgetCount(chosen.count)) do schránky",
+                              systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(chosen.isEmpty)
+                    if !chosen.isEmpty {
+                        ShareLink(item: bundle.json(), subject: Text("Widgety Fuze")) {
+                            Label("Sdílet…", systemImage: "square.and.arrow.up").font(.subheadline)
+                        }
+                    }
+                }
+                .padding()
+            }
+            .background(Color.fuzeBackground)
+            .navigationTitle("Export widgetů")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Zavřít", systemImage: "xmark") { dismiss() } }
+            }
+            .onChange(of: selected) { copied = false }
+            .onChange(of: includeAddons) { copied = false }
+        }
+    }
+}
+
+private struct ImportWidgetsView: View {
+    @Environment(AddonStore.self) private var store
+    @Environment(WidgetStore.self) private var widgets
+    @Environment(\.dismiss) private var dismiss
+
+    private enum Mode: String, CaseIterable { case url = "URL", paste = "Vložit JSON" }
+
+    @State private var mode = Mode.url
+    @State private var link = ""
+    @State private var text = ""
+    @State private var bundle: WidgetBundle?
+    @State private var selected: Set<String> = []
+    @State private var error: String?
+    @State private var busy = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Picker("Způsob", selection: $mode) {
+                        ForEach(Mode.allCases, id: \.self) { Text($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented)
+
+                    EditorCard {
+                        Label("O importu", systemImage: "info.circle").font(.headline)
+                        Text(mode == .url ? "Vlož adresu souboru JSON s widgety. Pak vybereš, které chceš přidat."
+                             : "Vlož JSON zkopírovaný při exportu. Pak vybereš, které widgety chceš přidat.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Text("Chybějící addony z exportu se nainstalují samy.").font(.caption).foregroundStyle(.tertiary)
+                    }
+
+                    if mode == .url {
+                        HStack {
+                            Image(systemName: "link").foregroundStyle(.secondary)
+                            TextField("Adresa souboru JSON", text: $link)
+                                .keyboardType(.URL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        }
+                        .padding(16)
+                        .background(.white.opacity(0.07), in: .rect(cornerRadius: 18))
+                    } else {
+                        TextEditor(text: $text)
+                            .font(.caption.monospaced())
+                            .scrollContentBackground(.hidden)
+                            .frame(minHeight: 140)
+                            .padding(10)
+                            .background(.white.opacity(0.07), in: .rect(cornerRadius: 18))
+                        Button("Vložit ze schránky", systemImage: "doc.on.clipboard") {
+                            text = UIPasteboard.general.string ?? ""
+                        }
+                        .buttonStyle(.glass)
+                    }
+
+                    Button {
+                        Task { await preview() }
+                    } label: {
+                        Label(busy ? "Načítám…" : "Náhled widgetů", systemImage: "eye")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(busy || (mode == .url ? link.isEmpty : text.isEmpty))
+
+                    if let error { Text(error).font(.caption).foregroundStyle(.red) }
+                    if let bundle { previewList(bundle) }
+                }
+                .padding()
+            }
+            .background(Color.fuzeBackground)
+            .navigationTitle("Import widgetů")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Zavřít", systemImage: "xmark") { dismiss() } }
+            }
+            .onChange(of: mode) { bundle = nil; error = nil }
+        }
+    }
+
+    private func name(_ widget: HomeWidget) -> String {
+        if let title = widget.title, !title.isEmpty { return title }
+        if case let .catalog(addon, _, catalog) = widget.source, HomeRow.find(widget.source, in: store.addons) == nil {
+            return "\(catalog) (\(addon))"
+        }
+        return WidgetStore.sourceName(widget.source, addons: store.addons)
+    }
+
+    /// Addony z balíku, které zatím nejsou nainstalované.
+    private func missing(_ bundle: WidgetBundle) -> [(id: String, url: String)] {
+        let installed = Set(store.addons.map(\.manifest.id))
+        let needed = Set(bundle.widgets.filter { selected.contains($0.id) }.compactMap { widget -> String? in
+            if case let .catalog(id, _, _) = widget.source { return id }
+            return nil
+        })
+        return (bundle.addons ?? [:]).filter { needed.contains($0.key) && !installed.contains($0.key) }
+            .map { ($0.key, $0.value) }.sorted { $0.id < $1.id }
+    }
+
+    @ViewBuilder
+    private func previewList(_ bundle: WidgetBundle) -> some View {
+        let toInstall = missing(bundle)
+        EditorCard(padding: 0) {
+            VStack(spacing: 0) {
+                ForEach(Array(bundle.widgets.enumerated()), id: \.element.id) { index, widget in
+                    if index > 0 { Divider().padding(.leading, 60) }
+                    Button {
+                        if selected.contains(widget.id) { selected.remove(widget.id) } else { selected.insert(widget.id) }
+                    } label: {
+                        HStack(spacing: 14) {
+                            RadioMark(on: selected.contains(widget.id))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(name(widget)).font(.headline)
+                                Text(widget.style.name).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(16)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        if !toInstall.isEmpty {
+            EditorCard {
+                Label("Nainstalují se addony", systemImage: "puzzlepiece.extension").font(.headline)
+                ForEach(toInstall, id: \.id) { addon in
+                    Text(URL(string: addon.url)?.host() ?? addon.id).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+        }
+        Button {
+            Task { await install(bundle) }
+        } label: {
+            Label("Importovat \(widgetCount(selected.count))", systemImage: "square.and.arrow.down")
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 52)
+        }
+        .buttonStyle(.glassProminent)
+        .disabled(busy || selected.isEmpty)
+    }
+
+    private func preview() async {
+        busy = true
+        defer { busy = false }
+        error = nil
+        bundle = nil
+        do {
+            let data: Data
+            if mode == .url {
+                guard let url = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
+                      ["http", "https"].contains(url.scheme?.lowercased()) else { throw AddonError.invalidURL }
+                let (body, response) = try await URLSession.shared.data(from: url)
+                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                    throw AddonError.badStatus(http.statusCode)
+                }
+                data = body
+            } else {
+                data = Data(text.utf8)
+            }
+            let parsed = try WidgetBundle.parse(data)
+            guard !parsed.widgets.isEmpty else {
+                error = "Soubor neobsahuje žádné widgety."
+                return
+            }
+            bundle = parsed
+            selected = Set(parsed.widgets.map(\.id))
+        } catch is DecodingError {
+            error = "Tohle nevypadá jako export widgetů z Fuze."
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func install(_ bundle: WidgetBundle) async {
+        busy = true
+        defer { busy = false }
+        var failed: [String] = []
+        for addon in missing(bundle) {
+            do { try await store.add(addon.url) } catch { failed.append(URL(string: addon.url)?.host() ?? addon.id) }
+        }
+        widgets.append(bundle.widgets.filter { selected.contains($0.id) }, addons: store.addons)
+        if failed.isEmpty {
+            dismiss()
+        } else {
+            error = "Widgety jsou přidané, ale tyto addony se nepodařilo nainstalovat: \(failed.joined(separator: ", "))."
+        }
+    }
+}
+
 private struct WidgetTile: View {
     @Environment(AddonStore.self) private var store
     @Environment(WidgetStore.self) private var widgets
@@ -220,104 +734,3 @@ private struct WidgetSettingsView: View {
     }
 }
 
-private struct ChooseStyleView: View {
-    @Environment(AddonStore.self) private var store
-
-    var body: some View {
-        // Náhledy používají první katalog, aby bylo vidět, jak bude styl vypadat s opravdovými plakáty.
-        let sample = HomeRow.all(store.addons).first?.source ?? .watchlist
-        WidgetData(source: sample, content: list)
-            .background(Color.fuzeBackground)
-            .navigationTitle("Vyber styl")
-            .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func list(_ state: WidgetState) -> some View {
-            ScrollView {
-                VStack(spacing: 14) {
-                    ForEach(WidgetStyle.allCases) { style in
-                        NavigationLink(value: EditorRoute.new(style)) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(style.name).font(.headline)
-                                    Text(style.summary).font(.caption).foregroundStyle(.secondary)
-                                }
-                                StylePreview(style: style, items: state.items.map(\.preview))
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.white.opacity(0.06), in: .rect(cornerRadius: 22))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding()
-            }
-    }
-}
-
-private struct NewWidgetView: View {
-    @Environment(AddonStore.self) private var store
-    @Environment(WidgetStore.self) private var widgets
-    let style: WidgetStyle
-    let onAdded: () -> Void
-
-    @State private var title = ""
-    @State private var source: WidgetSource?
-
-    var body: some View {
-        Form {
-            Section {
-                TextField("Název (nepovinné)", text: $title)
-            } footer: {
-                Text("Styl: \(style.name)")
-            }
-            Section("Knihovna") {
-                choice("Můj seznam", .watchlist)
-                choice("Pokračovat ve sledování", .continueWatching)
-            }
-            ForEach(store.addons) { addon in
-                let rows = addon.manifest.catalogs.filter { !$0.requiresInput }.map { HomeRow(addon: addon, catalog: $0) }
-                if !rows.isEmpty {
-                    Section(addon.manifest.name) {
-                        ForEach(rows) { row in choice(row.title, row.source, detail: row.subtitle) }
-                    }
-                }
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background(Color.fuzeBackground)
-        .navigationTitle("Nový widget")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Přidat") {
-                    guard let source else { return }
-                    let name = title.trimmingCharacters(in: .whitespaces)
-                    widgets.edit(store.addons) {
-                        $0.append(HomeWidget(style: style, source: source, title: name.isEmpty ? nil : name))
-                    }
-                    onAdded()
-                }
-                .disabled(source == nil)
-            }
-        }
-    }
-
-    private func choice(_ label: String, _ value: WidgetSource, detail: String? = nil) -> some View {
-        Button {
-            source = value
-        } label: {
-            HStack {
-                VStack(alignment: .leading) {
-                    Text(label)
-                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
-                }
-                Spacer()
-                if source == value { Image(systemName: "checkmark").foregroundStyle(.tint) }
-            }
-            .contentShape(.rect)
-        }
-        .tint(.primary)
-    }
-}

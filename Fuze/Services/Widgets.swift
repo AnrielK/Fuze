@@ -117,15 +117,24 @@ final class WidgetStore {
         UserDefaults.standard.removeObject(forKey: Self.key)
     }
 
-    func exportData(_ addons: [Addon]) -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return (try? encoder.encode(widgets(addons))) ?? Data()
+    /// Balík pro export; adresy addonů jsou volitelné, mohou obsahovat přístupový token.
+    func bundle(_ selected: [HomeWidget], addons: [Addon], includeAddons: Bool) -> WidgetBundle {
+        var urls: [String: String] = [:]
+        if includeAddons {
+            for widget in selected {
+                if case let .catalog(id, _, _) = widget.source, let addon = addons.first(where: { $0.manifest.id == id }) {
+                    urls[id] = addon.base
+                }
+            }
+        }
+        return WidgetBundle(widgets: selected, addons: urls.isEmpty ? nil : urls)
     }
 
-    func importData(_ data: Data) throws {
-        custom = try JSONDecoder().decode([HomeWidget].self, from: data)
-        save()
+    /// Přidá widgety na konec; každý dostane nové ID, aby se nepletl s existujícími.
+    func append(_ new: [HomeWidget], addons: [Addon]) {
+        edit(addons) { list in
+            list += new.map { var copy = $0; copy.id = UUID().uuidString; return copy }
+        }
     }
 
     private func save() {
@@ -133,12 +142,32 @@ final class WidgetStore {
     }
 }
 
-struct WidgetExport: Transferable {
-    let data: Data
+struct WidgetBundle: Codable {
+    var version = 1
+    var widgets: [HomeWidget]
+    /// ID manifestu → adresa addonu.
+    var addons: [String: String]?
 
-    static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .json) { $0.data }
-            .suggestedFileName("Fuze-widgety.json")
+    /// Přijme balík i starší export (jen pole widgetů).
+    static func parse(_ data: Data) throws -> WidgetBundle {
+        let decoder = JSONDecoder()
+        if let bundle = try? decoder.decode(WidgetBundle.self, from: data) { return bundle }
+        return WidgetBundle(widgets: try decoder.decode([HomeWidget].self, from: data))
+    }
+
+    func json() -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(self)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    }
+}
+
+/// „1 widget“, „3 widgety“, „5 widgetů“.
+func widgetCount(_ count: Int) -> String {
+    switch count {
+    case 1: "1 widget"
+    case 2...4: "\(count) widgety"
+    default: "\(count) widgetů"
     }
 }
 

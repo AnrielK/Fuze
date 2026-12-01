@@ -26,6 +26,24 @@ struct DetailView: View {
     }
     private var current: MetaPreview { resolved ?? item }
     private var isSeries: Bool { current.type == "series" && !videos.isEmpty }
+    /// Bez TMDB se použijí údaje, které posílá addon (např. Cinemeta).
+    private var trailers: [TMDBVideo] {
+        if let list = info?.trailers, !list.isEmpty { return list }
+        return (meta?.trailerStreams ?? []).compactMap(\.value).map { TMDBVideo(key: $0.ytId, name: $0.title ?? "Trailer") }
+    }
+
+    private var cast: [TMDBPerson] {
+        if let list = info?.cast, !list.isEmpty { return list }
+        return (meta?.cast ?? []).enumerated().map { TMDBPerson(id: $0.offset, name: $0.element, role: nil, photo: nil) }
+    }
+
+    private var about: [(String, String)] {
+        var rows = info?.about ?? []
+        if let director = meta?.director, !director.isEmpty { rows.insert(("Režie", director.joined(separator: ", ")), at: 0) }
+        if info == nil, let genres = meta?.genres, !genres.isEmpty { rows.append(("Žánr", genres.joined(separator: ", "))) }
+        return rows
+    }
+
     private var displayName: String { info?.title ?? meta?.name ?? current.name }
 
     private var art: Showcase {
@@ -49,26 +67,31 @@ struct DetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                ArtHeader(art: art, height: 540, showOverview: false)
-                actions.padding(.horizontal)
-                if let overview = art.overview {
-                    Text(overview)
-                        .lineLimit(expanded ? nil : 3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal)
-                        .onTapGesture { withAnimation { expanded.toggle() } }
+                // Tlačítka a popis leží přímo na spodku obrázku.
+                ArtHeader(art: art, height: 680, showOverview: false) {
+                    VStack(spacing: 14) {
+                        actions.padding(.top, 4)
+                        if let overview = art.overview {
+                            Text(overview)
+                                .font(.subheadline)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(expanded ? nil : 2)
+                                .foregroundStyle(.white.opacity(0.9))
+                                .onTapGesture { withAnimation { expanded.toggle() } }
+                        }
+                    }
                 }
                 if let tmdbError {
                     Text(tmdbError).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
                 }
                 if isSeries { episodesSection }
-                if let trailers = info?.trailers, !trailers.isEmpty {
+                if !trailers.isEmpty {
                     CollapsibleSection(title: "Trailery") { trailerRow(trailers) }
                 }
-                if let cast = info?.cast, !cast.isEmpty {
+                if !cast.isEmpty {
                     CollapsibleSection(title: "Obsazení") { CastRow(cast: cast) }
                 }
-                if let about = info?.about, !about.isEmpty {
+                if !about.isEmpty {
                     CollapsibleSection(title: "Informace") { aboutSection(about) }
                 }
                 if let providers {
@@ -127,7 +150,7 @@ struct DetailView: View {
                         .font(.headline)
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(.white, in: .capsule)
+                        .background(.white, in: .rect(cornerRadius: 16))
                 }
                 .buttonStyle(.plain)
             }
@@ -136,10 +159,9 @@ struct DetailView: View {
                 Button {
                     watchlist.toggle(richItem)
                 } label: {
-                    Image(systemName: saved ? "bookmark.fill" : "bookmark").font(.title3).frame(width: 36, height: 36)
+                    SquareIcon(symbol: saved ? "bookmark.fill" : "bookmark")
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.roundedRectangle(radius: 14))
+                .buttonStyle(.plain)
                 .accessibilityLabel(saved ? "Odebrat z Mého seznamu" : "Přidat do Mého seznamu")
             }
             if loaded && !isSeries {
@@ -147,10 +169,9 @@ struct DetailView: View {
                 Button {
                     watch.setWatched(!seen, movieContext)
                 } label: {
-                    Image(systemName: seen ? "eye.fill" : "eye").font(.title3).frame(width: 36, height: 36)
+                    SquareIcon(symbol: seen ? "eye.fill" : "eye")
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.roundedRectangle(radius: 14))
+                .buttonStyle(.plain)
                 .accessibilityLabel(seen ? "Označit jako nezhlédnuté" : "Označit jako zhlédnuté")
             }
         }
@@ -363,5 +384,17 @@ struct DetailView: View {
             // Chybějící řada na TMDB nesmí zastavit ostatní.
             if let list = try? await client.season(found.id, number) { episodes[number] = list }
         }
+    }
+}
+
+private struct SquareIcon: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(.black)
+            .frame(width: 50, height: 50)
+            .background(.white.opacity(0.85), in: .rect(cornerRadius: 16))
     }
 }
