@@ -28,6 +28,12 @@ final class SampleBufferRenderer: @unchecked Sendable {
         self.layer = layer
     }
 
+    func resetFrameCount() {
+        lock.lock()
+        rendered = 0
+        lock.unlock()
+    }
+
     func setVideoSize(width: Int, height: Int) {
         guard width > 0, height > 0 else { return }
         lock.lock()
@@ -144,32 +150,30 @@ final class SampleBufferRenderer: @unchecked Sendable {
     }
 }
 
-/// Obraz v obraze: během PiP hraje druhá instance mpv, která kreslí do vrstvy pro systém.
-/// Hlavní přehrávač mezitím stojí a po návratu pokračuje od místa, kde PiP skončilo.
+/// Obraz v obraze. Hraje dál stejná instance mpv, jen se jí přepne výstup z Metalu
+/// na kreslení do paměti (`vo=libmpv`), odkud jdou snímky do vrstvy pro systémové PiP.
+/// Nic se tak znovu nenačítá ze sítě a zvuk ani pozice se nepřeruší.
 @MainActor
 @Observable
 final class PiPController: NSObject {
     private(set) var isActive = false
-    private(set) var time: Double = 0
-    private(set) var duration: Double = 0
-    private(set) var isPaused = false
     /// Proč se obraz v obraze nespustil.
     var message: String?
 
-    @ObservationIgnored let layer = AVSampleBufferDisplayLayer()
+    @ObservationIgnored let layer: AVSampleBufferDisplayLayer
+    @ObservationIgnored let renderer: SampleBufferRenderer
+    @ObservationIgnored weak var player: MPVPlayer?
     @ObservationIgnored private var controller: AVPictureInPictureController?
-    @ObservationIgnored private var core: MPVCore?
-    @ObservationIgnored private var renderer: SampleBufferRenderer?
     @ObservationIgnored private var timebase: CMTimebase?
     @ObservationIgnored private var restoring = false
     @ObservationIgnored private var starting: Task<Void, Never>?
-    /// Hlavní přehrávač převezme pozici; `resume` značí návrat do aplikace.
-    @ObservationIgnored var onFinish: ((_ time: Double, _ resume: Bool) -> Void)?
-    @ObservationIgnored var onEnded: (() -> Void)?
 
     static var isSupported: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
 
     override init() {
+        let layer = AVSampleBufferDisplayLayer()
+        self.layer = layer
+        renderer = SampleBufferRenderer(layer: layer)
         super.init()
         layer.videoGravity = .resizeAspect
         var created: CMTimebase?
@@ -192,44 +196,33 @@ final class PiPController: NSObject {
         self.controller = controller
     }
 
-    /// Spustí druhý přehrávač a PiP okno otevře, jakmile má první snímek a systém PiP dovolí.
-    func start(url: URL, headers: [String: String], at time: Double, options: [String: String]) {
-        guard !isActive else { return }
+    /// Přepne výstup do paměti a PiP okno otevře, jakmile je první snímek a systém PiP dovolí.
+    func start() {
+        guard !isActive, let player else { return }
         message = nil
         guard let controller else {
             message = "Obraz v obraze není v tomto zařízení dostupný."
             return
         }
-        let renderer = SampleBufferRenderer(layer: layer)
-        var all = options
-        all["start"] = String(format: "%.2f", time)
-        self.time = time
-        isPaused = false
-        let core = MPVCore(output: .software(renderer), url: url, headers: headers, start: 0,
-                           languages: [], extra: all) { [weak self] in self?.handle($0) }
-        guard let core else {
-            message = "Obraz v obraze: přehrávač se nepodařilo spustit."
-            return
-        }
-        self.core = core
-        self.renderer = renderer
         isActive = true
         restoring = false
+        renderer.resetFrameCount()
+        player.setOutput(software: true)
+        let renderer = renderer
         starting = Task { [weak self] in
-            let deadline = Date.now.addingTimeInterval(8)
+            let deadline = Date.now.addingTimeInterval(10)
             while Date.now < deadline, !Task.isCancelled {
-                guard let self else { return }
                 if renderer.frameCount > 0 && controller.isPictureInPicturePossible {
+                    self?.starting = nil
                     controller.invalidatePlaybackState()
                     controller.startPictureInPicture()
-                    self.starting = nil
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(50))
             }
             guard let self, !Task.isCancelled else { return }
             let reason = renderer.frameCount == 0 ? "žádný obraz" : "systém PiP nepovolil"
-            self.fail("Obraz v obraze se nespustil (\(reason)).")
+            self.finish(resume: true, message: "Obraz v obraze se nespustil (\(reason)).")
         }
     }
 
@@ -237,56 +230,26 @@ final class PiPController: NSObject {
         if let starting {
             starting.cancel()
             self.starting = nil
-            fail(nil)
-        } else {
+            finish(resume: true, message: nil)
+        } else if isActive {
             controller?.stopPictureInPicture()
         }
     }
 
-    private func fail(_ text: String?) {
-        let position = time
-        teardown()
-        message = text
-        onFinish?(position, true)
+    /// Hlavní přehrávač změnil pauzu, pozici nebo délku.
+    func playbackChanged(paused: Bool? = nil) {
+        guard isActive else { return }
+        if let paused, let timebase { CMTimebaseSetRate(timebase, rate: paused ? 0 : 1) }
+        controller?.invalidatePlaybackState()
     }
 
-    private func teardown() {
-        core?.shutdown()
-        core = nil
-        renderer = nil
-        layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
+    private func finish(resume: Bool, message text: String?) {
+        guard isActive else { return }
         isActive = false
-    }
-
-    private func handle(_ event: PlayerEvent) {
-        switch event {
-        case .time(let value):
-            let jumped = abs(value - time) > 2
-            time = value
-            if jumped { controller?.invalidatePlaybackState() }
-        case .duration(let value):
-            duration = value
-            controller?.invalidatePlaybackState()
-        case .paused(let value):
-            isPaused = value
-            if let timebase { CMTimebaseSetRate(timebase, rate: value ? 0 : 1) }
-            controller?.invalidatePlaybackState()
-        case .video(let width, let height, _):
-            renderer?.setVideoSize(width: width, height: height)
-        case .ended:
-            onEnded?()
-            stop()
-        case .failed(let text):
-            if starting != nil {
-                starting?.cancel()
-                starting = nil
-                fail("Obraz v obraze: \(text)")
-            } else {
-                stop()
-            }
-        default:
-            break
-        }
+        layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
+        player?.setOutput(software: false)
+        if !resume { player?.pause() }
+        message = text
     }
 }
 
@@ -301,17 +264,17 @@ extension PiPController: AVPictureInPictureControllerDelegate {
 
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         MainActor.assumeIsolated {
-            let position = time
-            let resume = restoring && !isPaused
-            teardown()
-            onFinish?(position, resume)
+            // Zavření křížkem video zastaví, návrat do aplikace ho nechá hrát.
+            finish(resume: restoring, message: nil)
         }
     }
 
     nonisolated func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
                                                 failedToStartPictureInPictureWithError error: Error) {
         MainActor.assumeIsolated {
-            fail("Obraz v obraze se nespustil: \(error.localizedDescription)")
+            starting?.cancel()
+            starting = nil
+            finish(resume: true, message: "Obraz v obraze se nespustil: \(error.localizedDescription)")
         }
     }
 }
@@ -319,24 +282,24 @@ extension PiPController: AVPictureInPictureControllerDelegate {
 extension PiPController: AVPictureInPictureSampleBufferPlaybackDelegate {
     nonisolated func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
                                                 setPlaying playing: Bool) {
-        MainActor.assumeIsolated { core?.set("pause", playing ? "no" : "yes") }
+        MainActor.assumeIsolated { playing ? player?.play() : player?.pause() }
     }
 
     nonisolated func pictureInPictureControllerTimeRangeForPlayback(
         _ pictureInPictureController: AVPictureInPictureController
     ) -> CMTimeRange {
         MainActor.assumeIsolated {
-            guard duration > 0, let timebase else {
+            guard let player, player.duration > 0, let timebase else {
                 return CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
             }
             let now = CMTimebaseGetTime(timebase).seconds
-            return CMTimeRange(start: CMTime(seconds: now - time, preferredTimescale: 1000),
-                               duration: CMTime(seconds: duration, preferredTimescale: 1000))
+            return CMTimeRange(start: CMTime(seconds: now - player.time, preferredTimescale: 1000),
+                               duration: CMTime(seconds: player.duration, preferredTimescale: 1000))
         }
     }
 
     nonisolated func pictureInPictureControllerIsPlaybackPaused(_ pictureInPictureController: AVPictureInPictureController) -> Bool {
-        MainActor.assumeIsolated { isPaused }
+        MainActor.assumeIsolated { player?.isPaused ?? true }
     }
 
     nonisolated func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
@@ -345,9 +308,7 @@ extension PiPController: AVPictureInPictureSampleBufferPlaybackDelegate {
     nonisolated func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
                                                 skipByInterval skipInterval: CMTime,
                                                 completion completionHandler: @escaping () -> Void) {
-        MainActor.assumeIsolated {
-            core?.command(["seek", String(skipInterval.seconds), "relative"])
-        }
+        MainActor.assumeIsolated { player?.skip(skipInterval.seconds) }
         completionHandler()
     }
 }

@@ -24,7 +24,8 @@ enum PlayerEvent {
 
 /// Kam mpv kreslí: Metal (běžné přehrávání, HDR) nebo do paměti pro obraz v obraze.
 enum VideoOutput {
-    case metal(CAMetalLayer, hdr: Bool)
+    /// `pip` je připravené kreslení do paměti, na které se přepne výstup pro obraz v obraze.
+    case metal(CAMetalLayer, hdr: Bool, pip: SampleBufferRenderer?)
     case software(SampleBufferRenderer)
 }
 
@@ -47,7 +48,8 @@ final class MPVCore {
         ]
         let keepAlive: AnyObject
         switch output {
-        case .metal(let layer, let hdr):
+        case .metal(let layer, let hdr, let pip):
+            self.renderer = pip
             var wid = Int64(Int(bitPattern: Unmanaged.passUnretained(layer).toOpaque()))
             mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &wid)
             options["vo"] = "gpu-next"
@@ -78,8 +80,12 @@ final class MPVCore {
             return nil
         }
         if let renderer, !renderer.attach(mpv) {
-            mpv_terminate_destroy(mpv)
-            return nil
+            if case .software = output {
+                mpv_terminate_destroy(mpv)
+                return nil
+            }
+            // Bez kreslení do paměti jen nebude obraz v obraze.
+            self.renderer = nil
         }
         handle = mpv
 
@@ -118,6 +124,8 @@ final class MPVCore {
     func set(_ name: String, _ value: String) {
         command(["set", name, value])
     }
+
+    var supportsSoftwareOutput: Bool { renderer != nil }
 
     func shutdown() {
         // Kreslení do paměti se musí ukončit dřív, než se zničí jádro.

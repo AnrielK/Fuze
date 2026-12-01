@@ -20,8 +20,8 @@ final class MPVPlayer {
 
     /// Obraz v obraze; během něj hraje vlastní instance mpv.
     let pip = PiPController()
-    /// Pozice i během obrazu v obraze.
-    var currentTime: Double { pip.isActive ? pip.time : time }
+    /// Pozice (dřív se lišila během obrazu v obraze).
+    var currentTime: Double { time }
 
     static let hdrKey = "hdrPassthrough"
     /// Displej umí HDR (EDR) a uživatel passthrough nevypnul.
@@ -51,7 +51,9 @@ final class MPVPlayer {
     private func startIfReady() {
         guard core == nil, !isStopped, let layer, let pending else { return }
         let languages = Locale.preferredLanguages.compactMap { Locale(identifier: $0).language.languageCode?.identifier }
-        core = MPVCore(output: .metal(layer, hdr: Self.hdrEnabled), url: pending.url, headers: pending.headers,
+        pip.player = self
+        core = MPVCore(output: .metal(layer, hdr: Self.hdrEnabled, pip: PiPController.isSupported ? pip.renderer : nil),
+                       url: pending.url, headers: pending.headers,
                        start: pending.start, languages: languages) { [weak self] in self?.handle($0) }
         if core == nil { error = "Přehrávač se nepodařilo spustit." }
     }
@@ -59,9 +61,16 @@ final class MPVPlayer {
     private func handle(_ event: PlayerEvent) {
         guard !isStopped else { return }
         switch event {
-        case .time(let value): time = value
-        case .duration(let value): duration = value
-        case .paused(let value): isPaused = value
+        case .time(let value):
+            let jumped = abs(value - time) > 2
+            time = value
+            if jumped { pip.playbackChanged() }
+        case .duration(let value):
+            duration = value
+            pip.playbackChanged()
+        case .paused(let value):
+            isPaused = value
+            pip.playbackChanged(paused: value)
         case .buffering(let value): isBuffering = value
         case .tracks(let value): tracks = value
         case .loaded: isLoaded = true
@@ -70,41 +79,31 @@ final class MPVPlayer {
         case .video(let width, let height, let gamma):
             isHDR = ["pq", "hlg"].contains(gamma)
             if !aspectNudged { videoSize = (width, height) }
+            pip.renderer.setVideoSize(width: width, height: height)
         }
     }
 
     // MARK: Obraz v obraze
 
     func startPiP() {
-        guard let pending, isLoaded, !pip.isActive else { return }
-        var options = ["pause": "no"]
-        if let audio = tracks.first(where: { $0.type == "audio" && $0.selected }) { options["aid"] = String(audio.id) }
-        // Externí titulky se načtou ve stejném pořadí, takže čísla stop sedí.
-        if !temporaryFiles.isEmpty { options["sub-files"] = temporaryFiles.map(\.path).joined(separator: ":") }
-        options["sid"] = tracks.first(where: { $0.type == "sub" && $0.selected }).map { String($0.id) } ?? "no"
-        let wasPaused = isPaused
-        pip.onFinish = { [weak self] time, resume in self?.finishPiP(at: time, resume: resume) }
-        core?.set("pause", "yes")
-        setVideoEnabled(false)
-        pip.start(url: pending.url, headers: pending.headers, at: time, options: options)
-        if !pip.isActive {
-            setVideoEnabled(true)
-            if !wasPaused { core?.set("pause", "no") }
+        guard isLoaded, !pip.isActive else { return }
+        guard core?.supportsSoftwareOutput == true else {
+            pip.message = "Obraz v obraze: kreslení do paměti se nepodařilo připravit."
+            return
         }
+        pip.start()
     }
 
     func stopPiP() { pip.stop() }
 
-    private func finishPiP(at position: Double, resume: Bool) {
-        guard !isStopped else { return }
-        time = position
-        seek(to: position)
-        setVideoEnabled(true)
-        core?.set("pause", resume ? "no" : "yes")
+    /// Přepnutí výstupu za běhu; dekodér i stream zůstanou, takže se nic znovu nenačítá.
+    func setOutput(software: Bool) {
+        core?.set("vo", software ? "libmpv" : "gpu-next")
     }
 
     func togglePause() { core?.set("pause", isPaused ? "no" : "yes") }
     func pause() { core?.set("pause", "yes") }
+    func play() { core?.set("pause", "no") }
     func seek(to seconds: Double) { core?.command(["seek", String(seconds), "absolute"]) }
     func skip(_ seconds: Double) { core?.command(["seek", String(seconds), "relative"]) }
     func setSpeed(_ speed: Double) { core?.set("speed", String(speed)) }

@@ -125,7 +125,7 @@ struct PlayerView: View {
 
     private var visible: Bool { showControls || player.isPaused || player.error != nil }
 
-    private var playing: Bool { player.pip.isActive ? !player.pip.isPaused : !player.isPaused }
+    private var playing: Bool { !player.isPaused }
 
     private var progress: Double {
         player.duration > 0 ? player.currentTime / player.duration * 100 : 0
