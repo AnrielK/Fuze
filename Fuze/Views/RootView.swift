@@ -27,7 +27,10 @@ struct RootView: View {
         .sheet(isPresented: $searching) {
             SearchView()
                 .presentationDetents([.large])
-                .presentationBackground { AmbientBackground(url: ambient.url) }
+                // Neutrální šedá s jen nepatrným nádechem barvy z banneru.
+                .presentationBackground {
+                    AmbientBackground(url: ambient.url, strength: 0.1, base: Color(white: 0.2))
+                }
         }
     }
 }

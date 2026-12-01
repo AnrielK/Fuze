@@ -70,7 +70,7 @@ struct DetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 // Tlačítka a popis leží přímo na spodku obrázku.
-                ArtHeader(art: art, height: 640, showOverview: false, compact: true) {
+                ArtHeader(art: art, height: 640, showOverview: false, compact: true, stretchy: true) {
                     VStack(spacing: 14) {
                         actions.padding(.top, 4)
                         if let overview = art.overview {

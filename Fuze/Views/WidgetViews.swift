@@ -397,6 +397,10 @@ struct HeroCarousel: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .frame(height: height)
+            .visualEffect { content, proxy in
+                content.stretchy(proxy, height: height, enabled: true)
+            }
+            .zIndex(-1)
 
             if items.count > 1 { PageDots(count: items.count, current: page) }
         }

@@ -81,10 +81,13 @@ final class Ambient {
 /// Tmavé pozadí s rozmazanými barvami obrázku.
 struct AmbientBackground: View {
     let url: URL?
+    /// Jak moc barvy obrázku prosvítají (0–1).
+    var strength: Double = 0.28
+    var base: Color = .fuzeBackground
 
     var body: some View {
         ZStack {
-            Color.fuzeBackground
+            base
             Color.clear
                 .overlay {
                     if let url {
@@ -95,15 +98,15 @@ struct AmbientBackground: View {
                         }
                         .blur(radius: 100)
                         .saturation(0.9)
-                        .opacity(0.28)
+                        .opacity(strength)
                         .transition(.opacity)
                         .id(url)
                     }
                 }
                 .clipped()
             LinearGradient(stops: [.init(color: .clear, location: 0),
-                                   .init(color: Color.fuzeBackground.opacity(0.5), location: 0.5),
-                                   .init(color: Color.fuzeBackground.opacity(0.8), location: 1)],
+                                   .init(color: base.opacity(0.5), location: 0.5),
+                                   .init(color: base.opacity(0.8), location: 1)],
                            startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()

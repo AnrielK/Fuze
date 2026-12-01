@@ -88,6 +88,8 @@ struct ArtHeader<Extra: View>: View {
     let height: CGFloat
     var showOverview = true
     var compact = false
+    /// Obrázek se při stažení dolů zvětší a při posunu nahoru jede pomaleji (paralaxa).
+    var stretchy = false
     @ViewBuilder var extra: () -> Extra
 
     var body: some View {
@@ -111,10 +113,13 @@ struct ArtHeader<Extra: View>: View {
                                        .init(color: .clear, location: 1)],
                                startPoint: .top, endPoint: .bottom)
             }
+            .visualEffect { content, proxy in
+                content.stretchy(proxy, height: height, enabled: stretchy)
+            }
             VStack(spacing: 10) {
                 if let logo = art.logo {
                     AsyncImage(url: logo) { $0.resizable().scaledToFit() } placeholder: { title }
-                        .frame(maxWidth: compact ? 260 : 300, maxHeight: compact ? 90 : 110)
+                        .frame(maxWidth: compact ? 320 : 340, maxHeight: compact ? 120 : 140)
                         .accessibilityLabel(art.title)
                 } else {
                     title
@@ -140,7 +145,7 @@ struct ArtHeader<Extra: View>: View {
 
     private var titleText: some View {
         Text(art.title)
-            .font(.system(size: compact ? 32 : 38, weight: .heavy))
+            .font(.system(size: compact ? 36 : 42, weight: .heavy))
             .multilineTextAlignment(.center)
             .lineLimit(2)
             .minimumScaleFactor(0.5)
@@ -149,7 +154,7 @@ struct ArtHeader<Extra: View>: View {
 
 extension ArtHeader where Extra == EmptyView {
     init(art: Showcase, height: CGFloat, showOverview: Bool = true) {
-        self.init(art: art, height: height, showOverview: showOverview, compact: false) { EmptyView() }
+        self.init(art: art, height: height, showOverview: showOverview, compact: false, stretchy: false) { EmptyView() }
     }
 }
 
@@ -170,3 +175,13 @@ struct PageDots: View {
     }
 }
 
+
+extension VisualEffect {
+    /// Zvětšení při přetažení nahoře a paralaxa při posunu, podle polohy ve ScrollView.
+    func stretchy(_ proxy: GeometryProxy, height: CGFloat, enabled: Bool) -> some VisualEffect {
+        let y = enabled ? proxy.frame(in: .scrollView(axis: .vertical)).minY : 0
+        return self
+            .scaleEffect(y > 0 ? 1 + y / height : 1, anchor: .bottom)
+            .offset(y: y < 0 ? -y * 0.35 : 0)
+    }
+}
