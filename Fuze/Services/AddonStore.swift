@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import CryptoKit
+import OSLog
 
 struct Addon: Identifiable, Hashable {
     let base: String
@@ -12,6 +13,7 @@ struct Addon: Identifiable, Hashable {
 @Observable
 final class AddonStore {
     private static let key = "addonURLs"
+    private static let log = Logger(subsystem: "com.anrielk.fuze", category: "addons")
 
     private(set) var urls: [String] = AddonStore.loadURLs()
     private(set) var addons: [Addon] = []
@@ -56,20 +58,18 @@ final class AddonStore {
     func reload() async {
         isLoading = true
         defer { isLoading = false }
-        NSLog("fuze: reload urls=%@", urls.description)
         // Každý addon se zapíše hned po stažení, pomalý nezdržuje ostatní.
         await withDiscardingTaskGroup { group in
             for base in urls {
                 group.addTask { await self.load(base) }
             }
         }
-        NSLog("fuze: reload end addons=%d failures=%d", addons.count, failures.count)
+        Self.log.info("reload end addons=\(self.addons.count, privacy: .public) failures=\(self.failures.count, privacy: .public)")
     }
 
     private func load(_ base: String) async {
         do {
             let (manifest, data) = try await AddonClient.manifest(base: base)
-            NSLog("fuze: manifest ok base=%@ known=%d cancelled=%d", base, urls.contains(base) ? 1 : 0, Task.isCancelled ? 1 : 0)
             // Addon mohl být mezitím odebrán.
             guard urls.contains(base) else { return }
             try? data.write(to: Self.cacheFile(base))
@@ -78,7 +78,6 @@ final class AddonStore {
             failures[base] = nil
             sort()
         } catch {
-            NSLog("fuze: manifest error %@", String(describing: error))
             guard urls.contains(base) else { return }
             failures[base] = error.localizedDescription
         }

@@ -16,14 +16,17 @@ xcrun simctl bootstatus "$UDID" -b
 xcrun simctl install "$UDID" "$APP"
 
 launch() {
-  BEFORE=$(grep -c "GET /catalog/" http.log || true)
   echo "== $1"
   shift
   PID=$(xcrun simctl launch "$UDID" $ID "$@" | awk '{print $2}')
-  # Studený simulátor je pomalý; čeká se až 150 s.
+  # Studený simulátor je pomalý; čeká se až 150 s na načtení addonu.
+  OK=""
   for _ in $(seq 30); do
     sleep 5
-    [ "$(grep -c 'GET /catalog/' http.log || true)" -gt "$BEFORE" ] && break
+    if xcrun simctl spawn "$UDID" log show --last 1m --style compact \
+        --predicate "subsystem == 'com.anrielk.fuze' AND processIdentifier == $PID" | grep -q 'addons=1 '; then
+      OK=1; break
+    fi
   done
   sleep 5
   if ! kill -0 "$PID" 2>/dev/null; then
@@ -33,17 +36,12 @@ launch() {
     exit 1
   fi
   echo "běží"
-  # Katalog se vyžádá jen tehdy, když se addon opravdu načetl.
-  if [ "$(grep -c 'GET /catalog/' http.log || true)" -le "$BEFORE" ]; then
-    echo "KATALOG SE NENAČETL"; grep 'GET /' http.log || true
-    xcrun simctl io "$UDID" screenshot fail.png >/dev/null 2>&1
-    sips -Z 700 -s format jpeg -s formatOptions 50 fail.png --out fail.jpg >/dev/null
-    echo "SCREEN-BEGIN"; base64 -i fail.jpg | fold -w 200; echo "SCREEN-END"
-    xcrun simctl spawn "$UDID" log show --last 4m --style compact --predicate 'process == "Fuze"' | grep -E 'fuze:' | tail -20 | cut -c1-600
-    sample "$PID" 3 -mayDie 2>/dev/null | grep -E 'in Fuze\)' | head -30
+  if [ -z "$OK" ]; then
+    echo "ADDON SE NENAČETL"
+    xcrun simctl spawn "$UDID" log show --last 4m --style compact --predicate "subsystem == 'com.anrielk.fuze'" | tail -20
     exit 1
   fi
-  echo "katalog načten"
+  echo "addon načten"
   xcrun simctl io "$UDID" screenshot "screen-$RANDOM.png" >/dev/null 2>&1 || true
   xcrun simctl terminate "$UDID" $ID
 }
