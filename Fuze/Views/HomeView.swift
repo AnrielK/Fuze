@@ -2,25 +2,16 @@ import SwiftUI
 
 struct HomeView: View {
     @Environment(AddonStore.self) private var store
-    @Environment(WatchStore.self) private var watch
-    @Environment(HomeLayout.self) private var layout
+    @Environment(WidgetStore.self) private var widgets
     @State private var editing = false
 
-    private var visible: [HomeRow] {
-        layout.arranged(HomeRow.all(store.addons)).filter { !layout.hidden.contains($0.id) }
-    }
-
     var body: some View {
+        let list = widgets.widgets(store.addons)
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 28) {
-                    if let hero = layout.hero(in: visible) {
-                        HeroCarousel(row: hero).id(hero.id)
-                    } else {
-                        Color.clear.frame(height: 110)
-                    }
-                    ContinueRow()
-                    ForEach(visible) { CatalogRow(row: $0) }
+                LazyVStack(alignment: .leading, spacing: 30) {
+                    if list.first?.style != .hero { Color.clear.frame(height: 90) }
+                    ForEach(list) { WidgetView(widget: $0) }
                 }
                 .padding(.bottom, 32)
             }
@@ -28,28 +19,33 @@ struct HomeView: View {
             .scrollEdgeEffectHidden(true, for: .top)
             .background(Color.fuzeBackground)
             .overlay {
-                if store.addons.isEmpty && watch.entries.isEmpty {
-                    if store.isLoading {
-                        ProgressView()
-                    } else {
-                        ContentUnavailableView("Žádný obsah", systemImage: "puzzlepiece.extension",
-                                               description: Text("Přidej addon na kartě Addony."))
+                if store.addons.isEmpty && !store.isLoading && widgets.custom == nil {
+                    ContentUnavailableView("Žádný obsah", systemImage: "puzzlepiece.extension",
+                                           description: Text("Přidej addon v Nastavení → Addony."))
+                }
+            }
+            .refreshable {
+                CatalogCache.clear()
+                await store.reload()
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Upravit domovskou obrazovku", systemImage: "square.grid.2x2") { editing = true }
+                    } label: {
+                        Image(systemName: "person.crop.circle")
                     }
                 }
             }
-            .refreshable { await store.reload() }
-            .toolbar {
-                Button("Upravit domovskou obrazovku", systemImage: "slider.horizontal.3") { editing = true }
-            }
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $editing) { HomeEditorView() }
+            .fullScreenCover(isPresented: $editing) { WidgetEditorView() }
             .fuzeDestinations()
         }
     }
 }
 
 extension View {
-    /// Společné cíle navigace pro Domů a Hledat.
+    /// Společné cíle navigace pro Domů, Knihovnu a Hledat.
     func fuzeDestinations() -> some View {
         navigationDestination(for: MetaPreview.self) { DetailView(item: $0) }
             .navigationDestination(for: CatalogRoute.self) { CatalogGridView(route: $0) }
@@ -60,52 +56,5 @@ extension View {
                     StreamsView(context: context)
                 }
             }
-    }
-}
-
-struct HomeEditorView: View {
-    @Environment(AddonStore.self) private var store
-    @Environment(HomeLayout.self) private var layout
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        let rows = layout.arranged(HomeRow.all(store.addons))
-        NavigationStack {
-            List {
-                Section("Hlavní banner") {
-                    Picker("Katalog", selection: Binding(get: { layout.heroID ?? "" },
-                                                         set: { layout.setHero($0.isEmpty ? nil : $0) })) {
-                        Text("Automaticky").tag("")
-                        Text("Vypnuto").tag(HomeLayout.none)
-                        ForEach(rows) { Text($0.title).tag($0.id) }
-                    }
-                }
-                Section {
-                    ForEach(rows) { row in
-                        Toggle(isOn: Binding(get: { !layout.hidden.contains(row.id) },
-                                             set: { layout.setVisible($0, row.id) })) {
-                            VStack(alignment: .leading) {
-                                Text(row.title)
-                                Text(row.subtitle).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .onMove { layout.move(rows, from: $0, to: $1) }
-                } header: {
-                    Text("Řady")
-                } footer: {
-                    Text("Pořadí změníš přetažením.")
-                }
-                Section {
-                    Button("Obnovit výchozí", role: .destructive) { layout.reset() }
-                }
-            }
-            .environment(\.editMode, .constant(.active))
-            .navigationTitle("Domovská obrazovka")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Hotovo") { dismiss() } }
-            }
-        }
     }
 }

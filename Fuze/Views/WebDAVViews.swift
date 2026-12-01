@@ -11,29 +11,27 @@ struct WebDAVView: View {
     @State private var adding = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                ForEach(store.servers) { server in
-                    NavigationLink(value: Folder(server: server, url: server.url, title: server.name)) {
-                        VStack(alignment: .leading) {
-                            Text(server.name)
-                            Text(server.url.host() ?? "").font(.caption).foregroundStyle(.secondary)
-                        }
+        List {
+            ForEach(store.servers) { server in
+                NavigationLink(value: Folder(server: server, url: server.url, title: server.name)) {
+                    VStack(alignment: .leading) {
+                        Text(server.name)
+                        Text(server.url.host() ?? "").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                .onDelete { store.remove(at: $0) }
             }
-            .overlay {
-                if store.servers.isEmpty {
-                    ContentUnavailableView("Žádný server", systemImage: "externaldrive",
-                                           description: Text("Přidej WebDAV server tlačítkem +."))
-                }
-            }
-            .navigationTitle("Soubory")
-            .toolbar { Button("Přidat server", systemImage: "plus") { adding = true } }
-            .navigationDestination(for: Folder.self) { WebDAVFolderView(folder: $0) }
-            .sheet(isPresented: $adding) { AddServerView() }
+            .onDelete { store.remove(at: $0) }
         }
+        .overlay {
+            if store.servers.isEmpty {
+                ContentUnavailableView("Žádný server", systemImage: "externaldrive",
+                                       description: Text("Přidej WebDAV server tlačítkem +."))
+            }
+        }
+        .navigationTitle("Soubory")
+        .toolbar { Button("Přidat server", systemImage: "plus") { adding = true } }
+        .navigationDestination(for: Folder.self) { WebDAVFolderView(folder: $0) }
+        .sheet(isPresented: $adding) { AddServerView() }
     }
 }
 

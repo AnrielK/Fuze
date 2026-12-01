@@ -4,6 +4,7 @@ struct PosterCard: View {
     let item: MetaPreview
     /// Bez šířky se karta přizpůsobí buňce mřížky.
     var width: CGFloat? = 140
+    var progress: Double? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -14,6 +15,9 @@ struct PosterCard: View {
                         Rectangle().fill(.white.opacity(0.08))
                             .overlay(Image(systemName: "film").foregroundStyle(.secondary))
                     }
+                }
+                .overlay(alignment: .bottom) {
+                    if let progress { ProgressView(value: progress).tint(.white).padding(8) }
                 }
                 .clipShape(.rect(cornerRadius: 16))
             Text(item.name).font(.subheadline.weight(.medium)).lineLimit(1)

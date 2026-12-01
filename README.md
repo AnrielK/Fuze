@@ -13,7 +13,9 @@ Vlastní implementace; neobsahuje kód ani grafiku jiné aplikace.
 - adresy addonů v Keychainu
 - WebDAV (Basic ověření), včetně titulků ležících vedle videa
 - metadata z TMDB s vlastním API klíčem (Nastavení)
-- domovská obrazovka s hlavním bannerem, editor řad (pořadí, skrytí, banner), mřížka celého katalogu
+- záložky Domů, Knihovna (Můj seznam, rozkoukané, WebDAV), Nastavení (addony, servery, TMDB)
+- domovská obrazovka z widgetů: 7 stylů (banner, výběr, filmový pás, široké karty, klasická řada, žebříček, balíček karet), zdroje z katalogů addonů, Můj seznam, rozkoukané; editor s přetahováním, exportem a importem
+- detail: trailery, obsazení, informace, kde sledovat (JustWatch přes TMDB), recenze a podobné tituly
 
 ## Zatím chybí
 - HDR passthrough, Picture-in-Picture

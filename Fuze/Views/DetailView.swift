@@ -4,6 +4,8 @@ struct DetailView: View {
     @Environment(AddonStore.self) private var store
     @Environment(WatchStore.self) private var watch
     @Environment(TMDBSettings.self) private var tmdb
+    @Environment(WatchlistStore.self) private var watchlist
+    @Environment(\.openURL) private var openURL
     let item: MetaPreview
 
     @State private var meta: MetaDetail?
@@ -13,17 +15,21 @@ struct DetailView: View {
     @State private var tmdbError: String?
     @State private var season: Int?
     @State private var expanded = false
+    /// U podobných titulů z TMDB se ID převede na IMDb, se kterým pracují addony.
+    @State private var resolved: MetaPreview?
+    @State private var providers: TMDBProviders?
 
     private var videos: [MetaDetail.Video] { meta?.videos?.compactMap(\.value) ?? [] }
     /// Speciály (řada 0) až na konec.
     private var seasons: [Int] {
         Set(videos.map { $0.season ?? 0 }).sorted { ($0 == 0 ? Int.max : $0) < ($1 == 0 ? Int.max : $1) }
     }
-    private var isSeries: Bool { item.type == "series" && !videos.isEmpty }
-    private var displayName: String { info?.title ?? meta?.name ?? item.name }
+    private var current: MetaPreview { resolved ?? item }
+    private var isSeries: Bool { current.type == "series" && !videos.isEmpty }
+    private var displayName: String { info?.title ?? meta?.name ?? current.name }
 
     private var art: Showcase {
-        var art = Showcase(preview: item)
+        var art = Showcase(preview: current)
         if let meta { art.apply(meta) }
         if let info { art.apply(info) }
         return art
@@ -31,13 +37,13 @@ struct DetailView: View {
 
     /// Náhled s obrázkem pozadí pro řadu Pokračovat ve sledování.
     private var richItem: MetaPreview {
-        MetaPreview(id: item.id, type: item.type, name: displayName, poster: item.poster ?? meta?.poster,
-                    background: info?.backdrop?.absoluteString ?? meta?.background ?? item.background,
-                    releaseInfo: item.releaseInfo)
+        MetaPreview(id: current.id, type: current.type, name: displayName, poster: current.poster ?? meta?.poster,
+                    background: info?.backdrop?.absoluteString ?? meta?.background ?? current.background,
+                    releaseInfo: current.releaseInfo)
     }
 
     private var movieContext: PlaybackContext {
-        PlaybackContext(item: richItem, videoID: item.id, title: displayName)
+        PlaybackContext(item: richItem, videoID: current.id, title: displayName)
     }
 
     var body: some View {
@@ -56,13 +62,26 @@ struct DetailView: View {
                     Text(tmdbError).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
                 }
                 if isSeries { episodesSection }
+                if let trailers = info?.trailers, !trailers.isEmpty {
+                    CollapsibleSection(title: "Trailery") { trailerRow(trailers) }
+                }
                 if let cast = info?.cast, !cast.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "Obsazení")
-                        CastRow(cast: cast)
+                    CollapsibleSection(title: "Obsazení") { CastRow(cast: cast) }
+                }
+                if let about = info?.about, !about.isEmpty {
+                    CollapsibleSection(title: "Informace") { aboutSection(about) }
+                }
+                if let providers {
+                    CollapsibleSection(title: "Kde sledovat", note: "JustWatch přes TMDB") { providerRow(providers) }
+                }
+                if let reviews = info?.reviews, !reviews.isEmpty {
+                    CollapsibleSection(title: "Recenze", note: "Uživatelé TMDB") { reviewRow(reviews) }
+                }
+                if let related = info?.related, !related.isEmpty {
+                    CollapsibleSection(title: "Podobné") {
+                        ClassicRow(items: related.map { WidgetItem(preview: $0) })
                     }
                 }
-                if let about = info?.about, !about.isEmpty { aboutSection(about) }
             }
             .padding(.bottom, 32)
         }
@@ -70,12 +89,7 @@ struct DetailView: View {
         .scrollEdgeEffectHidden(true, for: .top)
         .background(Color.fuzeBackground)
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            guard !loaded else { return }
-            meta = await store.meta(type: item.type, id: item.id)
-            loaded = true
-        }
-        .task(id: tmdb.credential) { await loadTMDB() }
+        .task(id: tmdb.credential) { await load() }
     }
 
     // MARK: Akce
@@ -91,7 +105,7 @@ struct DetailView: View {
             return PlayTarget(context: movieContext,
                               label: watch.position(for: movieContext) > 0 ? "Pokračovat" : "Přehrát")
         }
-        if let entry = watch.entries.first(where: { $0.context.item.id == item.id }) {
+        if let entry = watch.entries.first(where: { $0.context.current.id == current.id }) {
             return PlayTarget(context: entry.context, label: "Pokračovat")
         }
         let regular = videos.filter { ($0.season ?? 0) > 0 && $0.isReleased }.sorted { $0.order < $1.order }
@@ -117,6 +131,17 @@ struct DetailView: View {
                 }
                 .buttonStyle(.plain)
             }
+            if loaded {
+                let saved = watchlist.contains(richItem)
+                Button {
+                    watchlist.toggle(richItem)
+                } label: {
+                    Image(systemName: saved ? "bookmark.fill" : "bookmark").font(.title3).frame(width: 36, height: 36)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.roundedRectangle(radius: 14))
+                .accessibilityLabel(saved ? "Odebrat z Mého seznamu" : "Přidat do Mého seznamu")
+            }
             if loaded && !isSeries {
                 let seen = watch.isWatched(movieContext)
                 Button {
@@ -125,7 +150,7 @@ struct DetailView: View {
                     Image(systemName: seen ? "eye.fill" : "eye").font(.title3).frame(width: 36, height: 36)
                 }
                 .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
+                .buttonBorderShape(.roundedRectangle(radius: 14))
                 .accessibilityLabel(seen ? "Označit jako nezhlédnuté" : "Označit jako zhlédnuté")
             }
         }
@@ -220,11 +245,83 @@ struct DetailView: View {
         }
     }
 
+    // MARK: Trailery, kde sledovat, recenze
+
+    private func trailerRow(_ trailers: [TMDBVideo]) -> some View {
+        ScrollView(.horizontal) {
+            LazyHStack(alignment: .top, spacing: 14) {
+                ForEach(trailers) { video in
+                    Button {
+                        if let url = video.url { openURL(url) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            FramedImage(url: video.thumbnail, ratio: 16 / 9, corner: 16)
+                                .overlay { Image(systemName: "play.fill").font(.largeTitle).shadow(radius: 6) }
+                            Text(video.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        }
+                        .frame(width: 280)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .contentMargins(.horizontal, 16, for: .scrollContent)
+    }
+
+    private func providerRow(_ providers: TMDBProviders) -> some View {
+        ScrollView(.horizontal) {
+            LazyHStack(alignment: .top, spacing: 14) {
+                ForEach(providers.entries) { provider in
+                    Button {
+                        if let link = providers.link { openURL(link) }
+                    } label: {
+                        VStack(spacing: 4) {
+                            FramedImage(url: provider.logo, ratio: 1, corner: 16).frame(width: 72)
+                            Text(provider.name).font(.caption).lineLimit(1)
+                            Text(provider.kind).font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .frame(width: 80)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .contentMargins(.horizontal, 16, for: .scrollContent)
+    }
+
+    private func reviewRow(_ reviews: [TMDBReview]) -> some View {
+        ScrollView(.horizontal) {
+            LazyHStack(alignment: .top, spacing: 14) {
+                ForEach(reviews) { review in
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(review.content).font(.subheadline).lineLimit(5)
+                        Spacer(minLength: 0)
+                        Divider()
+                        HStack {
+                            Text(review.author).font(.caption.weight(.semibold)).lineLimit(1)
+                            Spacer()
+                            if let date = review.date {
+                                Text(date, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(16)
+                    .frame(width: 290, height: 190, alignment: .topLeading)
+                    .background(.white.opacity(0.05), in: .rect(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.08)))
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .contentMargins(.horizontal, 16, for: .scrollContent)
+    }
+
     // MARK: Informace
 
     private func aboutSection(_ rows: [(String, String)]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Informace").font(.title2.bold())
             VStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Divider() }
@@ -236,23 +333,35 @@ struct DetailView: View {
     }
 
     /// TMDB jen doplňuje údaje z addonu; bez klíče nebo při chybě zůstává původní obsah.
-    private func loadTMDB() async {
-        info = nil
-        episodes = [:]
+    private func load() async {
         tmdbError = nil
-        guard let client = tmdb.client else { return }
-        do {
-            guard let found = try await client.info(id: item.id, type: item.type) else { return }
-            info = found
-            guard found.isSeries else { return }
-            // Seznam řad se bere z addonu, ten se může načíst později než TMDB.
-            while !loaded { try await Task.sleep(for: .milliseconds(200)) }
-            for number in seasons {
-                // Chybějící řada na TMDB nesmí zastavit ostatní.
-                if let list = try? await client.season(found.id, number) { episodes[number] = list }
+        episodes = [:]
+        providers = nil
+        let client = tmdb.client
+        var found: TMDBInfo?
+        if let client {
+            do {
+                found = try await client.info(id: item.id, type: item.type)
+            } catch {
+                if Task.isCancelled { return }
+                tmdbError = "TMDB: \(error.localizedDescription)"
             }
-        } catch {
-            if !Task.isCancelled { tmdbError = "TMDB: \(error.localizedDescription)" }
+        }
+        info = found
+        if !loaded {
+            if item.id.hasPrefix("tmdb:"), let imdb = found?.imdbID {
+                resolved = MetaPreview(id: imdb, type: item.type, name: item.name, poster: item.poster,
+                                       background: item.background, releaseInfo: item.releaseInfo)
+            }
+            meta = await store.meta(type: current.type, id: current.id)
+            loaded = true
+        }
+        guard let client, let found else { return }
+        providers = try? await client.providers(found.id, series: found.isSeries)
+        guard found.isSeries else { return }
+        for number in seasons {
+            // Chybějící řada na TMDB nesmí zastavit ostatní.
+            if let list = try? await client.season(found.id, number) { episodes[number] = list }
         }
     }
 }

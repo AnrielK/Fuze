@@ -20,6 +20,10 @@ struct TMDBInfo {
     let budget: Int64?
     let revenue: Int64?
     let cast: [TMDBPerson]
+    var imdbID: String?
+    var trailers: [TMDBVideo] = []
+    var related: [MetaPreview] = []
+    var reviews: [TMDBReview] = []
 
     var heroImage: URL? { textlessPoster ?? backdrop }
 
@@ -55,6 +59,33 @@ struct TMDBPerson: Identifiable {
     let name: String
     let role: String?
     let photo: URL?
+}
+
+struct TMDBVideo: Identifiable, Hashable {
+    let key: String
+    let name: String
+    var id: String { key }
+    var thumbnail: URL? { URL(string: "https://img.youtube.com/vi/\(key)/hqdefault.jpg") }
+    var url: URL? { URL(string: "https://www.youtube.com/watch?v=\(key)") }
+}
+
+struct TMDBReview: Identifiable, Hashable {
+    let id: String
+    let author: String
+    let content: String
+    let date: Date?
+}
+
+struct TMDBProvider: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let logo: URL?
+    let kind: String
+}
+
+struct TMDBProviders {
+    let link: URL?
+    let entries: [TMDBProvider]
 }
 
 struct TMDBEpisode {
@@ -153,7 +184,36 @@ struct TMDBClient {
             let budget: Int64?
             let revenue: Int64?
             let images: Images?
+            let imdbId: String?
+            let externalIds: External?
+            let videos: VideoList?
+            let recommendations: RelatedList?
+            let reviews: ReviewList?
 
+            struct External: Decodable { let imdbId: String? }
+            struct Video: Decodable {
+                let key: String
+                let name: String
+                let site: String
+                let type: String
+            }
+            struct VideoList: Decodable { let results: [Video] }
+            struct Related: Decodable {
+                let id: Int
+                let title: String?
+                let name: String?
+                let posterPath: String?
+                let releaseDate: String?
+                let firstAirDate: String?
+            }
+            struct RelatedList: Decodable { let results: [Related] }
+            struct Review: Decodable {
+                let id: String
+                let author: String
+                let content: String
+                let createdAt: String?
+            }
+            struct ReviewList: Decodable { let results: [Review] }
             struct Named: Decodable { let name: String }
             struct Picture: Decodable {
                 let filePath: String
@@ -166,8 +226,9 @@ struct TMDBClient {
         }
         let code = String(language.prefix(2))
         let details: Details = try await get("\(isSeries ? "tv" : "movie")/\(tmdbID)",
-                                             ["append_to_response": "credits,images",
-                                              "include_image_language": "\(code),en,null"])
+                                             ["append_to_response": "credits,images,videos,recommendations,reviews,external_ids",
+                                              "include_image_language": "\(code),en,null",
+                                              "include_video_language": "\(code),en"])
         /// SVG obrázky AsyncImage neumí zobrazit.
         func pick(_ list: [Details.Picture]?, _ languages: [String?]) -> String? {
             let usable = (list ?? []).filter { !$0.filePath.hasSuffix(".svg") }
@@ -181,7 +242,20 @@ struct TMDBClient {
             TMDBPerson(id: $0.id, name: $0.name, role: Self.text($0.character),
                        photo: Self.image($0.profilePath, "w185"))
         }
-        return TMDBInfo(id: tmdbID, isSeries: isSeries,
+        let trailers = (details.videos?.results ?? []).filter { $0.site == "YouTube" }
+            .sorted { ($0.type == "Trailer" ? 0 : 1) < ($1.type == "Trailer" ? 0 : 1) }
+            .prefix(8).map { TMDBVideo(key: $0.key, name: $0.name) }
+        let related = (details.recommendations?.results ?? []).prefix(20).compactMap { item -> MetaPreview? in
+            guard let name = item.title ?? item.name else { return nil }
+            return MetaPreview(id: "tmdb:\(item.id)", type: type, name: name,
+                               poster: Self.image(item.posterPath, "w342")?.absoluteString,
+                               releaseInfo: Self.text(item.releaseDate ?? item.firstAirDate).map { String($0.prefix(4)) })
+        }
+        let reviews = (details.reviews?.results ?? []).prefix(10).map {
+            TMDBReview(id: $0.id, author: $0.author, content: $0.content,
+                       date: $0.createdAt.flatMap { try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) })
+        }
+        var result = TMDBInfo(id: tmdbID, isSeries: isSeries,
                         title: Self.text(details.title ?? details.name),
                         overview: Self.text(details.overview),
                         year: Self.text(details.releaseDate ?? details.firstAirDate).map { String($0.prefix(4)) },
@@ -197,6 +271,44 @@ struct TMDBClient {
                         budget: details.budget,
                         revenue: details.revenue,
                         cast: Array(cast))
+        result.imdbID = Self.text(details.imdbId ?? details.externalIds?.imdbId)
+        result.trailers = Array(trailers)
+        result.related = related
+        result.reviews = Array(reviews)
+        return result
+    }
+
+    /// Kde titul legálně sledovat (data JustWatch přes TMDB) pro region zařízení.
+    func providers(_ id: Int, series: Bool) async throws -> TMDBProviders? {
+        struct Reply: Decodable {
+            struct Entry: Decodable {
+                let providerId: Int
+                let providerName: String
+                let logoPath: String?
+            }
+            struct Region: Decodable {
+                let link: String?
+                let flatrate: [Entry]?
+                let free: [Entry]?
+                let ads: [Entry]?
+                let rent: [Entry]?
+                let buy: [Entry]?
+            }
+            let results: [String: Region]
+        }
+        let reply: Reply = try await get("\(series ? "tv" : "movie")/\(id)/watch/providers")
+        let code = Locale.current.region?.identifier ?? "CZ"
+        guard let region = reply.results[code] else { return nil }
+        var seen = Set<Int>()
+        var entries: [TMDBProvider] = []
+        for (list, kind) in [(region.flatrate, "Předplatné"), (region.free, "Zdarma"), (region.ads, "S reklamami"),
+                             (region.rent, "Půjčení"), (region.buy, "Koupě")] {
+            for entry in list ?? [] where seen.insert(entry.providerId).inserted {
+                entries.append(TMDBProvider(id: "\(entry.providerId)", name: entry.providerName,
+                                            logo: Self.image(entry.logoPath, "w154"), kind: kind))
+            }
+        }
+        return entries.isEmpty ? nil : TMDBProviders(link: region.link.flatMap(URL.init(string:)), entries: entries)
     }
 
     /// Epizody jedné řady podle čísla dílu.

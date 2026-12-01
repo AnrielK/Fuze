@@ -12,6 +12,15 @@ struct HomeRow: Identifiable, Hashable {
     /// Bez adresy addonu, ta může obsahovat token a ID se ukládá do nastavení.
     var id: String { "\(addon.manifest.id)|\(catalog.type)|\(catalog.id)" }
     var title: String { catalog.name ?? catalog.id }
+    var source: WidgetSource { .catalog(addon: addon.manifest.id, type: catalog.type, catalog: catalog.id) }
+
+    static func find(_ source: WidgetSource, in addons: [Addon]) -> HomeRow? {
+        guard case let .catalog(addonID, type, catalogID) = source,
+              let addon = addons.first(where: { $0.manifest.id == addonID }),
+              let catalog = addon.manifest.catalogs.first(where: { $0.type == type && $0.id == catalogID })
+        else { return nil }
+        return HomeRow(addon: addon, catalog: catalog)
+    }
     var subtitle: String {
         let type = switch catalog.type {
         case "movie": "Filmy"

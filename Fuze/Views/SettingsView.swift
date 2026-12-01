@@ -10,6 +10,12 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    NavigationLink { AddonsView() } label: { Label("Addony", systemImage: "puzzlepiece.extension") }
+                    NavigationLink { WebDAVView() } label: {
+                        Label("Servery WebDAV", systemImage: "externaldrive.connected.to.line.below")
+                    }
+                }
+                Section {
                     if tmdb.credential.isEmpty {
                         SecureField("API klíč nebo přístupový token", text: $input)
                             .textInputAutocapitalization(.never)

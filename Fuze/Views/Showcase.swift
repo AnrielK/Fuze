@@ -4,6 +4,8 @@ import SwiftUI
 struct Showcase {
     let preview: MetaPreview
     var image: URL?
+    /// Širokoúhlý obrázek pro karty na šířku.
+    var backdrop: URL?
     var logo: URL?
     var title: String
     var overview: String?
@@ -13,6 +15,7 @@ struct Showcase {
     init(preview: MetaPreview) {
         self.preview = preview
         image = (preview.background ?? preview.poster).flatMap(URL.init(string:))
+        backdrop = preview.background.flatMap(URL.init(string:))
         logo = preview.logo.flatMap(URL.init(string:))
         title = preview.name
         facts = [preview.year].compactMap { $0 }
@@ -20,6 +23,7 @@ struct Showcase {
 
     mutating func apply(_ meta: MetaDetail) {
         image = meta.background.flatMap(URL.init(string:)) ?? image
+        backdrop = meta.background.flatMap(URL.init(string:)) ?? backdrop
         logo = meta.logo.flatMap(URL.init(string:)) ?? logo
         title = meta.name
         overview = meta.description ?? overview
@@ -30,6 +34,7 @@ struct Showcase {
 
     mutating func apply(_ info: TMDBInfo) {
         image = info.heroImage ?? image
+        backdrop = info.backdrop ?? backdrop
         logo = info.logo ?? logo
         title = info.title ?? title
         overview = info.overview ?? overview
@@ -132,53 +137,3 @@ struct PageDots: View {
     }
 }
 
-struct HeroCarousel: View {
-    @Environment(AddonStore.self) private var store
-    @Environment(TMDBSettings.self) private var tmdb
-    let row: HomeRow
-
-    @State private var items: [Showcase] = []
-    @State private var page = 0
-    private let height: CGFloat = 580
-
-    var body: some View {
-        VStack(spacing: 14) {
-            TabView(selection: $page) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    NavigationLink(value: item.preview) { ArtHeader(art: item, height: height) }
-                        .buttonStyle(.plain)
-                        .tag(index)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: height)
-            .background(Color.white.opacity(items.isEmpty ? 0.04 : 0))
-
-            if items.count > 1 { PageDots(count: items.count, current: page) }
-        }
-        .task(id: tmdb.credential) { await load() }
-        // Automatické listování; ruční posun odpočet restartuje.
-        .task(id: page) {
-            try? await Task.sleep(for: .seconds(8))
-            guard !Task.isCancelled, items.count > 1 else { return }
-            withAnimation { page = (page + 1) % items.count }
-        }
-    }
-
-    private func load() async {
-        guard let previews = try? await AddonClient.catalog(base: row.addon.base, type: row.catalog.type,
-                                                            id: row.catalog.id) else { return }
-        let top = Array(previews.prefix(7))
-        items = top.map(Showcase.init(preview:))
-        page = 0
-        let client = tmdb.client
-        await withDiscardingTaskGroup { group in
-            for (index, preview) in top.enumerated() {
-                group.addTask { @MainActor in
-                    let loaded = await Showcase.load(preview, store: store, tmdb: client)
-                    if index < items.count, items[index].preview == preview { items[index] = loaded }
-                }
-            }
-        }
-    }
-}

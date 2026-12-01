@@ -3,9 +3,8 @@ import SwiftUI
 struct RootView: View {
     var body: some View {
         TabView {
-            Tab("Domů", systemImage: "house") { HomeView() }
-            Tab("Soubory", systemImage: "externaldrive.connected.to.line.below") { WebDAVView() }
-            Tab("Addony", systemImage: "puzzlepiece.extension") { AddonsView() }
+            Tab("Domů", systemImage: "house.fill") { HomeView() }
+            Tab("Knihovna", systemImage: "rectangle.stack.fill") { LibraryView() }
             Tab("Nastavení", systemImage: "gearshape") { SettingsView() }
             Tab(role: .search) { SearchView() }
         }
