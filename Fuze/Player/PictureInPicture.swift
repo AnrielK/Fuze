@@ -182,6 +182,8 @@ final class PiPController: NSObject {
     @ObservationIgnored private var restoring = false
     @ObservationIgnored private var starting: Task<Void, Never>?
     @ObservationIgnored private var videoAspect: CGFloat = 16 / 9
+    /// Skryje obraz v přehrávači, aby pod PiP nezůstal zamrzlý poslední snímek.
+    @ObservationIgnored var setInlineHidden: ((Bool) -> Void)?
 
     /// Systém bere velikost PiP okna i animaci z rámu vrstvy, proto má přesně poměr stran videa.
     func setVideoSize(width: Int, height: Int) {
@@ -308,11 +310,16 @@ final class PiPController: NSObject {
             self.player?.setOutput(software: false)
             self.layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
             self.layer.isHidden = true
+            self.setInlineHidden?(false)
         }
     }
 }
 
 extension PiPController: AVPictureInPictureControllerDelegate {
+    nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        MainActor.assumeIsolated { setInlineHidden?(true) }
+    }
+
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         MainActor.assumeIsolated { isStarting = false }
     }

@@ -99,6 +99,7 @@ struct VideoSurface: UIViewRepresentable {
         view.metal.onResize = { player.reconfigureVideo() }
         view.onWindow = { player.pip.prepare() }
         view.onLayout = { player.pip.layoutLayer() }
+        player.pip.setInlineHidden = { [weak view] hidden in view?.metal.isHidden = hidden }
         return view
     }
 
