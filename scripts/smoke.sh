@@ -1,0 +1,37 @@
+#!/bin/bash
+# Spustí appku v simulátoru s uloženým addonem, restartuje ji a ověří, že nespadla.
+set -euo pipefail
+APP="$1"
+ID=com.anrielk.fuze
+SITE=$(mktemp -d)
+mkdir -p "$SITE/catalog/movie"
+echo '{"id":"smoke","name":"Smoke","version":"1.0.0","types":["movie"],"resources":["catalog"],"catalogs":[{"type":"movie","id":"top"}]}' > "$SITE/manifest.json"
+echo '{"metas":[{"id":"tt1","type":"movie","name":"Test"}]}' > "$SITE/catalog/movie/top.json"
+python3 -m http.server 8765 --bind 127.0.0.1 --directory "$SITE" > http.log 2>&1 &
+trap 'kill %1 || true' EXIT
+
+UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for k,v in sorted(d.items(), reverse=True) if "iOS-26" in k for x in v if x["name"].startswith("iPhone")][0])')
+xcrun simctl boot "$UDID"
+xcrun simctl bootstatus "$UDID" -b
+xcrun simctl install "$UDID" "$APP"
+
+launch() {
+  echo "== $1"
+  shift
+  PID=$(xcrun simctl launch "$UDID" $ID "$@" | awk '{print $2}')
+  sleep 20
+  if ! kill -0 "$PID" 2>/dev/null; then
+    echo "APPKA SPADLA"
+    sleep 15
+    for f in ~/Library/Logs/DiagnosticReports/Fuze*.ips; do cp "$f" . ; python3 scripts/crash.py "$f"; done
+    exit 1
+  fi
+  echo "běží"
+  xcrun simctl io "$UDID" screenshot "screen-$2.png" >/dev/null 2>&1 || true
+  xcrun simctl terminate "$UDID" $ID
+}
+
+launch "první spuštění s uloženým addonem" -addonURLs '("http://127.0.0.1:8765")'
+launch "druhé spuštění" -addonURLs '("http://127.0.0.1:8765")'
+grep -c 'GET /manifest.json' http.log
+grep 'GET /' http.log | tail -5
