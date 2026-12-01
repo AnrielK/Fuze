@@ -6,7 +6,6 @@ struct RootView: View {
     @State private var selection = Section.home
     @State private var previous = Section.home
     @State private var searching = false
-    @Environment(Ambient.self) private var ambient
 
     var body: some View {
         TabView(selection: $selection) {
@@ -27,9 +26,13 @@ struct RootView: View {
         .sheet(isPresented: $searching) {
             SearchView()
                 .presentationDetents([.large])
-                // Neutrální šedá s jen nepatrným nádechem barvy z banneru.
+                // Poloprůhledné: pod oknem prosvítá obsah.
                 .presentationBackground {
-                    AmbientBackground(url: ambient.url, strength: 0.1, base: Color(white: 0.2))
+                    ZStack {
+                        Rectangle().fill(.ultraThinMaterial)
+                        Color(white: 0.12).opacity(0.35)
+                    }
+                    .ignoresSafeArea()
                 }
         }
     }

@@ -90,6 +90,8 @@ struct ArtHeader<Extra: View>: View {
     var compact = false
     /// Obrázek se při stažení dolů zvětší a při posunu nahoru jede pomaleji (paralaxa).
     var stretchy = false
+    /// V karuselu se zvětšení dělá na celém karuselu (stránky ořezávají obsah), tady jen paralaxa.
+    var compactMotion = false
     @ViewBuilder var extra: () -> Extra
 
     var body: some View {
@@ -113,8 +115,9 @@ struct ArtHeader<Extra: View>: View {
                                        .init(color: .clear, location: 1)],
                                startPoint: .top, endPoint: .bottom)
             }
+            // Jen obrázek: text níže jede normálně se stránkou.
             .visualEffect { content, proxy in
-                content.stretchy(proxy, height: height, enabled: stretchy)
+                content.stretchy(proxy, height: height, scale: stretchy && !compactMotion, parallax: stretchy)
             }
             VStack(spacing: 10) {
                 if let logo = art.logo {
@@ -153,8 +156,15 @@ struct ArtHeader<Extra: View>: View {
 }
 
 extension ArtHeader where Extra == EmptyView {
+    /// Hlavní banner: obrázek s paralaxou, text se posouvá se stránkou.
+    init(carousel art: Showcase, height: CGFloat) {
+        self.init(art: art, height: height, showOverview: true, compact: false, stretchy: true,
+                  compactMotion: true) { EmptyView() }
+    }
+
     init(art: Showcase, height: CGFloat, showOverview: Bool = true) {
-        self.init(art: art, height: height, showOverview: showOverview, compact: false, stretchy: false) { EmptyView() }
+        self.init(art: art, height: height, showOverview: showOverview, compact: false, stretchy: false,
+                  compactMotion: false) { EmptyView() }
     }
 }
 
@@ -178,10 +188,10 @@ struct PageDots: View {
 
 extension VisualEffect {
     /// Zvětšení při přetažení nahoře a paralaxa při posunu, podle polohy ve ScrollView.
-    func stretchy(_ proxy: GeometryProxy, height: CGFloat, enabled: Bool) -> some VisualEffect {
-        let y = enabled ? proxy.frame(in: .scrollView(axis: .vertical)).minY : 0
+    func stretchy(_ proxy: GeometryProxy, height: CGFloat, scale: Bool, parallax: Bool) -> some VisualEffect {
+        let y = proxy.frame(in: .scrollView(axis: .vertical)).minY
         return self
-            .scaleEffect(y > 0 ? 1 + y / height : 1, anchor: .bottom)
-            .offset(y: y < 0 ? -y * 0.35 : 0)
+            .scaleEffect(scale && y > 0 ? 1 + y / height : 1, anchor: .bottom)
+            .offset(y: parallax && y < 0 ? -y * 0.35 : 0)
     }
 }

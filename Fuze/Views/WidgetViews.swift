@@ -390,15 +390,16 @@ struct HeroCarousel: View {
             TabView(selection: $page) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     ItemLink(item: item) {
-                        ArtLoader(preview: item.preview) { ArtHeader(art: $0, height: height) }
+                        ArtLoader(preview: item.preview) { ArtHeader(carousel: $0, height: height) }
                     }
                     .tag(index)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .frame(height: height)
+            // Při stažení dolů se zvětší celý banner, aby nahoře nevzniklo prázdné místo.
             .visualEffect { content, proxy in
-                content.stretchy(proxy, height: height, enabled: true)
+                content.stretchy(proxy, height: height, scale: true, parallax: false)
             }
             .zIndex(-1)
 
