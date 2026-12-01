@@ -155,9 +155,15 @@ private struct ChooseStyleView: View {
             }
     }
 
+    private func rotate(_ items: [MetaPreview], by amount: Int) -> [MetaPreview] {
+        guard !items.isEmpty else { return items }
+        let start = amount % items.count
+        return Array(items[start...]) + Array(items[..<start])
+    }
+
     private func list(_ state: WidgetState) -> some View {
-        let items = state.items.map(\.preview)
-        let rotated = items.isEmpty ? items : Array(items[(shuffle * 3) % items.count...] + items[..<((shuffle * 3) % items.count)])
+        let items: [MetaPreview] = state.items.map(\.preview)
+        let rotated = rotate(items, by: shuffle * 3)
         return ScrollView {
             VStack(spacing: 16) {
                 HStack {
