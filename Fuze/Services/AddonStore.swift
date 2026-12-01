@@ -102,7 +102,8 @@ final class AddonStore {
                                                            type: context.item.type, id: video.id),
               let stream = streams.first(where: { $0.behaviorHints?.bingeGroup == group && $0.url != nil })
         else { return nil }
-        let next = PlaybackContext(item: context.item, videoID: video.id, title: "\(meta.name) · \(video.label)")
+        let next = PlaybackContext(item: context.item, videoID: video.id, title: "\(meta.name) · \(video.label)",
+                                   season: video.season, episode: video.episode ?? video.number)
         return Playback(stream: stream, addonBase: playback.addonBase, context: next)
     }
 

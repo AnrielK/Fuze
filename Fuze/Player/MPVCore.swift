@@ -18,38 +18,66 @@ enum PlayerEvent {
     case loaded
     case ended
     case failed(String)
+    /// Rozměry obrazu a přenosová funkce (pq / hlg znamená HDR).
+    case video(width: Int, height: Int, gamma: String)
+}
+
+/// Kam mpv kreslí: Metal (běžné přehrávání, HDR) nebo do paměti pro obraz v obraze.
+enum VideoOutput {
+    case metal(CAMetalLayer, hdr: Bool)
+    case software(SampleBufferRenderer)
 }
 
 /// Tenká obálka nad libmpv. Všechna volání po spuštění jsou asynchronní, aby neblokovala hlavní vlákno.
 /// Instanci mpv ničí výhradně vlákno událostí po události shutdown.
 final class MPVCore {
     private var handle: OpaquePointer?
+    private var renderer: SampleBufferRenderer?
 
     /// Volá se na hlavním vlákně.
-    init?(layer: CAMetalLayer, url: URL, headers: [String: String], start: Double,
-          languages: [String], onEvent: @escaping @MainActor (PlayerEvent) -> Void) {
+    init?(output: VideoOutput, url: URL, headers: [String: String], start: Double,
+          languages: [String], extra: [String: String] = [:],
+          onEvent: @escaping @MainActor (PlayerEvent) -> Void) {
         guard let mpv = mpv_create() else { return nil }
 
-        var wid = Int64(Int(bitPattern: Unmanaged.passUnretained(layer).toOpaque()))
-        mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &wid)
-
         var options = [
-            "vo": "gpu-next",
-            "gpu-api": "vulkan",
-            "gpu-context": "moltenvk",
-            "hwdec": "videotoolbox",
             "video-rotate": "no",
             "ytdl": "no",
             "subs-fallback": "yes",
         ]
+        let keepAlive: AnyObject
+        switch output {
+        case .metal(let layer, let hdr):
+            var wid = Int64(Int(bitPattern: Unmanaged.passUnretained(layer).toOpaque()))
+            mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &wid)
+            options["vo"] = "gpu-next"
+            options["gpu-api"] = "vulkan"
+            options["gpu-context"] = "moltenvk"
+            options["hwdec"] = "videotoolbox"
+            // HDR passthrough: libplacebo požádá displej o HDR10/HLG výstup místo mapování do SDR.
+            // Volba se nedá měnit za běhu, proto se nastavuje při spuštění.
+            options["target-colorspace-hint"] = hdr ? "yes" : "no"
+            keepAlive = layer
+        case .software(let renderer):
+            options["vo"] = "libmpv"
+            options["hwdec"] = "videotoolbox-copy"
+            options["sw-fast"] = "yes"
+            self.renderer = renderer
+            keepAlive = renderer
+        }
         if !languages.isEmpty {
             options["alang"] = languages.joined(separator: ",")
             options["slang"] = languages.joined(separator: ",")
         }
         if start > 0 { options["start"] = String(Int(start)) }
+        options.merge(extra) { $1 }
         for (name, value) in options { mpv_set_option_string(mpv, name, value) }
 
         guard mpv_initialize(mpv) >= 0 else {
+            mpv_terminate_destroy(mpv)
+            return nil
+        }
+        if let renderer, !renderer.attach(mpv) {
             mpv_terminate_destroy(mpv)
             return nil
         }
@@ -62,11 +90,14 @@ final class MPVCore {
         mpv_observe_property(mpv, 0, "track-list", MPV_FORMAT_NONE)
         mpv_observe_property(mpv, 0, "aid", MPV_FORMAT_NONE)
         mpv_observe_property(mpv, 0, "sid", MPV_FORMAT_NONE)
+        mpv_observe_property(mpv, 0, "video-params/gamma", MPV_FORMAT_NONE)
+        mpv_observe_property(mpv, 0, "dwidth", MPV_FORMAT_NONE)
+        mpv_observe_property(mpv, 0, "dheight", MPV_FORMAT_NONE)
 
         // Vrstva musí žít, dokud běží mpv, proto ji vlákno drží.
         Thread.detachNewThread {
             Self.eventLoop(mpv, onEvent: onEvent)
-            withExtendedLifetime(layer) {}
+            withExtendedLifetime(keepAlive) {}
         }
 
         // Každá hlavička se přidává zvlášť, takže čárky v hodnotě nevadí.
@@ -89,6 +120,9 @@ final class MPVCore {
     }
 
     func shutdown() {
+        // Kreslení do paměti se musí ukončit dřív, než se zničí jádro.
+        renderer?.detach()
+        renderer = nil
         command(["quit"])
         handle = nil
     }
@@ -122,6 +156,10 @@ final class MPVCore {
                 let name = String(cString: property.name)
                 if ["track-list", "aid", "sid"].contains(name) {
                     send(.tracks(tracks(mpv)))
+                } else if ["video-params/gamma", "dwidth", "dheight"].contains(name) {
+                    send(.video(width: string(mpv, "dwidth").flatMap(Int.init) ?? 0,
+                                height: string(mpv, "dheight").flatMap(Int.init) ?? 0,
+                                gamma: string(mpv, "video-params/gamma") ?? ""))
                 } else if property.format == MPV_FORMAT_DOUBLE, let value = property.data {
                     let number = value.assumingMemoryBound(to: Double.self).pointee
                     send(name == "duration" ? .duration(number) : .time(number))

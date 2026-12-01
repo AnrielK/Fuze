@@ -15,11 +15,15 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build
+        env:
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
         run: |
           set -o pipefail
           xcodebuild -project Fuze.xcodeproj -scheme Fuze -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO build | tee xcodebuild.log
+            CODE_SIGNING_ALLOWED=NO TRAKT_CLIENT_ID="$TRAKT_CLIENT_ID" TRAKT_CLIENT_SECRET="$TRAKT_CLIENT_SECRET" \
+            build | tee xcodebuild.log
 
       - name: Package IPA
         run: |

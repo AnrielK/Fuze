@@ -2,6 +2,8 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(TMDBSettings.self) private var tmdb
+    @Environment(TraktService.self) private var trakt
+    @AppStorage(MPVPlayer.hdrKey) private var hdr = true
     @State private var input = ""
     @State private var message: String?
     @State private var busy = false
@@ -17,6 +19,24 @@ struct SettingsView: View {
                     NavigationLink { ImageCacheSettingsView() } label: {
                         Label("Mezipaměť obrázků", systemImage: "photo.stack")
                     }
+                    NavigationLink { TraktSettingsView() } label: {
+                        LabeledContent {
+                            Text(trakt.isConnected ? (trakt.username ?? "Připojeno") : "Nepřipojeno")
+                        } label: {
+                            Label("Trakt", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                    }
+                }
+                Section {
+                    Toggle(isOn: $hdr) { Label("HDR passthrough", systemImage: "sun.max") }
+                    LabeledContent("Obraz v obraze",
+                                   value: PiPController.isSupported ? "Tlačítko v přehrávači" : "Nepodporováno")
+                } header: {
+                    Text("Přehrávač")
+                } footer: {
+                    Text(UIScreen.main.potentialEDRHeadroom > 1
+                         ? "HDR10 a HLG se pošlou na displej v plném rozsahu jasu. Po vypnutí se HDR převede do SDR. Změna platí od dalšího spuštění videa."
+                         : "Tento displej HDR neumí, HDR video se převede do SDR.")
                 }
                 Section {
                     if tmdb.credential.isEmpty {
@@ -162,5 +182,126 @@ private struct ChoiceList<Value: Hashable>: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Připojení účtu Trakt a synchronizace.
+struct TraktSettingsView: View {
+    @Environment(TraktService.self) private var trakt
+    @Environment(WatchStore.self) private var watch
+    @Environment(AddonStore.self) private var store
+    @Environment(\.openURL) private var openURL
+    @State private var clientID = ""
+    @State private var clientSecret = ""
+    @State private var code: TraktService.DeviceCode?
+    @State private var waiting: Task<Void, Never>?
+    @State private var message: String?
+
+    var body: some View {
+        Form {
+            if trakt.client == nil {
+                Section {
+                    TextField("Client ID", text: $clientID)
+                    SecureField("Client Secret", text: $clientSecret)
+                    Button("Uložit") {
+                        message = trakt.saveClient(id: clientID, secret: clientSecret)
+                            ? nil : "Klíče se nepodařilo uložit."
+                        clientSecret = ""
+                    }
+                    .disabled(clientID.isEmpty || clientSecret.isEmpty)
+                } header: {
+                    Text("Aplikace Trakt")
+                } footer: {
+                    Text("Na trakt.tv/oauth/applications vytvoř novou aplikaci, jako Redirect URI zadej urn:ietf:wg:oauth:2.0:oob a sem zkopíruj Client ID a Client Secret. Uloží se do Keychainu.")
+                }
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            } else if !trakt.isConnected {
+                Section {
+                    if let code {
+                        VStack(spacing: 10) {
+                            Text("Na stránce zadej kód").font(.subheadline).foregroundStyle(.secondary)
+                            Text(code.userCode)
+                                .font(.system(size: 34, weight: .bold, design: .monospaced))
+                                .textSelection(.enabled)
+                            ProgressView().padding(.top, 4)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        Button("Otevřít \(code.verificationURL)", systemImage: "safari") {
+                            UIPasteboard.general.string = code.userCode
+                            if let url = URL(string: code.verificationURL) { openURL(url) }
+                        }
+                        Button("Zrušit", role: .cancel) { cancel() }
+                    } else {
+                        Button("Připojit účet Trakt", systemImage: "person.badge.key") { connect() }
+                    }
+                } footer: {
+                    Text("Kód se při otevření stránky zkopíruje do schránky. Po potvrzení se účet připojí sám.")
+                }
+                if !trakt.usesBuiltInClient {
+                    Section {
+                        Button("Změnit klíče aplikace", role: .destructive) { trakt.removeClient() }
+                    }
+                }
+            } else {
+                Section {
+                    LabeledContent("Účet", value: trakt.username ?? "Připojeno")
+                    LabeledContent("Poslední synchronizace") {
+                        if trakt.syncing {
+                            ProgressView()
+                        } else {
+                            Text(trakt.lastSync.map { $0.formatted(.relative(presentation: .named)) } ?? "Zatím ne")
+                        }
+                    }
+                    Button("Synchronizovat teď", systemImage: "arrow.triangle.2.circlepath") {
+                        Task { await trakt.sync(watch: watch, store: store, force: true) }
+                    }
+                    .disabled(trakt.syncing)
+                    if let error = trakt.syncError {
+                        Text(error).font(.caption).foregroundStyle(.red)
+                    }
+                } footer: {
+                    Text("Přehrávání se průběžně odesílá (scrobble), od 80 % se titul na Traktu označí jako zhlédnutý. Zhlédnuté filmy a díly i rozkoukané tituly se stahují při spuštění aplikace. Rozkoukané z Traktu zapneš v nabídce sekce Pokračovat ve sledování.")
+                }
+                Section {
+                    Button("Odpojit Trakt", role: .destructive) {
+                        Task {
+                            await trakt.disconnect()
+                            watch.setRemote(watched: [], entries: [])
+                        }
+                    }
+                }
+            }
+            if let message {
+                Section { Text(message).font(.caption).foregroundStyle(.red) }
+            }
+        }
+        .navigationTitle("Trakt")
+        .onDisappear { cancel() }
+    }
+
+    private func connect() {
+        message = nil
+        waiting = Task {
+            do {
+                let received = try await trakt.requestCode()
+                code = received
+                try await trakt.waitForApproval(received)
+                code = nil
+                await trakt.sync(watch: watch, store: store, force: true)
+            } catch is CancellationError {
+                code = nil
+            } catch {
+                code = nil
+                message = error.localizedDescription
+            }
+        }
+    }
+
+    private func cancel() {
+        waiting?.cancel()
+        waiting = nil
+        code = nil
     }
 }

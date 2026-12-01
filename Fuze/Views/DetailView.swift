@@ -242,7 +242,8 @@ struct DetailView: View {
     }
 
     private func context(for video: MetaDetail.Video) -> PlaybackContext {
-        PlaybackContext(item: richItem, videoID: video.id, title: "\(displayName) · \(episodeTitle(video))")
+        PlaybackContext(item: richItem, videoID: video.id, title: "\(displayName) · \(episodeTitle(video))",
+                        season: video.season, episode: video.episode ?? video.number)
     }
 
     private func episodeTitle(_ video: MetaDetail.Video) -> String {

@@ -1,4 +1,8 @@
 // Společné nastavení. Vlastní tým a bundle ID patří do Local.xcconfig (necommituje se).
 PRODUCT_BUNDLE_IDENTIFIER = com.anrielk.fuze
 
+// Klíče aplikace Trakt (volitelné). Jinak se zadají v Nastavení → Trakt.
+TRAKT_CLIENT_ID =
+TRAKT_CLIENT_SECRET =
+
 #include? "Local.xcconfig"

@@ -5,6 +5,7 @@ struct PlayerView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AddonStore.self) private var addons
     @Environment(WatchStore.self) private var watch
+    @Environment(TraktService.self) private var trakt
 
     let playback: Playback
     let onNext: (Playback) -> Void
@@ -18,6 +19,7 @@ struct PlayerView: View {
     @State private var scrub: Double?
     @State private var next: Playback?
     @State private var nextResolved = false
+    @State private var appliedRemoteProgress = false
 
     var body: some View {
         ZStack {
@@ -66,7 +68,18 @@ struct PlayerView: View {
             try? await Task.sleep(for: .seconds(5))
             if !Task.isCancelled && !player.isPaused && scrub == nil { showControls = false }
         }
-        .onChange(of: Int(player.time / 5)) { saveProgress() }
+        .onChange(of: Int(player.currentTime / 5)) { saveProgress() }
+        // Rozkoukané na jiném zařízení (Trakt) se dohledá, až je známá délka.
+        .onChange(of: player.duration) {
+            guard !appliedRemoteProgress, player.duration > 0 else { return }
+            appliedRemoteProgress = true
+            if let fraction = watch.remoteProgress(for: context) { player.seek(to: player.duration * fraction) }
+        }
+        .onChange(of: player.isLoaded) { if player.isLoaded { scrobble(.start) } }
+        .onChange(of: playing) {
+            guard player.isLoaded, !player.hasEnded else { return }
+            scrobble(playing ? .start : .pause)
+        }
         // Další díl se hledá až ke konci, aby byl odkaz čerstvý.
         .task(id: nearEnd) {
             next = nil
@@ -78,7 +91,10 @@ struct PlayerView: View {
             nextResolved = true
         }
         .onChange(of: player.hasEnded) {
-            if player.hasEnded { watch.markWatched(context) }
+            if player.hasEnded {
+                watch.markWatched(context)
+                trakt.scrobble(.stop, context, progress: 100)
+            }
         }
         .onChange(of: player.hasEnded && nextResolved) { _, finished in
             guard finished else { return }
@@ -88,24 +104,39 @@ struct PlayerView: View {
             switch scenePhase {
             case .background:
                 saveProgress()
+                // Během obrazu v obraze hraje druhý přehrávač, hlavní už stojí.
+                guard !player.pip.isActive else { break }
                 player.pause()
                 player.setVideoEnabled(false)
             case .active:
-                player.setVideoEnabled(true)
+                if !player.pip.isActive { player.setVideoEnabled(true) }
             default:
                 break
             }
         }
         .onDisappear {
             saveProgress()
+            if player.isLoaded && !player.hasEnded {
+                trakt.scrobble(.stop, context, progress: progress)
+            }
             player.stop()
         }
     }
 
     private var visible: Bool { showControls || player.isPaused || player.error != nil }
 
+    private var playing: Bool { player.pip.isActive ? !player.pip.isPaused : !player.isPaused }
+
+    private var progress: Double {
+        player.duration > 0 ? player.currentTime / player.duration * 100 : 0
+    }
+
     private var nearEnd: Bool {
-        player.hasEnded || (player.duration > 60 && player.time > player.duration * 0.9)
+        player.hasEnded || (player.duration > 60 && player.currentTime > player.duration * 0.9)
+    }
+
+    private func scrobble(_ action: TraktService.ScrobbleAction) {
+        trakt.scrobble(action, context, progress: progress)
     }
 
     private var controls: some View {
@@ -115,7 +146,20 @@ struct PlayerView: View {
                     .labelStyle(.iconOnly)
                     .buttonStyle(.glass)
                 Text(context.title).font(.headline).lineLimit(1)
+                if player.isHDR {
+                    Text("HDR")
+                        .font(.caption2.weight(.heavy))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.white.opacity(0.7), lineWidth: 1))
+                        .accessibilityLabel(MPVPlayer.hdrEnabled ? "HDR passthrough" : "HDR mapované do SDR")
+                }
                 Spacer()
+                if PiPController.isSupported && player.isLoaded {
+                    Button("Obraz v obraze", systemImage: "pip.enter") { player.startPiP() }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.glass)
+                }
                 TrackMenus(player: player, subtitles: subtitles)
             }
             if let message = player.subtitleError {
@@ -164,7 +208,7 @@ struct PlayerView: View {
 
     private func saveProgress() {
         guard player.isLoaded, player.error == nil, !player.hasEnded else { return }
-        watch.update(context, position: player.time, duration: player.duration)
+        watch.update(context, position: player.currentTime, duration: player.duration)
     }
 
     private func format(_ seconds: Double) -> String {

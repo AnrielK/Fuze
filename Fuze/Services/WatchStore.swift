@@ -6,6 +6,9 @@ struct PlaybackContext: Codable, Hashable {
     let item: MetaPreview
     let videoID: String
     let title: String
+    /// U dílu série; Trakt podle toho pozná, o který díl jde.
+    var season: Int? = nil
+    var episode: Int? = nil
 
     var key: String { "\(item.type)|\(videoID)" }
 }
@@ -31,6 +34,15 @@ final class WatchStore {
     private static let watchedKey = "watchedKeys"
     private(set) var watched = Set(UserDefaults.standard.stringArray(forKey: WatchStore.watchedKey) ?? [])
 
+    /// Zhlédnuté a rozkoukané z Traktu.
+    private static let remoteWatchedKey = "traktWatched"
+    private static let remoteEntriesKey = "traktPlayback"
+    private(set) var remoteWatched = Set(UserDefaults.standard.stringArray(forKey: WatchStore.remoteWatchedKey) ?? [])
+    private(set) var remoteEntries: [WatchEntry] = UserDefaults.standard.data(forKey: WatchStore.remoteEntriesKey)
+        .flatMap { try? JSONDecoder().decode([WatchEntry].self, from: $0) } ?? []
+    /// Ruční změna zhlédnutí, aby se mohla poslat na Trakt.
+    @ObservationIgnored var onManualChange: ((PlaybackContext, Bool) -> Void)?
+
     init() {
         let data = UserDefaults.standard.data(forKey: WatchStore.key)
         entries = data.flatMap { try? JSONDecoder().decode([WatchEntry].self, from: $0) } ?? []
@@ -53,16 +65,48 @@ final class WatchStore {
         save()
     }
 
-    func isWatched(_ context: PlaybackContext) -> Bool { watched.contains(context.key) }
+    func isWatched(_ context: PlaybackContext) -> Bool {
+        watched.contains(context.key) || TraktTarget(context).map { remoteWatched.contains($0.key) } == true
+    }
 
+    /// Dokoukáno v přehrávači; na Trakt to pošle scrobble.
     func markWatched(_ context: PlaybackContext) {
-        setWatched(true, context)
+        apply(true, context)
         remove(context)
     }
 
     func setWatched(_ value: Bool, _ context: PlaybackContext) {
+        apply(value, context)
+        onManualChange?(context, value)
+    }
+
+    private func apply(_ value: Bool, _ context: PlaybackContext) {
         if value { watched.insert(context.key) } else { watched.remove(context.key) }
         UserDefaults.standard.set(Array(watched), forKey: Self.watchedKey)
+        if let target = TraktTarget(context) {
+            if value { remoteWatched.insert(target.key) } else { remoteWatched.remove(target.key) }
+            remoteEntries.removeAll { $0.id == context.key }
+            saveRemote()
+        }
+    }
+
+    func setRemote(watched keys: Set<String>, entries: [WatchEntry]) {
+        remoteWatched = keys
+        remoteEntries = entries
+        saveRemote()
+    }
+
+    /// Rozkoukaná část z Traktu (0–1), pokud v zařízení není vlastní pozice.
+    func remoteProgress(for context: PlaybackContext) -> Double? {
+        guard position(for: context) == 0, let entry = remoteEntries.first(where: { $0.id == context.key }),
+              entry.duration > 0 else { return nil }
+        let fraction = entry.position / entry.duration
+        return fraction > 0.01 && fraction < 0.95 ? fraction : nil
+    }
+
+    private func saveRemote() {
+        UserDefaults.standard.set(Array(remoteWatched), forKey: Self.remoteWatchedKey)
+        UserDefaults.standard.set(try? JSONEncoder().encode(remoteEntries), forKey: Self.remoteEntriesKey)
     }
 
     func removeAll() {

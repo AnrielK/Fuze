@@ -13,6 +13,8 @@ struct WidgetData<Content: View>: View {
     @Environment(AddonStore.self) private var store
     @Environment(WatchStore.self) private var watch
     @Environment(WatchlistStore.self) private var watchlist
+    @Environment(TraktService.self) private var trakt
+    @AppStorage(ContinueSource.key) private var continueSource = ContinueSource.local.rawValue
 
     let source: WidgetSource
     @ViewBuilder let content: (WidgetState) -> Content
@@ -25,7 +27,7 @@ struct WidgetData<Content: View>: View {
     private var items: [WidgetItem] {
         switch source {
         case .continueWatching:
-            watch.entries.map {
+            (continueSource == ContinueSource.trakt.rawValue && trakt.isConnected ? watch.remoteEntries : watch.entries).map {
                 WidgetItem(preview: $0.context.item, context: $0.context,
                            progress: min($0.position / max($0.duration, 1), 1), label: $0.context.title)
             }
@@ -149,8 +151,17 @@ struct WidgetView: View {
 }
 
 /// Pokračovat ve sledování: nadpis s nabídkou a prázdný stav místo skrytí.
+/// Odkud se berou rozkoukané tituly na domovské obrazovce.
+enum ContinueSource: String {
+    case local, trakt
+    static let key = "continueSource"
+}
+
 private struct ContinueSection: View {
     @Environment(WatchStore.self) private var watch
+    @Environment(AddonStore.self) private var store
+    @Environment(TraktService.self) private var trakt
+    @AppStorage(ContinueSource.key) private var source = ContinueSource.local.rawValue
     let title: String
     let style: WidgetStyle
     let items: [WidgetItem]
@@ -159,9 +170,21 @@ private struct ContinueSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Menu {
-                Button("Vše lokálně", systemImage: "checkmark") {}
-                Button("Vše z Traktu", systemImage: "play.rectangle") {}
-                    .disabled(true)
+                let fromTrakt = source == ContinueSource.trakt.rawValue && trakt.isConnected
+                Button("Vše lokálně", systemImage: fromTrakt ? "iphone" : "checkmark") {
+                    source = ContinueSource.local.rawValue
+                }
+                Button(trakt.isConnected ? "Vše z Traktu" : "Vše z Traktu (připoj v Nastavení)",
+                       systemImage: fromTrakt ? "checkmark" : "play.rectangle") {
+                    source = ContinueSource.trakt.rawValue
+                    Task { await trakt.sync(watch: watch, store: store, force: true) }
+                }
+                .disabled(!trakt.isConnected)
+                if fromTrakt {
+                    Button("Synchronizovat s Traktem", systemImage: "arrow.triangle.2.circlepath") {
+                        Task { await trakt.sync(watch: watch, store: store, force: true) }
+                    }
+                }
                 Divider()
                 Button("Vymazat místní historii", systemImage: "trash", role: .destructive) { confirmClear = true }
                     .disabled(watch.entries.isEmpty)

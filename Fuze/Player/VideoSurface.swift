@@ -58,16 +58,48 @@ final class MetalView: UIView {
     }
 }
 
+/// Pod Metal vrstvou je schovaná vrstva pro obraz v obraze, systém ji potřebuje mít v okně.
+final class PlayerContainerView: UIView {
+    let metal = MetalView()
+    private let pipLayer: CALayer
+    var onWindow: (() -> Void)?
+
+    init(pipLayer: CALayer) {
+        self.pipLayer = pipLayer
+        super.init(frame: .zero)
+        backgroundColor = .black
+        layer.addSublayer(pipLayer)
+        metal.backgroundColor = .black
+        addSubview(metal)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pipLayer.frame = bounds
+        CATransaction.commit()
+        metal.frame = bounds
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { onWindow?() }
+    }
+}
+
 struct VideoSurface: UIViewRepresentable {
     let player: MPVPlayer
 
-    func makeUIView(context: Context) -> MetalView {
-        let view = MetalView()
-        view.backgroundColor = .black
-        view.onReady = { player.attach($0) }
-        view.onResize = { player.reconfigureVideo() }
+    func makeUIView(context: Context) -> PlayerContainerView {
+        let view = PlayerContainerView(pipLayer: player.pip.layer)
+        view.metal.onReady = { player.attach($0) }
+        view.metal.onResize = { player.reconfigureVideo() }
+        view.onWindow = { player.pip.prepare() }
         return view
     }
 
-    func updateUIView(_ uiView: MetalView, context: Context) {}
+    func updateUIView(_ uiView: PlayerContainerView, context: Context) {}
 }

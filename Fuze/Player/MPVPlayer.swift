@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import QuartzCore
+import UIKit
 
 @MainActor
 @Observable
@@ -13,7 +14,21 @@ final class MPVPlayer {
     private(set) var hasEnded = false
     private(set) var tracks: [Track] = []
     private(set) var error: String?
+    /// Právě hraje HDR obraz (PQ nebo HLG).
+    private(set) var isHDR = false
     var subtitleError: String?
+
+    /// Obraz v obraze; během něj hraje vlastní instance mpv.
+    let pip = PiPController()
+    /// Pozice i během obrazu v obraze.
+    var currentTime: Double { pip.isActive ? pip.time : time }
+
+    static let hdrKey = "hdrPassthrough"
+    /// Displej umí HDR (EDR) a uživatel passthrough nevypnul.
+    static var hdrEnabled: Bool {
+        let wanted = UserDefaults.standard.object(forKey: hdrKey) as? Bool ?? true
+        return wanted && UIScreen.main.potentialEDRHeadroom > 1
+    }
 
     @ObservationIgnored private var core: MPVCore?
     @ObservationIgnored private var isStopped = false
@@ -34,8 +49,8 @@ final class MPVPlayer {
     private func startIfReady() {
         guard core == nil, !isStopped, let layer, let pending else { return }
         let languages = Locale.preferredLanguages.compactMap { Locale(identifier: $0).language.languageCode?.identifier }
-        core = MPVCore(layer: layer, url: pending.url, headers: pending.headers, start: pending.start,
-                       languages: languages) { [weak self] in self?.handle($0) }
+        core = MPVCore(output: .metal(layer, hdr: Self.hdrEnabled), url: pending.url, headers: pending.headers,
+                       start: pending.start, languages: languages) { [weak self] in self?.handle($0) }
         if core == nil { error = "Přehrávač se nepodařilo spustit." }
     }
 
@@ -50,7 +65,38 @@ final class MPVPlayer {
         case .loaded: isLoaded = true
         case .ended: hasEnded = true
         case .failed(let message): error = message
+        case .video(_, _, let gamma): isHDR = ["pq", "hlg"].contains(gamma)
         }
+    }
+
+    // MARK: Obraz v obraze
+
+    func startPiP() {
+        guard let pending, isLoaded, !pip.isActive else { return }
+        var options = ["pause": "no"]
+        if let audio = tracks.first(where: { $0.type == "audio" && $0.selected }) { options["aid"] = String(audio.id) }
+        // Externí titulky se načtou ve stejném pořadí, takže čísla stop sedí.
+        if !temporaryFiles.isEmpty { options["sub-files"] = temporaryFiles.map(\.path).joined(separator: ":") }
+        options["sid"] = tracks.first(where: { $0.type == "sub" && $0.selected }).map { String($0.id) } ?? "no"
+        let wasPaused = isPaused
+        pip.onFinish = { [weak self] time, resume in self?.finishPiP(at: time, resume: resume) }
+        core?.set("pause", "yes")
+        setVideoEnabled(false)
+        pip.start(url: pending.url, headers: pending.headers, at: time, options: options)
+        if !pip.isActive {
+            setVideoEnabled(true)
+            if !wasPaused { core?.set("pause", "no") }
+        }
+    }
+
+    func stopPiP() { pip.stop() }
+
+    private func finishPiP(at position: Double, resume: Bool) {
+        guard !isStopped else { return }
+        time = position
+        seek(to: position)
+        setVideoEnabled(true)
+        core?.set("pause", resume ? "no" : "yes")
     }
 
     func togglePause() { core?.set("pause", isPaused ? "no" : "yes") }
@@ -99,6 +145,7 @@ final class MPVPlayer {
 
     func stop() {
         isStopped = true
+        if pip.isActive { pip.stop() }
         core?.shutdown()
         core = nil
         temporaryFiles.forEach { try? FileManager.default.removeItem(at: $0) }
