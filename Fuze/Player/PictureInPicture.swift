@@ -16,6 +16,14 @@ final class SampleBufferRenderer: @unchecked Sendable {
     private var poolSize = (width: 0, height: 0)
     private var format: CMVideoFormatDescription?
     private var rendered = 0
+    private var enabled = false
+
+    /// Mimo PiP se do vrstvy nic neposílá, aby nad obrazem nezůstal starý snímek.
+    func setEnabled(_ value: Bool) {
+        lock.lock()
+        enabled = value
+        lock.unlock()
+    }
 
     /// Počet už vykreslených snímků; PiP se spouští až s obrazem.
     var frameCount: Int {
@@ -141,6 +149,10 @@ final class SampleBufferRenderer: @unchecked Sendable {
             CFDictionarySetValue(dictionary, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
                                  Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
         }
+        lock.lock()
+        let active = enabled
+        lock.unlock()
+        guard active else { return }
         let renderer = layer.sampleBufferRenderer
         if renderer.status == .failed { renderer.flush() }
         renderer.enqueue(sample)
@@ -198,6 +210,7 @@ final class PiPController: NSObject {
         renderer = SampleBufferRenderer(layer: layer)
         super.init()
         layer.videoGravity = .resizeAspect
+        layer.isHidden = true
         var created: CMTimebase?
         CMTimebaseCreateWithSourceClock(allocator: nil, sourceClock: CMClockGetHostTimeClock(), timebaseOut: &created)
         if let created {
@@ -231,6 +244,8 @@ final class PiPController: NSObject {
         restoring = false
         layoutLayer()
         renderer.resetFrameCount()
+        renderer.setEnabled(true)
+        layer.isHidden = false
         player.setOutput(software: true)
         let renderer = renderer
         starting = Task { [weak self] in
@@ -289,8 +304,10 @@ final class PiPController: NSObject {
             }
             try? await Task.sleep(for: .milliseconds(200))
             guard let self, !self.isActive else { return }
+            self.renderer.setEnabled(false)
             self.player?.setOutput(software: false)
             self.layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
+            self.layer.isHidden = true
         }
     }
 }

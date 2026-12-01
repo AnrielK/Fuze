@@ -98,7 +98,15 @@ final class MPVPlayer {
 
     /// Přepnutí výstupu za běhu; dekodér i stream zůstanou, takže se nic znovu nenačítá.
     func setOutput(software: Bool) {
-        core?.set("vo", software ? "libmpv" : "gpu-next")
+        if software {
+            core?.set("vo", "libmpv")
+        } else {
+            // Stejně jako po návratu z pozadí: obrazová stopa se vypne, přepne se výstup
+            // a stopa se zapne znovu, aby Metal dostal čerstvý řetězec a obraz nezamrzl.
+            core?.set("vid", "no")
+            core?.set("vo", "gpu-next")
+            core?.set("vid", "auto")
+        }
     }
 
     func togglePause() { core?.set("pause", isPaused ? "no" : "yes") }
