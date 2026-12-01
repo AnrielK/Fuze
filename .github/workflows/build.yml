@@ -31,7 +31,8 @@ jobs:
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Fuze.app Payload/
           zip -qry Fuze-unsigned.ipa Payload
-          ls -la Payload/Fuze.app Payload/Fuze.app/Frameworks || true
+          find Payload/Fuze.app/Frameworks -type f -exec sh -c 'for f; do echo "$f $(wc -c < "$f") $(file -b "$f" | head -1)"; done' sh {} + || true
+          otool -L Payload/Fuze.app/Fuze | grep @rpath || echo "no @rpath libraries"
           du -sh Fuze-unsigned.ipa
 
       - uses: actions/upload-artifact@v4
