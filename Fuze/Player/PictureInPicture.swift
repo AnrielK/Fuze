@@ -273,10 +273,25 @@ final class PiPController: NSObject {
         guard isActive else { return }
         isActive = false
         isStarting = false
-        layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
-        player?.setOutput(software: false)
         if !resume { player?.pause() }
         message = text
+        restoreOutput()
+    }
+
+    /// Metal výstup se smí vytvořit, až je aplikace zase aktivní, jinak obraz zamrzne
+    /// (zvuk a titulky jedou dál). Do té doby se kreslí dál do skryté vrstvy.
+    private func restoreOutput() {
+        Task { [weak self] in
+            if UIApplication.shared.applicationState != .active {
+                for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification) {
+                    break
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+            guard let self, !self.isActive else { return }
+            self.player?.setOutput(software: false)
+            self.layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
+        }
     }
 }
 
