@@ -56,7 +56,8 @@ struct CollapsibleSection<Content: View>: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
-                .background(.white.opacity(0.08), in: .capsule)
+                .background(.white.opacity(0.1), in: .capsule)
+                .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
                 .contentShape(.capsule)
             }
             .buttonStyle(.plain)

@@ -47,9 +47,9 @@ struct HomeView: View {
                 .accessibilityLabel("Profil a úpravy")
             }
             .toolbar(.hidden, for: .navigationBar)
-            .sheet(isPresented: $editing) {
+            // Editor přes celý displej, ale průsvitný jako okno vyhledávání.
+            .fullScreenCover(isPresented: $editing) {
                 WidgetEditorView()
-                    .presentationDetents([.large])
                     .presentationBackground { GlassSheetBackground(url: ambient.url) }
             }
             .fuzeDestinations()
@@ -67,7 +67,7 @@ extension View {
                 if context.item.type == WebDAVFile.type {
                     WebDAVResumeView(context: context)
                 } else {
-                    StreamsView(context: context)
+                    StreamsView(context: context).background(Color.fuzeBackground)
                 }
             }
     }

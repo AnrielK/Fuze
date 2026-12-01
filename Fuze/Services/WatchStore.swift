@@ -10,6 +10,10 @@ struct PlaybackContext: Codable, Hashable {
     var key: String { "\(item.type)|\(videoID)" }
 }
 
+extension PlaybackContext: Identifiable {
+    var id: String { key }
+}
+
 struct WatchEntry: Codable, Hashable, Identifiable {
     let context: PlaybackContext
     var position: Double

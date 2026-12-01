@@ -115,15 +115,19 @@ struct AmbientBackground: View {
 /// Kapsle s tenkým rámečkem pro nabídky (Pokračovat ve sledování, výběr série).
 struct PillLabel: View {
     let title: String
+    /// Přes celou šířku jako nadpisy sekcí Trailery a Obsazení.
+    var wide = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(title).font(.title3.bold()).lineLimit(1)
+            Text(title).font(wide ? .headline : .title3.bold()).lineLimit(1)
             Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
+            if wide { Spacer(minLength: 0) }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.vertical, wide ? 9 : 8)
+        .frame(maxWidth: wide ? .infinity : nil, alignment: .leading)
         .background(.white.opacity(0.1), in: .capsule)
         .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
         .contentShape(.capsule)

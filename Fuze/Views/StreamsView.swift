@@ -3,7 +3,10 @@ import SwiftUI
 struct StreamsView: View {
     @Environment(AddonStore.self) private var store
     @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
     let context: PlaybackContext
+    /// Ve skleněném modálním okně (z detailu) místo vložení do navigace.
+    var modal = false
 
     private var type: String { context.item.type }
     private var videoID: String { context.videoID }
@@ -34,10 +37,23 @@ struct StreamsView: View {
                     }
                 }
                 .tint(.primary)
+                .listRowBackground(Color.white.opacity(0.07))
                 .contextMenu { externalPlayers(source.stream) }
             }
-            ForEach(failed, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
-            if !loaded { ProgressView() }
+            ForEach(failed, id: \.self) {
+                Text($0).font(.caption).foregroundStyle(.secondary).listRowBackground(Color.white.opacity(0.07))
+            }
+            if !loaded { ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear) }
+        }
+        .scrollContentBackground(.hidden)
+        .containerBackground(.clear, for: .navigation)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if modal {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Zavřít", systemImage: "xmark") { dismiss() }
+                }
+            }
         }
         .overlay {
             if loaded && sources.isEmpty && failed.isEmpty {

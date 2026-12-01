@@ -32,7 +32,7 @@ struct LibraryView: View {
                 }
                 .padding(.vertical)
             }
-            .background(Color.fuzeBackground)
+            .background(Color.black)
             .navigationTitle("Knihovna")
             .toolbar {
                 Button("Přidat server", systemImage: "plus") { addingServer = true }

@@ -145,7 +145,12 @@ struct DetailView: View {
         .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: tmdb.credential) { await load() }
-        .navigationDestination(item: $shuffled) { StreamsView(context: $0) }
+        // Zdroje se otevírají jako skleněné okno ve stylu vyhledávání.
+        .sheet(item: $shuffled) { context in
+            NavigationStack { StreamsView(context: context, modal: true) }
+                .presentationDetents([.large])
+                .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
+        }
     }
 
     // MARK: Akce
@@ -177,8 +182,8 @@ struct DetailView: View {
             if !loaded {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 50)
             } else if let target = playTarget {
-                NavigationLink {
-                    StreamsView(context: target.context)
+                Button {
+                    shuffled = target.context
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "play.fill")
@@ -254,7 +259,7 @@ struct DetailView: View {
                     ForEach(seasons, id: \.self) { Text(seasonName($0)).tag($0) }
                 }
             } label: {
-                PillLabel(title: seasonName(current))
+                PillLabel(title: seasonName(current), wide: true)
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
@@ -287,8 +292,8 @@ struct DetailView: View {
         let extra = episodes[video.season ?? 0]?[number]
         let meta = [extra?.airDate?.formatted(date: .numeric, time: .omitted),
                     extra?.runtime.map { "\($0) min" }].compactMap { $0 }
-        return NavigationLink {
-            StreamsView(context: context)
+        return Button {
+            shuffled = context
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 FramedImage(url: extra?.still ?? video.thumbnail.flatMap(URL.init(string:)), ratio: 16 / 9, corner: 14)
