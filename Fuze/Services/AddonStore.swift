@@ -68,6 +68,21 @@ final class AddonStore {
         return nil
     }
 
+    /// Titulky ze všech addonů; preferované jazyky zařízení jsou první.
+    func subtitles(type: String, id: String) async -> [SubtitleItem] {
+        var result: [SubtitleItem] = []
+        for addon in addons where addon.manifest.handles("subtitles", type: type, id: id) {
+            result += (try? await AddonClient.subtitles(base: addon.base, type: type, id: id)) ?? []
+        }
+        let preferred = Locale.preferredLanguages.compactMap {
+            Locale(identifier: $0).language.languageCode?.identifier
+        }.map { Locale.current.localizedString(forLanguageCode: $0) ?? $0 }
+        let rank = { (item: SubtitleItem) in preferred.firstIndex(of: item.languageName) ?? preferred.count }
+        return result.enumerated()
+            .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+            .map(\.element)
+    }
+
     private func sort() {
         addons.sort { (urls.firstIndex(of: $0.base) ?? 0) < (urls.firstIndex(of: $1.base) ?? 0) }
     }

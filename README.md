@@ -3,14 +3,16 @@
 Mediální klient pro iOS 26 (SwiftUI) pracující s addony kompatibilními s protokolem Stremio.
 Vlastní implementace; neobsahuje kód ani grafiku jiné aplikace.
 
-## Stav (etapa 1)
+## Stav (etapy 1 a 2)
 - přidání a odebrání addonu přes adresu manifestu
 - katalogy, vyhledávání, detail titulu, série a epizody
-- seznam zdrojů, přehrávání přes AVPlayer, předání do Infuse / VLC
+- seznam zdrojů, předání do Infuse / VLC
+- přehrávač na libmpv (MPVKit, LGPL varianta): výběr zvuku a titulků, titulky z addonů, rychlost
+- pokračování ve sledování
 
 ## Zatím chybí
-- přehrávač na libmpv (MKV a další formáty), titulky
-- historie a pokračování ve sledování, Trakt, WebDAV, synchronizace
+- HDR passthrough, Picture-in-Picture, automatická další epizoda
+- historie zhlédnutých, Trakt, WebDAV, synchronizace
 - torrentové zdroje (pouze `infoHash`) se nezobrazují
 
 ## Build

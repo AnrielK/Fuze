@@ -1,0 +1,98 @@
+import Foundation
+import Observation
+import QuartzCore
+
+@MainActor
+@Observable
+final class MPVPlayer {
+    private(set) var time: Double = 0
+    private(set) var duration: Double = 0
+    private(set) var isPaused = false
+    private(set) var isBuffering = false
+    private(set) var isLoaded = false
+    private(set) var hasEnded = false
+    private(set) var tracks: [Track] = []
+    private(set) var error: String?
+    var subtitleError: String?
+
+    @ObservationIgnored private var core: MPVCore?
+    @ObservationIgnored private var isStopped = false
+    @ObservationIgnored private var pending: (url: URL, headers: [String: String], start: Double)?
+    @ObservationIgnored private var layer: CAMetalLayer?
+    @ObservationIgnored private var temporaryFiles: [URL] = []
+
+    func load(url: URL, headers: [String: String], start: Double) {
+        pending = (url, headers, start)
+        startIfReady()
+    }
+
+    func attach(_ layer: CAMetalLayer) {
+        self.layer = layer
+        startIfReady()
+    }
+
+    private func startIfReady() {
+        guard core == nil, !isStopped, let layer, let pending else { return }
+        let languages = Locale.preferredLanguages.compactMap { Locale(identifier: $0).language.languageCode?.identifier }
+        core = MPVCore(layer: layer, url: pending.url, headers: pending.headers, start: pending.start,
+                       languages: languages) { [weak self] in self?.handle($0) }
+        if core == nil { error = "Přehrávač se nepodařilo spustit." }
+    }
+
+    private func handle(_ event: PlayerEvent) {
+        guard !isStopped else { return }
+        switch event {
+        case .time(let value): time = value
+        case .duration(let value): duration = value
+        case .paused(let value): isPaused = value
+        case .buffering(let value): isBuffering = value
+        case .tracks(let value): tracks = value
+        case .loaded: isLoaded = true
+        case .ended: hasEnded = true
+        case .failed(let message): error = message
+        }
+    }
+
+    func togglePause() { core?.set("pause", isPaused ? "no" : "yes") }
+    func pause() { core?.set("pause", "yes") }
+    func seek(to seconds: Double) { core?.command(["seek", String(seconds), "absolute"]) }
+    func skip(_ seconds: Double) { core?.command(["seek", String(seconds), "relative"]) }
+    func setSpeed(_ speed: Double) { core?.set("speed", String(speed)) }
+    func selectAudio(_ id: Int) { core?.set("aid", String(id)) }
+    func selectSubtitle(_ id: Int?) { core?.set("sid", id.map(String.init) ?? "no") }
+    /// Na pozadí se vypíná obraz, jinak po návratu zůstane černá obrazovka.
+    func setVideoEnabled(_ enabled: Bool) { core?.set("vid", enabled ? "auto" : "no") }
+
+    /// Titulky se stahují zvlášť, aby se hlavičky streamu neposílaly na cizí server.
+    func addSubtitle(_ subtitle: SubtitleItem) async {
+        guard let url = URL(string: subtitle.url), ["http", "https"].contains(url.scheme?.lowercased()) else {
+            subtitleError = "Neplatná adresa titulků."
+            return
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                throw AddonError.badStatus(http.statusCode)
+            }
+            let ext = ["srt", "vtt", "ass", "ssa"].contains(url.pathExtension.lowercased()) ? url.pathExtension : "srt"
+            let file = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).\(ext)")
+            try data.write(to: file)
+            guard !isStopped else {
+                try? FileManager.default.removeItem(at: file)
+                return
+            }
+            temporaryFiles.append(file)
+            core?.command(["sub-add", file.path, "select", subtitle.languageName, subtitle.lang])
+            subtitleError = nil
+        } catch {
+            subtitleError = "Titulky se nepodařilo stáhnout: \(error.localizedDescription)"
+        }
+    }
+
+    func stop() {
+        isStopped = true
+        core?.shutdown()
+        core = nil
+        temporaryFiles.forEach { try? FileManager.default.removeItem(at: $0) }
+    }
+}

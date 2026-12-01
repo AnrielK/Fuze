@@ -4,6 +4,7 @@ import AVFoundation
 @main
 struct FuzeApp: App {
     @State private var store = AddonStore()
+    @State private var watch = WatchStore()
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
@@ -13,6 +14,7 @@ struct FuzeApp: App {
         WindowGroup {
             RootView()
                 .environment(store)
+                .environment(watch)
                 .preferredColorScheme(.dark)
                 .task { await store.reload() }
         }

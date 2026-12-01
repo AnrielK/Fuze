@@ -62,6 +62,11 @@ struct AddonClient {
         return response.meta
     }
 
+    static func subtitles(base: String, type: String, id: String) async throws -> [SubtitleItem] {
+        let response: SubtitleResponse = try await get("\(base)/subtitles/\(encode(type))/\(encode(id)).json")
+        return response.subtitles?.compactMap(\.value) ?? []
+    }
+
     static func streams(base: String, type: String, id: String) async throws -> [StreamItem] {
         let response: StreamResponse = try await get("\(base)/stream/\(encode(type))/\(encode(id)).json")
         return response.streams?.compactMap(\.value) ?? []

@@ -3,9 +3,10 @@ import SwiftUI
 struct StreamsView: View {
     @Environment(AddonStore.self) private var store
     @Environment(\.openURL) private var openURL
-    let type: String
-    let videoID: String
-    let title: String
+    let context: PlaybackContext
+
+    private var type: String { context.item.type }
+    private var videoID: String { context.videoID }
 
     private struct Source: Identifiable {
         let id = UUID()
@@ -42,24 +43,26 @@ struct StreamsView: View {
                 ContentUnavailableView("Žádné zdroje", systemImage: "film.stack")
             }
         }
-        .navigationTitle(title)
+        .navigationTitle(context.title)
         .task { await load() }
         .fullScreenCover(item: $playing) { source in
             if let url = source.stream.url.flatMap(URL.init(string:)) {
-                PlayerView(url: url, headers: source.stream.headers)
+                PlayerView(url: url, headers: source.stream.headers, context: context)
             }
         }
     }
 
     private func open(_ stream: StreamItem) {
-        if stream.url.flatMap(URL.init(string:)) != nil {
+        if let url = stream.url.flatMap(URL.init(string:)) {
+            // Addon nesmí přehrávači podstrčit místní soubor ani jiný protokol.
+            guard ["http", "https", "rtmp", "rtsp"].contains(url.scheme?.lowercased()) else { return }
             playing = sources.first { $0.stream == stream }
         } else if let url = stream.externalUrl.flatMap(URL.init(string:)) {
             openURL(url)
         }
     }
 
-    /// Předání do externího přehrávače (formáty, které AVPlayer neumí, např. MKV).
+    /// Předání do externího přehrávače.
     @ViewBuilder
     private func externalPlayers(_ stream: StreamItem) -> some View {
         if let raw = stream.url,

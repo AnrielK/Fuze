@@ -1,0 +1,159 @@
+import Foundation
+import QuartzCore
+import Libmpv
+
+struct Track: Identifiable, Hashable {
+    let id: Int
+    let type: String
+    let label: String
+    let selected: Bool
+}
+
+enum PlayerEvent {
+    case time(Double)
+    case duration(Double)
+    case paused(Bool)
+    case buffering(Bool)
+    case tracks([Track])
+    case loaded
+    case ended
+    case failed(String)
+}
+
+/// Tenká obálka nad libmpv. Všechna volání po spuštění jsou asynchronní, aby neblokovala hlavní vlákno.
+/// Instanci mpv ničí výhradně vlákno událostí po události shutdown.
+final class MPVCore {
+    private var handle: OpaquePointer?
+
+    /// Volá se na hlavním vlákně.
+    init?(layer: CAMetalLayer, url: URL, headers: [String: String], start: Double,
+          languages: [String], onEvent: @escaping @MainActor (PlayerEvent) -> Void) {
+        guard let mpv = mpv_create() else { return nil }
+
+        var wid = Int64(Int(bitPattern: Unmanaged.passUnretained(layer).toOpaque()))
+        mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &wid)
+
+        var options = [
+            "vo": "gpu-next",
+            "gpu-api": "vulkan",
+            "gpu-context": "moltenvk",
+            "hwdec": "videotoolbox",
+            "video-rotate": "no",
+            "ytdl": "no",
+            "subs-fallback": "yes",
+        ]
+        if !languages.isEmpty {
+            options["alang"] = languages.joined(separator: ",")
+            options["slang"] = languages.joined(separator: ",")
+        }
+        if start > 0 { options["start"] = String(Int(start)) }
+        for (name, value) in options { mpv_set_option_string(mpv, name, value) }
+
+        guard mpv_initialize(mpv) >= 0 else {
+            mpv_terminate_destroy(mpv)
+            return nil
+        }
+        handle = mpv
+
+        mpv_observe_property(mpv, 0, "time-pos", MPV_FORMAT_DOUBLE)
+        mpv_observe_property(mpv, 0, "duration", MPV_FORMAT_DOUBLE)
+        mpv_observe_property(mpv, 0, "pause", MPV_FORMAT_FLAG)
+        mpv_observe_property(mpv, 0, "paused-for-cache", MPV_FORMAT_FLAG)
+        mpv_observe_property(mpv, 0, "track-list", MPV_FORMAT_NONE)
+        mpv_observe_property(mpv, 0, "aid", MPV_FORMAT_NONE)
+        mpv_observe_property(mpv, 0, "sid", MPV_FORMAT_NONE)
+
+        // Vrstva musí žít, dokud běží mpv, proto ji vlákno drží.
+        Thread.detachNewThread {
+            Self.eventLoop(mpv, onEvent: onEvent)
+            withExtendedLifetime(layer) {}
+        }
+
+        // Každá hlavička se přidává zvlášť, takže čárky v hodnotě nevadí.
+        for (key, value) in headers where !(key + value).contains(where: \.isNewline) {
+            command(["change-list", "http-header-fields", "append", "\(key): \(value)"])
+        }
+        command(["loadfile", url.absoluteString])
+    }
+
+    func command(_ args: [String]) {
+        guard let handle else { return }
+        var pointers: [UnsafePointer<CChar>?] = args.map { UnsafePointer(strdup($0)) }
+        pointers.append(nil)
+        defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
+        mpv_command_async(handle, 0, &pointers)
+    }
+
+    func set(_ name: String, _ value: String) {
+        command(["set", name, value])
+    }
+
+    func shutdown() {
+        command(["quit"])
+        handle = nil
+    }
+
+    private static func eventLoop(_ mpv: OpaquePointer, onEvent: @escaping @MainActor (PlayerEvent) -> Void) {
+        func send(_ event: PlayerEvent) {
+            DispatchQueue.main.async { MainActor.assumeIsolated { onEvent(event) } }
+        }
+
+        while true {
+            guard let pointer = mpv_wait_event(mpv, -1) else { continue }
+            let event = pointer.pointee
+
+            switch event.event_id {
+            case MPV_EVENT_SHUTDOWN:
+                mpv_terminate_destroy(mpv)
+                return
+            case MPV_EVENT_FILE_LOADED:
+                send(.loaded)
+            case MPV_EVENT_END_FILE:
+                guard let data = event.data else { break }
+                let end = data.assumingMemoryBound(to: mpv_event_end_file.self).pointee
+                if end.reason == MPV_END_FILE_REASON_ERROR {
+                    send(.failed(String(cString: mpv_error_string(end.error))))
+                } else if end.reason == MPV_END_FILE_REASON_EOF {
+                    send(.ended)
+                }
+            case MPV_EVENT_PROPERTY_CHANGE:
+                guard let data = event.data else { break }
+                let property = data.assumingMemoryBound(to: mpv_event_property.self).pointee
+                let name = String(cString: property.name)
+                if ["track-list", "aid", "sid"].contains(name) {
+                    send(.tracks(tracks(mpv)))
+                } else if property.format == MPV_FORMAT_DOUBLE, let value = property.data {
+                    let number = value.assumingMemoryBound(to: Double.self).pointee
+                    send(name == "duration" ? .duration(number) : .time(number))
+                } else if property.format == MPV_FORMAT_FLAG, let value = property.data {
+                    let flag = value.assumingMemoryBound(to: Int32.self).pointee != 0
+                    send(name == "pause" ? .paused(flag) : .buffering(flag))
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    private static func string(_ mpv: OpaquePointer, _ name: String) -> String? {
+        guard let value = mpv_get_property_string(mpv, name) else { return nil }
+        defer { mpv_free(value) }
+        return String(cString: value)
+    }
+
+    private static func tracks(_ mpv: OpaquePointer) -> [Track] {
+        let count = string(mpv, "track-list/count").flatMap(Int.init) ?? 0
+        return (0..<count).compactMap { index in
+            let prefix = "track-list/\(index)/"
+            guard let id = string(mpv, prefix + "id").flatMap(Int.init),
+                  let type = string(mpv, prefix + "type") else { return nil }
+            let language = string(mpv, prefix + "lang").map { code in
+                Locale.current.localizedString(forLanguageCode: code) ?? code
+            }
+            let parts = [language, string(mpv, prefix + "title"), string(mpv, prefix + "codec")].compactMap { $0 }
+            return Track(id: id, type: type,
+                         label: parts.isEmpty ? "Stopa \(id)" : parts.joined(separator: " · "),
+                         selected: string(mpv, prefix + "selected") == "yes")
+        }
+    }
+}

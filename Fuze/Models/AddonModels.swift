@@ -90,7 +90,7 @@ struct Lossy<T: Decodable>: Decodable {
     init(from decoder: Decoder) throws { value = try? T(from: decoder) }
 }
 
-struct MetaPreview: Decodable, Hashable {
+struct MetaPreview: Codable, Hashable {
     let id: String
     let type: String
     let name: String
@@ -160,3 +160,12 @@ struct StreamItem: Decodable, Hashable {
 }
 
 struct StreamResponse: Decodable { let streams: [Lossy<StreamItem>]? }
+
+struct SubtitleItem: Decodable, Hashable {
+    let url: String
+    let lang: String
+
+    var languageName: String { Locale.current.localizedString(forLanguageCode: lang) ?? lang }
+}
+
+struct SubtitleResponse: Decodable { let subtitles: [Lossy<SubtitleItem>]? }

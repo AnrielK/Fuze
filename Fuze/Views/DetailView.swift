@@ -29,7 +29,7 @@ struct DetailView: View {
                 ProgressView()
             } else if item.type != "series" || videos.isEmpty {
                 NavigationLink {
-                    StreamsView(type: item.type, videoID: item.id, title: meta?.name ?? item.name)
+                    StreamsView(context: PlaybackContext(item: item, videoID: item.id, title: meta?.name ?? item.name))
                 } label: {
                     Label("Zdroje", systemImage: "play.fill")
                 }
@@ -39,7 +39,8 @@ struct DetailView: View {
                         ForEach(videos.filter { ($0.season ?? 0) == season }
                             .sorted { ($0.episode ?? $0.number ?? 0) < ($1.episode ?? $1.number ?? 0) }, id: \.self) { video in
                             NavigationLink(video.label) {
-                                StreamsView(type: item.type, videoID: video.id, title: video.label)
+                                StreamsView(context: PlaybackContext(item: item, videoID: video.id,
+                                                                     title: "\(meta?.name ?? item.name) · \(video.label)"))
                             }
                         }
                     }

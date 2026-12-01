@@ -31,6 +31,8 @@ jobs:
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Fuze.app Payload/
           zip -qry Fuze-unsigned.ipa Payload
+          ls -la Payload/Fuze.app Payload/Fuze.app/Frameworks || true
+          du -sh Fuze-unsigned.ipa
 
       - uses: actions/upload-artifact@v4
         with:
