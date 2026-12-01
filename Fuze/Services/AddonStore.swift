@@ -12,7 +12,7 @@ struct Addon: Identifiable, Hashable {
 final class AddonStore {
     private static let key = "addonURLs"
 
-    private(set) var urls: [String] = UserDefaults.standard.stringArray(forKey: key) ?? []
+    private(set) var urls: [String] = UserDefaults.standard.stringArray(forKey: AddonStore.key) ?? []
     private(set) var addons: [Addon] = []
     private(set) var failures: [String: String] = [:]
     private(set) var isLoading = false
@@ -45,7 +45,7 @@ final class AddonStore {
                     catch { return (base, .failure(error)) }
                 }
             }
-            return await group.reduce(into: []) { $0.append($1) }
+            return await group.reduce(into: [(String, Result<Manifest, Error>)]()) { $0.append($1) }
         }
         for (base, result) in results where urls.contains(base) {
             switch result {
