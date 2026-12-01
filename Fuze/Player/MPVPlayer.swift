@@ -79,7 +79,7 @@ final class MPVPlayer {
         case .video(let width, let height, let gamma):
             isHDR = ["pq", "hlg"].contains(gamma)
             if !aspectNudged { videoSize = (width, height) }
-            pip.renderer.setVideoSize(width: width, height: height)
+            pip.setVideoSize(width: width, height: height)
         }
     }
 

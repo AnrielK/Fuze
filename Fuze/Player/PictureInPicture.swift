@@ -157,6 +157,8 @@ final class SampleBufferRenderer: @unchecked Sendable {
 @Observable
 final class PiPController: NSObject {
     private(set) var isActive = false
+    /// Okno se teprve otevírá (přepíná se výstup a čeká na první snímek).
+    private(set) var isStarting = false
     /// Proč se obraz v obraze nespustil.
     var message: String?
 
@@ -167,6 +169,26 @@ final class PiPController: NSObject {
     @ObservationIgnored private var timebase: CMTimebase?
     @ObservationIgnored private var restoring = false
     @ObservationIgnored private var starting: Task<Void, Never>?
+    @ObservationIgnored private var videoAspect: CGFloat = 16 / 9
+
+    /// Systém bere velikost PiP okna i animaci z rámu vrstvy, proto má přesně poměr stran videa.
+    func setVideoSize(width: Int, height: Int) {
+        guard width > 0, height > 0 else { return }
+        renderer.setVideoSize(width: width, height: height)
+        let aspect = CGFloat(width) / CGFloat(height)
+        guard abs(aspect - videoAspect) > 0.001 else { return }
+        videoAspect = aspect
+        layoutLayer()
+    }
+
+    func layoutLayer() {
+        guard let bounds = layer.superlayer?.bounds, bounds.width > 0, bounds.height > 0 else { return }
+        let rect = AVMakeRect(aspectRatio: CGSize(width: videoAspect, height: 1), insideRect: bounds)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.frame = rect.integral
+        CATransaction.commit()
+    }
 
     static var isSupported: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
 
@@ -205,12 +227,14 @@ final class PiPController: NSObject {
             return
         }
         isActive = true
+        isStarting = true
         restoring = false
+        layoutLayer()
         renderer.resetFrameCount()
         player.setOutput(software: true)
         let renderer = renderer
         starting = Task { [weak self] in
-            let deadline = Date.now.addingTimeInterval(10)
+            let deadline = Date.now.addingTimeInterval(20)
             while Date.now < deadline, !Task.isCancelled {
                 if renderer.frameCount > 0 && controller.isPictureInPicturePossible {
                     self?.starting = nil
@@ -218,10 +242,12 @@ final class PiPController: NSObject {
                     controller.startPictureInPicture()
                     return
                 }
-                try? await Task.sleep(for: .milliseconds(50))
+                try? await Task.sleep(for: .milliseconds(30))
             }
             guard let self, !Task.isCancelled else { return }
-            let reason = renderer.frameCount == 0 ? "žádný obraz" : "systém PiP nepovolil"
+            let frames = renderer.frameCount
+            let reason = frames == 0 ? "žádný obraz"
+                : "systém PiP nepovolil, snímků \(frames), vrstva \(Int(self.layer.frame.width))×\(Int(self.layer.frame.height))"
             self.finish(resume: true, message: "Obraz v obraze se nespustil (\(reason)).")
         }
     }
@@ -246,6 +272,7 @@ final class PiPController: NSObject {
     private func finish(resume: Bool, message text: String?) {
         guard isActive else { return }
         isActive = false
+        isStarting = false
         layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
         player?.setOutput(software: false)
         if !resume { player?.pause() }
@@ -254,6 +281,10 @@ final class PiPController: NSObject {
 }
 
 extension PiPController: AVPictureInPictureControllerDelegate {
+    nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        MainActor.assumeIsolated { isStarting = false }
+    }
+
     nonisolated func pictureInPictureController(
         _ pictureInPictureController: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void

@@ -166,6 +166,10 @@ struct PlayerView: View {
                 Text(message).font(.caption).padding(8).glassEffect()
                     .onTapGesture { player.subtitleError = nil }
             }
+            if player.pip.isStarting {
+                Label("Spouštím obraz v obraze…", systemImage: "pip.enter")
+                    .font(.caption).padding(8).glassEffect()
+            }
             if let message = player.pip.message {
                 Text(message).font(.caption).padding(8).glassEffect()
                     .onTapGesture { player.pip.message = nil }

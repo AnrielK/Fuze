@@ -63,6 +63,7 @@ final class PlayerContainerView: UIView {
     let metal = MetalView()
     private let pipLayer: CALayer
     var onWindow: (() -> Void)?
+    var onLayout: (() -> Void)?
 
     init(pipLayer: CALayer) {
         self.pipLayer = pipLayer
@@ -78,11 +79,9 @@ final class PlayerContainerView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        pipLayer.frame = bounds
-        CATransaction.commit()
         metal.frame = bounds
+        // Rám vrstvy pro PiP určuje PiPController podle poměru stran videa.
+        if let onLayout { onLayout() } else { pipLayer.frame = bounds }
     }
 
     override func didMoveToWindow() {
@@ -99,6 +98,7 @@ struct VideoSurface: UIViewRepresentable {
         view.metal.onReady = { player.attach($0) }
         view.metal.onResize = { player.reconfigureVideo() }
         view.onWindow = { player.pip.prepare() }
+        view.onLayout = { player.pip.layoutLayer() }
         return view
     }
 
