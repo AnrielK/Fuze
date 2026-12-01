@@ -169,11 +169,14 @@ private struct ContinueSection: View {
                     Text(title).font(.title3.bold()).lineLimit(1)
                     Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
                 }
-                .foregroundStyle(.primary)
+                .foregroundStyle(.white)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .background(.white.opacity(0.1), in: .capsule)
+                .contentShape(.capsule)
             }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .padding(.horizontal)
             .confirmationDialog("Vymazat rozkoukané?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Vymazat", role: .destructive) { watch.removeAll() }
@@ -443,6 +446,8 @@ struct HeroCarousel: View {
     @Environment(Ambient.self) private var ambient
     let items: [WidgetItem]
     @State private var page: Int? = 0
+    /// Plynulá poloha listování (např. 1,4), podle ní se animují tečky.
+    @State private var progress: CGFloat = 0
     private let height: CGFloat = 580
 
     var body: some View {
@@ -468,6 +473,11 @@ struct HeroCarousel: View {
             }
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $page)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.x / max(geometry.containerSize.width, 1)
+            } action: { _, value in
+                progress = value
+            }
             .scrollIndicators(.hidden)
             .scrollClipDisabled()
             .frame(height: height)
@@ -477,13 +487,14 @@ struct HeroCarousel: View {
             }
             .zIndex(-1)
 
-            if items.count > 1 { PageDots(count: items.count, current: page ?? 0) }
+            if items.count > 1 { PageDots(count: items.count, progress: progress) }
         }
         // Pozadí obrazovky přebírá barvy aktuální stránky.
         .task(id: page) {
             guard let page, page < items.count else { return }
             let art = await ArtCache.art(items[page].preview, store: store, tmdb: tmdb.client)
-            if !Task.isCancelled { ambient.url = art.backdrop ?? art.image }
+            // Barvy z obrázku, který je opravdu vidět.
+            if !Task.isCancelled { ambient.url = art.image ?? art.backdrop }
         }
     }
 }

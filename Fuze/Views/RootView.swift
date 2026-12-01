@@ -31,8 +31,12 @@ struct RootView: View {
                 .presentationBackground {
                     ZStack {
                         Rectangle().fill(.ultraThinMaterial)
-                        AmbientBackground(url: ambient.url, strength: 0.45, base: .clear)
-                        Color.black.opacity(0.2)
+                        AmbientBackground(url: ambient.url, strength: 0.22, base: .clear)
+                        Color(white: 0.15).opacity(0.35)
+                    }
+                    // Jemný světlý okraj jako u skla.
+                    .overlay {
+                        ContainerRelativeShape().strokeBorder(.white.opacity(0.18), lineWidth: 1)
                     }
                     .ignoresSafeArea()
                 }

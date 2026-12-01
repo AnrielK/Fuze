@@ -111,7 +111,7 @@ struct ArtHeader<Extra: View>: View {
             .frame(height: height)
             // Jen obrázek: text níže jede normálně se stránkou.
             .visualEffect { content, proxy in
-                content.stretchy(proxy, height: height, scale: stretchy && !compactMotion, parallax: stretchy)
+                content.stretchy(proxy, height: height, scale: stretchy && !compactMotion, parallax: false)
             }
             // Maska je až za posunem, takže přechod do pozadí zůstává vždy u spodního okraje
             // a nevznikne ostrá hrana. Sahá vysoko nad obrázek, aby při zvětšení nic neořízla.
@@ -174,17 +174,28 @@ extension ArtHeader where Extra == EmptyView {
 
 struct PageDots: View {
     let count: Int
-    let current: Int
+    /// Plynulá poloha (0 = první stránka); čárka se při listování přelévá mezi tečkami.
+    var progress: CGFloat
+
+    init(count: Int, current: Int) {
+        self.count = count
+        self.progress = CGFloat(current)
+    }
+
+    init(count: Int, progress: CGFloat) {
+        self.count = count
+        self.progress = progress
+    }
 
     var body: some View {
         HStack(spacing: 6) {
             ForEach(0..<count, id: \.self) { index in
+                let nearness = max(0, 1 - abs(progress - CGFloat(index)))
                 Capsule()
-                    .fill(index == current ? Color.white : Color.white.opacity(0.35))
-                    .frame(width: index == current ? 22 : 7, height: 7)
+                    .fill(Color.white.opacity(0.35 + 0.65 * nearness))
+                    .frame(width: 7 + 15 * nearness, height: 7)
             }
         }
-        .animation(.snappy, value: current)
         .accessibilityHidden(true)
     }
 }
@@ -196,6 +207,6 @@ extension VisualEffect {
         let y = proxy.frame(in: .scrollView(axis: .vertical)).minY
         return self
             .scaleEffect(scale && y > 0 ? 1 + y / height : 1, anchor: .bottom)
-            .offset(y: parallax && y < 0 ? -y * 0.35 : 0)
+            .offset(y: 0)
     }
 }
