@@ -24,7 +24,7 @@ launch() {
   for _ in $(seq 30); do
     sleep 5
     if xcrun simctl spawn "$UDID" log show --last 1m --style compact \
-        --predicate "subsystem == 'com.anrielk.fuze' AND processIdentifier == $PID" | grep -q 'addons=1 '; then
+        --predicate "subsystem == 'com.anrielk.fuze' AND processIdentifier == $PID" 2>/dev/null | grep -q 'addons=1 '; then
       OK=1; break
     fi
   done
@@ -38,7 +38,11 @@ launch() {
   echo "běží"
   if [ -z "$OK" ]; then
     echo "ADDON SE NENAČETL"
-    xcrun simctl spawn "$UDID" log show --last 4m --style compact --predicate "subsystem == 'com.anrielk.fuze'" | tail -20
+    xcrun simctl spawn "$UDID" log show --last 4m --style compact --predicate "processIdentifier == $PID" 2>/dev/null | grep -v getpwuid | tail -25 | cut -c1-300
+    sample "$PID" 2 -mayDie 2>/dev/null | grep -A25 'com.apple.main-thread' | head -40
+    xcrun simctl io "$UDID" screenshot fail.png >/dev/null 2>&1
+    sips -Z 700 -s format jpeg -s formatOptions 50 fail.png --out fail.jpg >/dev/null
+    echo "SCREEN-BEGIN"; base64 -i fail.jpg | fold -w 200; echo "SCREEN-END"
     exit 1
   fi
   echo "addon načten"
