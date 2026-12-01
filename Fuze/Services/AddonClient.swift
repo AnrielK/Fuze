@@ -15,7 +15,7 @@ enum AddonError: LocalizedError {
 struct AddonClient {
     private static let session: URLSession = {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForRequest = 60
         return URLSession(configuration: config)
     }()
 
@@ -37,17 +37,23 @@ struct AddonClient {
         return segment.addingPercentEncoding(withAllowedCharacters: allowed) ?? segment
     }
 
-    private static func get<T: Decodable>(_ string: String) async throws -> T {
+    private static func data(_ string: String, timeout: TimeInterval = 60) async throws -> Data {
         guard let url = URL(string: string) else { throw AddonError.invalidURL }
-        let (data, response) = try await session.data(from: url)
+        let (data, response) = try await session.data(for: URLRequest(url: url, timeoutInterval: timeout))
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw AddonError.badStatus(http.statusCode)
         }
-        return try JSONDecoder().decode(T.self, from: data)
+        return data
     }
 
-    static func manifest(base: String) async throws -> Manifest {
-        try await get("\(base)/manifest.json")
+    private static func get<T: Decodable>(_ string: String) async throws -> T {
+        try JSONDecoder().decode(T.self, from: try await data(string))
+    }
+
+    static func manifest(base: String) async throws -> (Manifest, Data) {
+        // Uspaný server (např. bezplatný hosting) potřebuje na probuzení i desítky sekund.
+        let raw = try await data("\(base)/manifest.json", timeout: 75)
+        return (try JSONDecoder().decode(Manifest.self, from: raw), raw)
     }
 
     static func catalog(base: String, type: String, id: String, search: String? = nil) async throws -> [MetaPreview] {

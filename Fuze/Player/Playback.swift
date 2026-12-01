@@ -9,6 +9,17 @@ struct Playback: Identifiable {
     let context: PlaybackContext
     let addonBase: String
     let bingeGroup: String?
+    /// Titulky dodané přímo se zdrojem.
+    var subtitles: [SubtitleItem] = []
+
+    init(file url: URL, headers: [String: String], context: PlaybackContext, subtitles: [SubtitleItem]) {
+        self.url = url
+        self.headers = headers
+        self.context = context
+        self.addonBase = ""
+        self.bingeGroup = nil
+        self.subtitles = subtitles
+    }
 
     init?(stream: StreamItem, addonBase: String, context: PlaybackContext) {
         // Addon nesmí přehrávači podstrčit místní soubor ani jiný protokol.

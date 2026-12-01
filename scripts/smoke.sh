@@ -16,12 +16,11 @@ xcrun simctl bootstatus "$UDID" -b
 xcrun simctl install "$UDID" "$APP"
 
 launch() {
+  BEFORE=$(grep -c "GET /catalog/" http.log || true)
   echo "== $1"
   shift
   PID=$(xcrun simctl launch "$UDID" $ID "$@" | awk '{print $2}')
   sleep 45
-  echo "-- požadavky dosud:"; grep -o '"GET [^"]*" [0-9]*' http.log || true
-  sample "$PID" 3 -mayDie 2>/dev/null | sed -n '/Call graph/,/Total number/p' | head -60 || true
   if ! kill -0 "$PID" 2>/dev/null; then
     echo "APPKA SPADLA"
     sleep 15
@@ -29,11 +28,16 @@ launch() {
     exit 1
   fi
   echo "běží"
-  xcrun simctl io "$UDID" screenshot "screen-$2.png" >/dev/null 2>&1 || true
+  # Katalog se vyžádá jen tehdy, když se addon opravdu načetl.
+  if [ "$(grep -c 'GET /catalog/' http.log || true)" -le "$BEFORE" ]; then
+    echo "KATALOG SE NENAČETL"; grep 'GET /' http.log || true; exit 1
+  fi
+  echo "katalog načten"
+  xcrun simctl io "$UDID" screenshot "screen-$RANDOM.png" >/dev/null 2>&1 || true
   xcrun simctl terminate "$UDID" $ID
 }
 
 launch "první spuštění s uloženým addonem" -addonURLs '("http://127.0.0.1:8765")'
 launch "druhé spuštění" -addonURLs '("http://127.0.0.1:8765")'
-grep -c 'GET /manifest.json' http.log
-grep 'GET /' http.log | tail -5
+launch "třetí spuštění jen s uloženými daty"
+grep -o '"GET [^"]*" [0-9]*' http.log

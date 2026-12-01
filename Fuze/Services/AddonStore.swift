@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import CryptoKit
 
 struct Addon: Identifiable, Hashable {
     let base: String
@@ -17,9 +18,25 @@ final class AddonStore {
     private(set) var failures: [String: String] = [:]
     private(set) var isLoading = false
 
+    /// Uložené manifesty zpřístupní addony hned po spuštění, i když server teprve startuje.
+    init() {
+        addons = urls.compactMap { base in
+            guard let data = try? Data(contentsOf: Self.cacheFile(base)),
+                  let manifest = try? JSONDecoder().decode(Manifest.self, from: data) else { return nil }
+            return Addon(base: base, manifest: manifest)
+        }
+    }
+
+    private static func cacheFile(_ base: String) -> URL {
+        // Adresa může obsahovat token, v názvu souboru je proto jen její otisk.
+        let hash = SHA256.hash(data: Data(base.utf8)).map { String(format: "%02x", $0) }.joined()
+        return URL.cachesDirectory.appending(path: "manifest-\(hash).json")
+    }
+
     func add(_ input: String) async throws {
         let base = try AddonClient.baseURL(from: input)
-        let manifest = try await AddonClient.manifest(base: base)
+        let (manifest, data) = try await AddonClient.manifest(base: base)
+        try? data.write(to: Self.cacheFile(base))
         if !urls.contains(base) { urls.append(base) }
         save()
         addons.removeAll { $0.base == base }
@@ -32,32 +49,34 @@ final class AddonStore {
         urls.removeAll { $0 == base }
         addons.removeAll { $0.base == base }
         failures[base] = nil
+        try? FileManager.default.removeItem(at: Self.cacheFile(base))
         save()
     }
 
     func reload() async {
         isLoading = true
         defer { isLoading = false }
-        let results = await withTaskGroup(of: (String, Result<Manifest, Error>).self) { group in
+        await withTaskGroup(of: (String, Result<(Manifest, Data), Error>).self) { group in
             for base in urls {
                 group.addTask {
                     do { return (base, .success(try await AddonClient.manifest(base: base))) }
                     catch { return (base, .failure(error)) }
                 }
             }
-            return await group.reduce(into: [(String, Result<Manifest, Error>)]()) { $0.append($1) }
-        }
-        for (base, result) in results where urls.contains(base) {
-            switch result {
-            case .success(let manifest):
-                addons.removeAll { $0.base == base }
-                addons.append(Addon(base: base, manifest: manifest))
-                failures[base] = nil
-            case .failure(let error):
-                failures[base] = error.localizedDescription
+            // Výsledky se zapisují průběžně, pomalý addon nezdržuje ostatní.
+            for await (base, result) in group where urls.contains(base) {
+                switch result {
+                case .success(let (manifest, data)):
+                    try? data.write(to: Self.cacheFile(base))
+                    addons.removeAll { $0.base == base }
+                    addons.append(Addon(base: base, manifest: manifest))
+                    failures[base] = nil
+                    sort()
+                case .failure(let error):
+                    failures[base] = error.localizedDescription
+                }
             }
         }
-        sort()
     }
 
     /// Metadata z prvního addonu, který je pro daný titul dodá.

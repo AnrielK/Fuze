@@ -60,6 +60,12 @@ final class MPVPlayer {
     func setSpeed(_ speed: Double) { core?.set("speed", String(speed)) }
     func selectAudio(_ id: Int) { core?.set("aid", String(id)) }
     func selectSubtitle(_ id: Int?) { core?.set("sid", id.map(String.init) ?? "no") }
+    /// Vypnutí a zapnutí obrazové stopy vytvoří výstup znovu v aktuální velikosti.
+    func reconfigureVideo() {
+        setVideoEnabled(false)
+        setVideoEnabled(true)
+    }
+
     /// Na pozadí se vypíná obraz, jinak po návratu zůstane černá obrazovka.
     func setVideoEnabled(_ enabled: Bool) { core?.set("vid", enabled ? "auto" : "no") }
 
@@ -70,7 +76,9 @@ final class MPVPlayer {
             return
         }
         do {
-            let (data, response) = try await URLSession.shared.data(from: url)
+            var request = URLRequest(url: url)
+            subtitle.headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
+            let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 throw AddonError.badStatus(http.statusCode)
             }

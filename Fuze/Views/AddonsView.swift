@@ -28,6 +28,8 @@ struct AddonsView: View {
                                 Text(failure).font(.caption).foregroundStyle(.red)
                             } else if let description = addon?.manifest.description {
                                 Text(description).font(.caption).foregroundStyle(.secondary)
+                            } else if addon == nil && store.isLoading {
+                                Text("Načítám…").font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }

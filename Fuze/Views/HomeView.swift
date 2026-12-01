@@ -31,7 +31,13 @@ struct HomeView: View {
             .refreshable { await store.reload() }
             .navigationTitle("Fuze")
             .navigationDestination(for: MetaPreview.self) { DetailView(item: $0) }
-            .navigationDestination(for: PlaybackContext.self) { StreamsView(context: $0) }
+            .navigationDestination(for: PlaybackContext.self) { context in
+                if context.item.type == WebDAVFile.type {
+                    WebDAVResumeView(context: context)
+                } else {
+                    StreamsView(context: context)
+                }
+            }
         }
     }
 }

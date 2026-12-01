@@ -3,7 +3,7 @@
 Mediální klient pro iOS 26 (SwiftUI) pracující s addony kompatibilními s protokolem Stremio.
 Vlastní implementace; neobsahuje kód ani grafiku jiné aplikace.
 
-## Stav (etapy 1 a 2)
+## Stav
 - přidání a odebrání addonu přes adresu manifestu
 - katalogy, vyhledávání, detail titulu, série a epizody
 - seznam zdrojů, předání do Infuse / VLC
@@ -11,13 +11,17 @@ Vlastní implementace; neobsahuje kód ani grafiku jiné aplikace.
 - pokračování ve sledování, označení zhlédnutých dílů (i ručně přejetím)
 - další epizoda: tlačítko a automatické spuštění, pokud addon posílá `bingeGroup`
 - adresy addonů v Keychainu
+- WebDAV (Basic ověření), včetně titulků ležících vedle videa
+- metadata z TMDB s vlastním API klíčem (Nastavení)
 
 ## Zatím chybí
 - HDR passthrough, Picture-in-Picture
-- Trakt, WebDAV, synchronizace
+- Trakt, synchronizace
 - torrentové zdroje (pouze `infoHash`) se nezobrazují
 
 ## Build
 GitHub Actions (`Build unsigned IPA`) vytvoří artefakt `Fuze-unsigned-ipa`.
 
 Lokálně na Macu: `brew install xcodegen && xcodegen generate && open Fuze.xcodeproj`
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.

@@ -184,6 +184,10 @@ struct StreamResponse: Decodable { let streams: [Lossy<StreamItem>]? }
 struct SubtitleItem: Decodable, Hashable {
     let url: String
     let lang: String
+    /// Jen pro vlastní zdroje (WebDAV); z odpovědi addonu se nenačítá.
+    var headers: [String: String] = [:]
+
+    private enum CodingKeys: String, CodingKey { case url, lang }
 
     var languageName: String { Locale.current.localizedString(forLanguageCode: lang) ?? lang }
 }

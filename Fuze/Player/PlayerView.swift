@@ -57,7 +57,10 @@ struct PlayerView: View {
         .persistentSystemOverlays(visible ? .automatic : .hidden)
         .task {
             player.load(url: playback.url, headers: playback.headers, start: watch.position(for: context))
-            subtitles = await addons.subtitles(type: context.item.type, id: context.videoID)
+            subtitles = playback.subtitles
+            // Adresa vlastního souboru se addonům neposílá.
+            guard context.item.type != WebDAVFile.type else { return }
+            subtitles += await addons.subtitles(type: context.item.type, id: context.videoID)
         }
         .task(id: interaction) {
             try? await Task.sleep(for: .seconds(5))
@@ -193,7 +196,7 @@ private struct TrackMenus: View {
                     item(track.label, selected: track.selected) { player.selectSubtitle(track.id) }
                 }
                 if !subtitles.isEmpty {
-                    Menu("Z addonů") {
+                    Menu("Externí") {
                         ForEach(Array(subtitles.enumerated()), id: \.offset) { index, subtitle in
                             Button("\(subtitle.languageName) (\(index + 1))") {
                                 Task { await player.addSubtitle(subtitle) }
