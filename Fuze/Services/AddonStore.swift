@@ -64,7 +64,7 @@ final class AddonStore {
                 group.addTask { await self.load(base) }
             }
         }
-        Self.log.info("reload end addons=\(self.addons.count, privacy: .public) failures=\(self.failures.count, privacy: .public)")
+        Self.log.notice("reload end addons=\(self.addons.count, privacy: .public) failures=\(self.failures.count, privacy: .public)")
     }
 
     private func load(_ base: String) async {
