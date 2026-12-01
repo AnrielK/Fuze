@@ -34,7 +34,7 @@ Potřebuješ Mac s Xcode 26 nebo novějším. Projekt je v repozitáři hotový,
 git clone https://github.com/AnrielK/Fuze.git
 cd Fuze
 cp Config/Local.xcconfig.example Config/Local.xcconfig
-open ios-scc.xcodeproj
+open Fuze.xcodeproj
 ```
 
 1. Do `Config/Local.xcconfig` doplň `DEVELOPMENT_TEAM` (Team ID z Xcode → Settings → Accounts) a vlastní `PRODUCT_BUNDLE_IDENTIFIER`. S bezplatným Apple ID musí být bundle ID unikátní. Soubor se necommituje.

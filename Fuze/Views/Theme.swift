@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension Color {
-    static let fuzeBackground = Color(red: 0.10, green: 0.11, blue: 0.13)
+    static let fuzeBackground = Color(white: 0.13)
 }
 
 /// Jedna řada katalogu na domovské obrazovce.
@@ -93,15 +93,18 @@ struct AmbientBackground: View {
                         } placeholder: {
                             Color.clear
                         }
-                        .blur(radius: 80)
-                        .saturation(1.4)
-                        .opacity(0.5)
+                        .blur(radius: 100)
+                        .saturation(0.9)
+                        .opacity(0.28)
                         .transition(.opacity)
                         .id(url)
                     }
                 }
                 .clipped()
-            LinearGradient(colors: [.clear, Color.fuzeBackground.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(stops: [.init(color: .clear, location: 0),
+                                   .init(color: Color.fuzeBackground.opacity(0.5), location: 0.5),
+                                   .init(color: Color.fuzeBackground.opacity(0.8), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.8), value: url)

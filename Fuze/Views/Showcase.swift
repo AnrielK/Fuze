@@ -92,16 +92,25 @@ struct ArtHeader<Extra: View>: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Color.clear
-                .frame(height: height)
-                .overlay {
-                    AsyncImage(url: art.image) { $0.resizable().scaledToFill() } placeholder: {
-                        Rectangle().fill(.white.opacity(0.05))
+            ZStack {
+                Color.clear
+                    .overlay {
+                        AsyncImage(url: art.image) { $0.resizable().scaledToFill() } placeholder: {
+                            Color.clear
+                        }
                     }
-                }
-                .clipped()
-            LinearGradient(colors: [.clear, Color.fuzeBackground.opacity(0.75), Color.fuzeBackground],
-                           startPoint: UnitPoint(x: 0.5, y: 0.4), endPoint: .bottom)
+                    .clipped()
+                // Ztmavení pod textem, aby byl čitelný.
+                LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: UnitPoint(x: 0.5, y: 0.45), endPoint: .bottom)
+            }
+            .frame(height: height)
+            .mask {
+                LinearGradient(stops: [.init(color: .black, location: 0),
+                                       .init(color: .black, location: 0.55),
+                                       .init(color: .black.opacity(0.6), location: 0.78),
+                                       .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
             VStack(spacing: 10) {
                 if let logo = art.logo {
                     AsyncImage(url: logo) { $0.resizable().scaledToFit() } placeholder: { title }

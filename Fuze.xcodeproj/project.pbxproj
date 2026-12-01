@@ -221,7 +221,7 @@
 				TargetAttributes = {
 				};
 			};
-			buildConfigurationList = FE76355C0BF86C0860838E68 /* Build configuration list for PBXProject "ios-scc" */;
+			buildConfigurationList = FE76355C0BF86C0860838E68 /* Build configuration list for PBXProject "Fuze" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -450,7 +450,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
-		FE76355C0BF86C0860838E68 /* Build configuration list for PBXProject "ios-scc" */ = {
+		FE76355C0BF86C0860838E68 /* Build configuration list for PBXProject "Fuze" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				CE1297EC3EFE64A0312C3E4E /* Debug */,

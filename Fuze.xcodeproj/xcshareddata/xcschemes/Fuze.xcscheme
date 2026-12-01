@@ -19,7 +19,7 @@
                BlueprintIdentifier = "0B3F640E90A698793A3ABF52"
                BuildableName = "Fuze.app"
                BlueprintName = "Fuze"
-               ReferencedContainer = "container:ios-scc.xcodeproj">
+               ReferencedContainer = "container:Fuze.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -36,7 +36,7 @@
             BlueprintIdentifier = "0B3F640E90A698793A3ABF52"
             BuildableName = "Fuze.app"
             BlueprintName = "Fuze"
-            ReferencedContainer = "container:ios-scc.xcodeproj">
+            ReferencedContainer = "container:Fuze.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
@@ -61,7 +61,7 @@
             BlueprintIdentifier = "0B3F640E90A698793A3ABF52"
             BuildableName = "Fuze.app"
             BlueprintName = "Fuze"
-            ReferencedContainer = "container:ios-scc.xcodeproj">
+            ReferencedContainer = "container:Fuze.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
       <CommandLineArguments>
@@ -80,7 +80,7 @@
             BlueprintIdentifier = "0B3F640E90A698793A3ABF52"
             BuildableName = "Fuze.app"
             BlueprintName = "Fuze"
-            ReferencedContainer = "container:ios-scc.xcodeproj">
+            ReferencedContainer = "container:Fuze.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
       <CommandLineArguments>
