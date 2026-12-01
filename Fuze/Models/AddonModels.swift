@@ -114,12 +114,32 @@ struct MetaDetail: Decodable {
         let season: Int?
         let episode: Int?
         let number: Int?
+        let released: String?
+
+        var order: (Int, Int) { (season ?? 0, episode ?? number ?? 0) }
+
+        /// Neznámé datum se bere jako vydané.
+        var isReleased: Bool {
+            guard let released else { return true }
+            let date = (try? Date(released, strategy: .iso8601))
+                ?? (try? Date(released, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+            return date.map { $0 <= .now } ?? true
+        }
 
         var label: String {
             let text = title ?? name ?? id
             guard let ep = episode ?? number else { return text }
             return "\(ep). \(text)"
         }
+    }
+
+    /// Speciály (řada 0) navazují jen na sebe, běžné díly speciály přeskakují.
+    func episode(after id: String) -> Video? {
+        let all = videos?.compactMap(\.value) ?? []
+        guard let current = all.first(where: { $0.id == id }) else { return nil }
+        let isSpecial = current.order.0 == 0
+        return all.filter { ($0.order.0 == 0) == isSpecial && $0.order > current.order && $0.isReleased }
+            .min { $0.order < $1.order }
     }
 
     private enum Keys: String, CodingKey {

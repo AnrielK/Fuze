@@ -11,6 +11,7 @@ struct StreamsView: View {
     private struct Source: Identifiable {
         let id = UUID()
         let addonName: String
+        let addonBase: String
         let order: Int
         let stream: StreamItem
     }
@@ -18,12 +19,12 @@ struct StreamsView: View {
     @State private var sources: [Source] = []
     @State private var failed: [String] = []
     @State private var loaded = false
-    @State private var playing: Source?
+    @State private var playing: Playback?
 
     var body: some View {
         List {
             ForEach(sources) { source in
-                Button { open(source.stream) } label: {
+                Button { open(source) } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(source.stream.name ?? source.addonName).font(.headline)
                         if let details = source.stream.description ?? source.stream.title {
@@ -45,19 +46,13 @@ struct StreamsView: View {
         }
         .navigationTitle(context.title)
         .task { await load() }
-        .fullScreenCover(item: $playing) { source in
-            if let url = source.stream.url.flatMap(URL.init(string:)) {
-                PlayerView(url: url, headers: source.stream.headers, context: context)
-            }
-        }
+        .fullScreenCover(item: $playing) { PlayerScreen(playback: $0) }
     }
 
-    private func open(_ stream: StreamItem) {
-        if let url = stream.url.flatMap(URL.init(string:)) {
-            // Addon nesmí přehrávači podstrčit místní soubor ani jiný protokol.
-            guard ["http", "https", "rtmp", "rtsp"].contains(url.scheme?.lowercased()) else { return }
-            playing = sources.first { $0.stream == stream }
-        } else if let url = stream.externalUrl.flatMap(URL.init(string:)) {
+    private func open(_ source: Source) {
+        if source.stream.url != nil {
+            playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
+        } else if let url = source.stream.externalUrl.flatMap(URL.init(string:)) {
             openURL(url)
         }
     }
@@ -81,28 +76,28 @@ struct StreamsView: View {
         sources = []
         failed = []
         let providers = store.addons.filter { $0.manifest.handles("stream", type: type, id: videoID) }
-        await withTaskGroup(of: (Int, String, Result<[StreamItem], Error>).self) { group in
+        await withTaskGroup(of: (Int, Addon, Result<[StreamItem], Error>).self) { group in
             for (order, addon) in providers.enumerated() {
                 let type = type, videoID = videoID
                 group.addTask {
                     do {
                         let streams = try await AddonClient.streams(base: addon.base, type: type, id: videoID)
-                        return (order, addon.manifest.name, .success(streams))
+                        return (order, addon, .success(streams))
                     } catch {
-                        return (order, addon.manifest.name, .failure(error))
+                        return (order, addon, .failure(error))
                     }
                 }
             }
-            for await (order, name, result) in group {
+            for await (order, addon, result) in group {
                 switch result {
                 case .success(let streams):
                     // Torrenty (jen infoHash) tato verze nepřehrává.
                     sources += streams.filter { $0.url != nil || $0.externalUrl != nil }
-                        .map { Source(addonName: name, order: order, stream: $0) }
+                        .map { Source(addonName: addon.manifest.name, addonBase: addon.base, order: order, stream: $0) }
                     // Stabilní řazení zachová pořadí addonů i pořadí uvnitř addonu.
                     sources.sort { $0.order < $1.order }
                 case .failure(let error):
-                    failed.append("\(name): \(error.localizedDescription)")
+                    failed.append("\(addon.manifest.name): \(error.localizedDescription)")
                 }
             }
         }

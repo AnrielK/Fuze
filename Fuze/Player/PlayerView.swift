@@ -1,5 +1,4 @@
 import SwiftUI
-import AVFoundation
 
 struct PlayerView: View {
     @Environment(\.dismiss) private var dismiss
@@ -7,15 +6,18 @@ struct PlayerView: View {
     @Environment(AddonStore.self) private var addons
     @Environment(WatchStore.self) private var watch
 
-    let url: URL
-    let headers: [String: String]
-    let context: PlaybackContext
+    let playback: Playback
+    let onNext: (Playback) -> Void
+
+    private var context: PlaybackContext { playback.context }
 
     @State private var player = MPVPlayer()
     @State private var subtitles: [SubtitleItem] = []
     @State private var showControls = true
     @State private var interaction = 0
     @State private var scrub: Double?
+    @State private var next: Playback?
+    @State private var nextResolved = false
 
     var body: some View {
         ZStack {
@@ -42,13 +44,19 @@ struct PlayerView: View {
             controls
                 .opacity(visible ? 1 : 0)
                 .allowsHitTesting(visible)
+
+            if let next {
+                Button("Další díl", systemImage: "forward.end.fill") { onNext(next) }
+                    .buttonStyle(.glassProminent)
+                    .padding(.trailing)
+                    .padding(.bottom, 64)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
         }
         .statusBarHidden(!visible)
         .persistentSystemOverlays(visible ? .automatic : .hidden)
         .task {
-            try? AVAudioSession.sharedInstance().setActive(true)
-            UIApplication.shared.isIdleTimerDisabled = true
-            player.load(url: url, headers: headers, start: watch.position(for: context))
+            player.load(url: playback.url, headers: playback.headers, start: watch.position(for: context))
             subtitles = await addons.subtitles(type: context.item.type, id: context.videoID)
         }
         .task(id: interaction) {
@@ -56,11 +64,22 @@ struct PlayerView: View {
             if !Task.isCancelled && !player.isPaused && scrub == nil { showControls = false }
         }
         .onChange(of: Int(player.time / 5)) { saveProgress() }
+        // Další díl se hledá až ke konci, aby byl odkaz čerstvý.
+        .task(id: nearEnd) {
+            next = nil
+            nextResolved = false
+            guard nearEnd else { return }
+            let found = await addons.nextPlayback(after: playback)
+            if Task.isCancelled { return }
+            next = found
+            nextResolved = true
+        }
         .onChange(of: player.hasEnded) {
-            if player.hasEnded {
-                watch.remove(context)
-                dismiss()
-            }
+            if player.hasEnded { watch.markWatched(context) }
+        }
+        .onChange(of: player.hasEnded && nextResolved) { _, finished in
+            guard finished else { return }
+            if let next { onNext(next) } else { dismiss() }
         }
         .onChange(of: scenePhase) {
             switch scenePhase {
@@ -77,12 +96,14 @@ struct PlayerView: View {
         .onDisappear {
             saveProgress()
             player.stop()
-            UIApplication.shared.isIdleTimerDisabled = false
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
 
     private var visible: Bool { showControls || player.isPaused || player.error != nil }
+
+    private var nearEnd: Bool {
+        player.hasEnded || (player.duration > 60 && player.time > player.duration * 0.9)
+    }
 
     private var controls: some View {
         VStack {

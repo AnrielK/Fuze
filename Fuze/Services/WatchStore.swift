@@ -24,6 +24,8 @@ struct WatchEntry: Codable, Hashable, Identifiable {
 final class WatchStore {
     private static let key = "watchEntries"
     private(set) var entries: [WatchEntry]
+    private static let watchedKey = "watchedKeys"
+    private(set) var watched = Set(UserDefaults.standard.stringArray(forKey: WatchStore.watchedKey) ?? [])
 
     init() {
         let data = UserDefaults.standard.data(forKey: WatchStore.key)
@@ -38,13 +40,25 @@ final class WatchStore {
         // Krátká ukázka ani začátek filmu se nezapisují; po 90 % se bere jako dokoukáno.
         guard duration > 60, position > 30 else { return }
         guard position < duration * 0.9 else {
-            remove(context)
+            markWatched(context)
             return
         }
         entries.removeAll { $0.id == context.key }
         entries.insert(WatchEntry(context: context, position: position, duration: duration, updated: .now), at: 0)
         entries = Array(entries.prefix(50))
         save()
+    }
+
+    func isWatched(_ context: PlaybackContext) -> Bool { watched.contains(context.key) }
+
+    func markWatched(_ context: PlaybackContext) {
+        setWatched(true, context)
+        remove(context)
+    }
+
+    func setWatched(_ value: Bool, _ context: PlaybackContext) {
+        if value { watched.insert(context.key) } else { watched.remove(context.key) }
+        UserDefaults.standard.set(Array(watched), forKey: Self.watchedKey)
     }
 
     func remove(_ context: PlaybackContext) {
