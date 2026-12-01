@@ -56,29 +56,31 @@ final class AddonStore {
     func reload() async {
         isLoading = true
         defer { isLoading = false }
-        NSLog("fuze: reload urls=%d", urls.count)
-        defer { NSLog("fuze: reload end addons=%d failures=%d cancelled=%d", addons.count, failures.count, Task.isCancelled ? 1 : 0) }
-        await withTaskGroup(of: (String, Result<(Manifest, Data), Error>).self) { group in
+        NSLog("fuze: reload urls=%@", urls.description)
+        // Každý addon se zapíše hned po stažení, pomalý nezdržuje ostatní.
+        await withDiscardingTaskGroup { group in
             for base in urls {
-                group.addTask {
-                    do { return (base, .success(try await AddonClient.manifest(base: base))) }
-                    catch { return (base, .failure(error)) }
-                }
+                group.addTask { await self.load(base) }
             }
-            // Výsledky se zapisují průběžně, pomalý addon nezdržuje ostatní.
-            for await (base, result) in group where urls.contains(base) {
-                switch result {
-                case .success(let (manifest, data)):
-                    try? data.write(to: Self.cacheFile(base))
-                    addons.removeAll { $0.base == base }
-                    addons.append(Addon(base: base, manifest: manifest))
-                    failures[base] = nil
-                    sort()
-                case .failure(let error):
-                    NSLog("fuze: manifest error %@", String(describing: error))
-                    failures[base] = error.localizedDescription
-                }
-            }
+        }
+        NSLog("fuze: reload end addons=%d failures=%d", addons.count, failures.count)
+    }
+
+    private func load(_ base: String) async {
+        do {
+            let (manifest, data) = try await AddonClient.manifest(base: base)
+            NSLog("fuze: manifest ok base=%@ known=%d cancelled=%d", base, urls.contains(base) ? 1 : 0, Task.isCancelled ? 1 : 0)
+            // Addon mohl být mezitím odebrán.
+            guard urls.contains(base) else { return }
+            try? data.write(to: Self.cacheFile(base))
+            addons.removeAll { $0.base == base }
+            addons.append(Addon(base: base, manifest: manifest))
+            failures[base] = nil
+            sort()
+        } catch {
+            NSLog("fuze: manifest error %@", String(describing: error))
+            guard urls.contains(base) else { return }
+            failures[base] = error.localizedDescription
         }
     }
 
