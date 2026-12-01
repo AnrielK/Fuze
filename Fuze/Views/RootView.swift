@@ -6,6 +6,7 @@ struct RootView: View {
     @State private var selection = Section.home
     @State private var previous = Section.home
     @State private var searching = false
+    @Environment(Ambient.self) private var ambient
 
     var body: some View {
         TabView(selection: $selection) {
@@ -26,7 +27,7 @@ struct RootView: View {
         .sheet(isPresented: $searching) {
             SearchView()
                 .presentationDetents([.large])
-                .presentationBackground(Color.fuzeBackground)
+                .presentationBackground { AmbientBackground(url: ambient.url) }
         }
     }
 }

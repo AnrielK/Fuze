@@ -14,7 +14,7 @@ struct DetailView: View {
     @State private var episodes: [Int: [Int: TMDBEpisode]] = [:]
     @State private var tmdbError: String?
     @State private var season: Int?
-    @State private var expanded = false
+    @State private var showingOverview = false
     /// U podobných titulů z TMDB se ID převede na IMDb, se kterým pracují addony.
     @State private var resolved: MetaPreview?
     @State private var providers: TMDBProviders?
@@ -77,9 +77,12 @@ struct DetailView: View {
                             Text(overview)
                                 .font(.footnote)
                                 .multilineTextAlignment(.center)
-                                .lineLimit(expanded ? nil : 2)
+                                .lineLimit(2)
                                 .foregroundStyle(.white.opacity(0.9))
-                                .onTapGesture { withAnimation { expanded.toggle() } }
+                                .contentShape(.rect)
+                                .onTapGesture { showingOverview = true }
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityHint("Zobrazí celý děj")
                         }
                     }
                 }
@@ -123,7 +126,20 @@ struct DetailView: View {
         }
         .ignoresSafeArea(edges: .top)
         .scrollEdgeEffectHidden(true, for: .top)
-        .background(Color.fuzeBackground)
+        .background(AmbientBackground(url: art.backdrop ?? art.image))
+        .sheet(isPresented: $showingOverview) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(displayName).font(.headline)
+                    if let overview = art.overview { Text(overview).font(.body) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+                .padding(.top, 8)
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
         .navigationBarTitleDisplayMode(.inline)
         .task(id: tmdb.credential) { await load() }
         .navigationDestination(item: $shuffled) { StreamsView(context: $0) }

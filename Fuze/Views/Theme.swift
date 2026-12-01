@@ -70,3 +70,41 @@ struct SectionHeader: View {
         .padding(.horizontal)
     }
 }
+
+/// Barva pozadí podle právě zobrazeného obrázku (banner na domovské stránce).
+@MainActor
+@Observable
+final class Ambient {
+    var url: URL?
+}
+
+/// Tmavé pozadí s rozmazanými barvami obrázku.
+struct AmbientBackground: View {
+    let url: URL?
+
+    var body: some View {
+        ZStack {
+            Color.fuzeBackground
+            Color.clear
+                .overlay {
+                    if let url {
+                        AsyncImage(url: url) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Color.clear
+                        }
+                        .blur(radius: 80)
+                        .saturation(1.4)
+                        .opacity(0.5)
+                        .transition(.opacity)
+                        .id(url)
+                    }
+                }
+                .clipped()
+            LinearGradient(colors: [.clear, Color.fuzeBackground.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.8), value: url)
+        .allowsHitTesting(false)
+    }
+}

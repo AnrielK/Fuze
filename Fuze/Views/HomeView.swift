@@ -3,6 +3,7 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AddonStore.self) private var store
     @Environment(WidgetStore.self) private var widgets
+    @Environment(Ambient.self) private var ambient
     @State private var editing = false
 
     var body: some View {
@@ -17,7 +18,7 @@ struct HomeView: View {
             }
             .ignoresSafeArea(edges: .top)
             .scrollEdgeEffectHidden(true, for: .top)
-            .background(Color.fuzeBackground)
+            .background(AmbientBackground(url: ambient.url))
             .overlay {
                 if store.addons.isEmpty && !store.isLoading && widgets.custom == nil {
                     ContentUnavailableView("Žádný obsah", systemImage: "puzzlepiece.extension",

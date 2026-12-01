@@ -52,7 +52,6 @@ struct SearchView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.fuzeBackground)
             .navigationTitle("Hledat")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

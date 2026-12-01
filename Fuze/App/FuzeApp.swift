@@ -9,6 +9,7 @@ struct FuzeApp: App {
     @State private var tmdb = TMDBSettings()
     @State private var widgets = WidgetStore()
     @State private var watchlist = WatchlistStore()
+    @State private var ambient = Ambient()
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
@@ -23,6 +24,7 @@ struct FuzeApp: App {
                 .environment(tmdb)
                 .environment(widgets)
                 .environment(watchlist)
+                .environment(ambient)
                 .preferredColorScheme(.dark)
                 .task { await store.reload() }
         }

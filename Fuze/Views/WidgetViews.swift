@@ -378,6 +378,9 @@ struct SpotlightCard: View {
 }
 
 struct HeroCarousel: View {
+    @Environment(AddonStore.self) private var store
+    @Environment(TMDBSettings.self) private var tmdb
+    @Environment(Ambient.self) private var ambient
     let items: [WidgetItem]
     @State private var page = 0
     private let height: CGFloat = 580
@@ -396,6 +399,12 @@ struct HeroCarousel: View {
             .frame(height: height)
 
             if items.count > 1 { PageDots(count: items.count, current: page) }
+        }
+        // Pozadí obrazovky přebírá barvy aktuální stránky.
+        .task(id: page) {
+            guard page < items.count else { return }
+            let art = await ArtCache.art(items[page].preview, store: store, tmdb: tmdb.client)
+            if !Task.isCancelled { ambient.url = art.backdrop ?? art.image }
         }
         // Automatické listování; ruční posun odpočet restartuje.
         .task(id: page) {
