@@ -139,7 +139,10 @@ struct DetailView: View {
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
+            .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
         }
+        // V detailu je víc místa bez spodní lišty.
+        .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: tmdb.credential) { await load() }
         .navigationDestination(item: $shuffled) { StreamsView(context: $0) }
@@ -251,16 +254,10 @@ struct DetailView: View {
                     ForEach(seasons, id: \.self) { Text(seasonName($0)).tag($0) }
                 }
             } label: {
-                HStack(spacing: 8) {
-                    Text(seasonName(current)).font(.headline)
-                    Image(systemName: "chevron.down").font(.subheadline.bold())
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .background(.white.opacity(0.08), in: .capsule)
+                PillLabel(title: seasonName(current))
             }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .padding(.horizontal)
 
             ScrollViewReader { proxy in

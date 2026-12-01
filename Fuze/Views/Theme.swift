@@ -59,12 +59,9 @@ struct SectionHeader: View {
             }
             Spacer()
             if let route {
-                NavigationLink(value: route) {
-                    Image(systemName: "arrow.right").font(.subheadline.weight(.semibold)).frame(width: 28, height: 28)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("Zobrazit vše")
+                NavigationLink(value: route) { CircleIcon(symbol: "arrow.right") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Zobrazit vše")
             }
         }
         .padding(.horizontal)
@@ -112,5 +109,56 @@ struct AmbientBackground: View {
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.8), value: url)
         .allowsHitTesting(false)
+    }
+}
+
+/// Kapsle s tenkým rámečkem pro nabídky (Pokračovat ve sledování, výběr série).
+struct PillLabel: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title).font(.title3.bold()).lineLimit(1)
+            Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.white.opacity(0.1), in: .capsule)
+        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+        .contentShape(.capsule)
+    }
+}
+
+/// Kulaté tlačítko s ikonou a tenkým rámečkem.
+struct CircleIcon: View {
+    let symbol: String
+    var size: CGFloat = 30
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.42, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(.white.opacity(0.1), in: .circle)
+            .overlay(Circle().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+            .contentShape(.circle)
+    }
+}
+
+/// Pozadí modálních oken: rozmazané sklo, jemné barvy z banneru a světlý okraj.
+struct GlassSheetBackground: View {
+    let url: URL?
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial)
+            AmbientBackground(url: url, strength: 0.22, base: .clear)
+            Color(white: 0.15).opacity(0.35)
+        }
+        .overlay {
+            ContainerRelativeShape().strokeBorder(.white.opacity(0.18), lineWidth: 1)
+        }
+        .ignoresSafeArea()
     }
 }

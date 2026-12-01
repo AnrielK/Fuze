@@ -29,16 +29,24 @@ struct HomeView: View {
                 CatalogCache.clear()
                 await store.reload()
             }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("Upravit domovskou obrazovku", systemImage: "square.grid.2x2") { editing = true }
-                    } label: {
-                        Image(systemName: "person.crop.circle")
-                    }
+            // Pevně vpravo nahoře, neposouvá se s obsahem.
+            .overlay(alignment: .topTrailing) {
+                Menu {
+                    Button("Upravit domovskou obrazovku", systemImage: "square.grid.2x2") { editing = true }
+                } label: {
+                    Image(systemName: "person.crop.circle")
+                        .font(.title2)
+                        .foregroundStyle(.white)
+                        .frame(width: 48, height: 48)
+                        .glassEffect(.regular.interactive(), in: .circle)
                 }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .padding(.trailing, 16)
+                .padding(.top, 4)
+                .accessibilityLabel("Profil a úpravy")
             }
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
             .fullScreenCover(isPresented: $editing) { WidgetEditorView() }
             .fuzeDestinations()
         }

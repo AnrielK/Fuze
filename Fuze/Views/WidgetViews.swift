@@ -165,15 +165,7 @@ private struct ContinueSection: View {
                 Button("Vymazat místní historii", systemImage: "trash", role: .destructive) { confirmClear = true }
                     .disabled(watch.entries.isEmpty)
             } label: {
-                HStack(spacing: 8) {
-                    Text(title).font(.title3.bold()).lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .background(.white.opacity(0.1), in: .capsule)
-                .contentShape(.capsule)
+                PillLabel(title: title)
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
