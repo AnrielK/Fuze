@@ -56,9 +56,13 @@ struct AddonClient {
         return (try JSONDecoder().decode(Manifest.self, from: raw), raw)
     }
 
-    static func catalog(base: String, type: String, id: String, search: String? = nil) async throws -> [MetaPreview] {
+    static func catalog(base: String, type: String, id: String,
+                        search: String? = nil, skip: Int? = nil) async throws -> [MetaPreview] {
         var path = "\(base)/catalog/\(encode(type))/\(encode(id))"
-        if let search { path += "/search=\(encode(search))" }
+        var extras: [String] = []
+        if let search { extras.append("search=\(encode(search))") }
+        if let skip { extras.append("skip=\(skip)") }
+        if !extras.isEmpty { path += "/" + extras.joined(separator: "&") }
         let response: CatalogResponse = try await get(path + ".json")
         return response.metas?.compactMap(\.value) ?? []
     }

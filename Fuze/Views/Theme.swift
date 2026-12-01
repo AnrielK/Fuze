@@ -1,0 +1,63 @@
+import SwiftUI
+
+extension Color {
+    static let fuzeBackground = Color(red: 0.10, green: 0.11, blue: 0.13)
+}
+
+/// Jedna řada katalogu na domovské obrazovce.
+struct HomeRow: Identifiable, Hashable {
+    let addon: Addon
+    let catalog: Manifest.Catalog
+
+    /// Bez adresy addonu, ta může obsahovat token a ID se ukládá do nastavení.
+    var id: String { "\(addon.manifest.id)|\(catalog.type)|\(catalog.id)" }
+    var title: String { catalog.name ?? catalog.id }
+    var subtitle: String {
+        let type = switch catalog.type {
+        case "movie": "Filmy"
+        case "series": "Seriály"
+        default: catalog.type
+        }
+        return "\(addon.manifest.name) · \(type)"
+    }
+
+    static func all(_ addons: [Addon]) -> [HomeRow] {
+        var seen = Set<String>()
+        return addons.flatMap { addon in
+            addon.manifest.catalogs.filter { !$0.requiresInput }.map { HomeRow(addon: addon, catalog: $0) }
+        }
+        .filter { seen.insert($0.id).inserted }
+    }
+}
+
+struct CatalogRoute: Hashable {
+    let row: HomeRow
+    let search: String?
+}
+
+struct SectionHeader: View {
+    let title: String
+    var subtitle: String?
+    var route: CatalogRoute?
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.title2.bold()).lineLimit(1)
+                if let subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer()
+            if let route {
+                NavigationLink(value: route) {
+                    Image(systemName: "arrow.right").font(.headline).frame(width: 34, height: 34)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("Zobrazit vše")
+            }
+        }
+        .padding(.horizontal)
+    }
+}

@@ -4,7 +4,7 @@ struct CastRow: View {
     let cast: [TMDBPerson]
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 12) {
                 ForEach(cast) { person in
                     VStack(spacing: 4) {
@@ -22,5 +22,7 @@ struct CastRow: View {
                 }
             }
         }
+        .scrollIndicators(.hidden)
+        .contentMargins(.horizontal, 16, for: .scrollContent)
     }
 }

@@ -7,6 +7,7 @@ struct FuzeApp: App {
     @State private var watch = WatchStore()
     @State private var webdav = WebDAVStore()
     @State private var tmdb = TMDBSettings()
+    @State private var layout = HomeLayout()
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
@@ -19,6 +20,7 @@ struct FuzeApp: App {
                 .environment(watch)
                 .environment(webdav)
                 .environment(tmdb)
+                .environment(layout)
                 .preferredColorScheme(.dark)
                 .task { await store.reload() }
         }

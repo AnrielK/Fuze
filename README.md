@@ -13,6 +13,7 @@ Vlastní implementace; neobsahuje kód ani grafiku jiné aplikace.
 - adresy addonů v Keychainu
 - WebDAV (Basic ověření), včetně titulků ležících vedle videa
 - metadata z TMDB s vlastním API klíčem (Nastavení)
+- domovská obrazovka s hlavním bannerem, editor řad (pořadí, skrytí, banner), mřížka celého katalogu
 
 ## Zatím chybí
 - HDR passthrough, Picture-in-Picture

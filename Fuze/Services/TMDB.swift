@@ -10,7 +10,44 @@ struct TMDBInfo {
     let rating: Double?
     let genres: [String]
     let backdrop: URL?
+    let logo: URL?
+    /// Plakát bez textu; na výšku se hodí lépe než širokoúhlé pozadí.
+    let textlessPoster: URL?
+    let runtime: Int?
+    let status: String?
+    let countries: [String]
+    let companies: [String]
+    let budget: Int64?
+    let revenue: Int64?
     let cast: [TMDBPerson]
+
+    var heroImage: URL? { textlessPoster ?? backdrop }
+
+    var runtimeText: String? {
+        guard let runtime, runtime > 0 else { return nil }
+        return Duration.seconds(runtime * 60).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+    }
+
+    var about: [(String, String)] {
+        var rows: [(String, String)] = []
+        if let status { rows.append(("Stav", Self.statusNames[status] ?? status)) }
+        if let runtimeText { rows.append(("Délka", runtimeText)) }
+        if !countries.isEmpty { rows.append(("Země", countries.joined(separator: ", "))) }
+        if !companies.isEmpty { rows.append(("Produkce", companies.prefix(3).joined(separator: ", "))) }
+        if let budget, budget > 0 { rows.append(("Rozpočet", Self.money(budget))) }
+        if let revenue, revenue > 0 { rows.append(("Tržby", Self.money(revenue))) }
+        return rows
+    }
+
+    private static func money(_ value: Int64) -> String {
+        "$" + Double(value).formatted(.number.notation(.compactName).precision(.fractionLength(0...1)))
+    }
+
+    private static let statusNames = [
+        "Released": "Vydáno", "Returning Series": "Pokračuje", "Ended": "Ukončeno", "Canceled": "Zrušeno",
+        "In Production": "Ve výrobě", "Post Production": "Postprodukce", "Planned": "Plánováno",
+        "Rumored": "Neoficiální", "Pilot": "Pilot",
+    ]
 }
 
 struct TMDBPerson: Identifiable {
@@ -108,8 +145,37 @@ struct TMDBClient {
             let genres: [Genre]?
             let backdropPath: String?
             let credits: Credits?
+            let runtime: Int?
+            let episodeRunTime: [Int]?
+            let status: String?
+            let productionCountries: [Named]?
+            let productionCompanies: [Named]?
+            let budget: Int64?
+            let revenue: Int64?
+            let images: Images?
+
+            struct Named: Decodable { let name: String }
+            struct Picture: Decodable {
+                let filePath: String
+                let iso6391: String?
+            }
+            struct Images: Decodable {
+                let logos: [Picture]?
+                let posters: [Picture]?
+            }
         }
-        let details: Details = try await get("\(isSeries ? "tv" : "movie")/\(tmdbID)", ["append_to_response": "credits"])
+        let code = String(language.prefix(2))
+        let details: Details = try await get("\(isSeries ? "tv" : "movie")/\(tmdbID)",
+                                             ["append_to_response": "credits,images",
+                                              "include_image_language": "\(code),en,null"])
+        /// SVG obrázky AsyncImage neumí zobrazit.
+        func pick(_ list: [Details.Picture]?, _ languages: [String?]) -> String? {
+            let usable = (list ?? []).filter { !$0.filePath.hasSuffix(".svg") }
+            for language in languages {
+                if let match = usable.first(where: { $0.iso6391 == language }) { return match.filePath }
+            }
+            return nil
+        }
         var seen = Set<Int>()
         let cast = (details.credits?.cast ?? []).filter { seen.insert($0.id).inserted }.prefix(20).map {
             TMDBPerson(id: $0.id, name: $0.name, role: Self.text($0.character),
@@ -122,6 +188,14 @@ struct TMDBClient {
                         rating: details.voteAverage.flatMap { $0 > 0 ? $0 : nil },
                         genres: details.genres?.map(\.name) ?? [],
                         backdrop: Self.image(details.backdropPath, "w1280"),
+                        logo: Self.image(pick(details.images?.logos, [code, "en", nil]), "w500"),
+                        textlessPoster: Self.image(pick(details.images?.posters, [nil, "xx"]), "w780"),
+                        runtime: details.runtime ?? details.episodeRunTime?.first,
+                        status: Self.text(details.status),
+                        countries: details.productionCountries?.map(\.name) ?? [],
+                        companies: details.productionCompanies?.map(\.name) ?? [],
+                        budget: details.budget,
+                        revenue: details.revenue,
                         cast: Array(cast))
     }
 

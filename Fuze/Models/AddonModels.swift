@@ -56,6 +56,10 @@ struct Manifest: Decodable, Hashable {
             let required = (extra?.filter { $0.isRequired == true }.map(\.name) ?? []) + (extraRequired ?? [])
             return names.contains("search") && required.allSatisfy { $0 == "search" }
         }
+
+        var supportsSkip: Bool {
+            ((extra?.map(\.name) ?? []) + (extraSupported ?? [])).contains("skip")
+        }
     }
 
     private enum Keys: String, CodingKey {
@@ -95,6 +99,37 @@ struct MetaPreview: Codable, Hashable {
     let type: String
     let name: String
     let poster: String?
+    let background: String?
+    let logo: String?
+    let releaseInfo: String?
+
+    var year: String? { releaseInfo.map { String($0.prefix(4)) } }
+
+    private enum CodingKeys: String, CodingKey { case id, type, name, poster, background, logo, releaseInfo }
+
+    init(id: String, type: String, name: String, poster: String?,
+         background: String? = nil, logo: String? = nil, releaseInfo: String? = nil) {
+        self.id = id
+        self.type = type
+        self.name = name
+        self.poster = poster
+        self.background = background
+        self.logo = logo
+        self.releaseInfo = releaseInfo
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        type = try c.decode(String.self, forKey: .type)
+        name = try c.decode(String.self, forKey: .name)
+        poster = try? c.decode(String.self, forKey: .poster)
+        background = try? c.decode(String.self, forKey: .background)
+        logo = try? c.decode(String.self, forKey: .logo)
+        // Některé addony posílají rok jako číslo.
+        releaseInfo = (try? c.decode(String.self, forKey: .releaseInfo))
+            ?? (try? c.decode(Int.self, forKey: .releaseInfo)).map(String.init)
+    }
 }
 
 struct CatalogResponse: Decodable { let metas: [Lossy<MetaPreview>]? }
@@ -104,7 +139,11 @@ struct MetaDetail: Decodable {
     let description: String?
     let poster: String?
     let background: String?
+    let logo: String?
     let releaseInfo: String?
+    let genres: [String]?
+    let imdbRating: String?
+    let runtime: String?
     let videos: [Lossy<Video>]?
 
     struct Video: Decodable, Hashable {
@@ -115,6 +154,8 @@ struct MetaDetail: Decodable {
         let episode: Int?
         let number: Int?
         let released: String?
+        let thumbnail: String?
+        let overview: String?
 
         var order: (Int, Int) { (season ?? 0, episode ?? number ?? 0) }
 
@@ -143,7 +184,7 @@ struct MetaDetail: Decodable {
     }
 
     private enum Keys: String, CodingKey {
-        case name, description, poster, background, releaseInfo, videos
+        case name, description, poster, background, logo, releaseInfo, genres, imdbRating, runtime, videos
     }
 
     init(from decoder: Decoder) throws {
@@ -152,6 +193,11 @@ struct MetaDetail: Decodable {
         description = try? c.decode(String.self, forKey: .description)
         poster = try? c.decode(String.self, forKey: .poster)
         background = try? c.decode(String.self, forKey: .background)
+        logo = try? c.decode(String.self, forKey: .logo)
+        genres = try? c.decode([String].self, forKey: .genres)
+        imdbRating = (try? c.decode(String.self, forKey: .imdbRating))
+            ?? (try? c.decode(Double.self, forKey: .imdbRating)).map { String($0) }
+        runtime = try? c.decode(String.self, forKey: .runtime)
         // Některé addony posílají rok jako číslo.
         releaseInfo = (try? c.decode(String.self, forKey: .releaseInfo))
             ?? (try? c.decode(Int.self, forKey: .releaseInfo)).map(String.init)

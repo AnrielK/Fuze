@@ -5,30 +5,48 @@ struct ContinueRow: View {
 
     var body: some View {
         if !watch.entries.isEmpty {
-            VStack(alignment: .leading) {
-                Text("Pokračovat ve sledování").font(.headline).padding(.horizontal)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionHeader(title: "Pokračovat ve sledování")
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(watch.entries) { entry in
-                            NavigationLink(value: entry.context) {
-                                VStack(spacing: 6) {
-                                    PosterCard(item: entry.context.item)
-                                    ProgressView(value: min(entry.position / entry.duration, 1))
-                                    Text(entry.context.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            NavigationLink(value: entry.context) { card(entry) }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button("Odebrat", systemImage: "trash", role: .destructive) {
+                                        watch.remove(entry.context)
+                                    }
                                 }
-                                .frame(width: 120)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button("Odebrat", systemImage: "trash", role: .destructive) {
-                                    watch.remove(entry.context)
-                                }
-                            }
                         }
                     }
-                    .padding(.horizontal)
                 }
+                .scrollIndicators(.hidden)
+                .contentMargins(.horizontal, 16, for: .scrollContent)
             }
         }
+    }
+
+    private func card(_ entry: WatchEntry) -> some View {
+        let item = entry.context.item
+        return VStack(alignment: .leading, spacing: 6) {
+            Color.clear
+                .frame(width: 260, height: 146)
+                .overlay {
+                    AsyncImage(url: (item.background ?? item.poster).flatMap(URL.init(string:))) {
+                        $0.resizable().scaledToFill()
+                    } placeholder: {
+                        Rectangle().fill(.white.opacity(0.08))
+                            .overlay(Image(systemName: "play.fill").foregroundStyle(.secondary))
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    ProgressView(value: min(entry.position / max(entry.duration, 1), 1))
+                        .tint(.white)
+                        .padding(10)
+                }
+                .clipShape(.rect(cornerRadius: 16))
+            Text(entry.context.title).font(.subheadline.weight(.medium)).lineLimit(1)
+        }
+        .frame(width: 260)
     }
 }
