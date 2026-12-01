@@ -3,6 +3,8 @@ import SwiftUI
 struct SearchView: View {
     @Environment(AddonStore.self) private var store
     @Environment(TMDBSettings.self) private var tmdb
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
     @State private var text = ""
     @State private var movies: [MetaPreview] = []
     @State private var series: [MetaPreview] = []
@@ -39,16 +41,45 @@ struct SearchView: View {
                 if searching && movies.isEmpty && series.isEmpty && people.isEmpty {
                     ProgressView()
                 } else if text.isEmpty {
-                    ContentUnavailableView("Hledej", systemImage: "magnifyingglass",
-                                           description: Text(tmdb.client == nil ? "Filmy a seriály z addonů."
-                                                             : "Filmy, seriály a herce."))
+                    VStack(spacing: 12) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 44))
+                        Text(tmdb.client == nil ? "Napiš název filmu nebo seriálu…" : "Napiš název filmu, seriálu nebo jméno herce…")
+                            .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 40)
                 } else if !searching && searched == query && movies.isEmpty && series.isEmpty && other.isEmpty && people.isEmpty {
                     ContentUnavailableView.search(text: text)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Color.fuzeBackground)
             .navigationTitle("Hledat")
-            .searchable(text: $text, prompt: "Filmy, seriály, herci")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Zavřít", systemImage: "xmark") { dismiss() }
+                }
+            }
+            // Pole pro hledání dole, na dosah palce.
+            .safeAreaInset(edge: .bottom) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Hledat…", text: $text)
+                        .focused($focused)
+                        .submitLabel(.search)
+                        .autocorrectionDisabled()
+                    if !text.isEmpty {
+                        Button("Smazat", systemImage: "xmark.circle.fill") { text = "" }
+                            .labelStyle(.iconOnly)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .padding(.horizontal)
+                .padding(.bottom, 8)
+            }
+            .onAppear { focused = true }
             // Hledá se průběžně, krátce po dopsání.
             .task(id: query) {
                 guard query.count >= 2 else { clear(); return }
@@ -137,37 +168,19 @@ struct PersonView: View {
     @State private var details: TMDBClient.PersonDetails?
     @State private var error: String?
     @State private var expanded = false
+    @State private var media = "all"
+    @State private var department = "all"
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .top, spacing: 16) {
-                    FramedImage(url: person.photo, corner: 16).frame(width: 120)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(person.name).font(.title2.bold())
-                        if let role = person.role { Text(role).font(.subheadline).foregroundStyle(.secondary) }
-                        if let born = details?.born { Text("Narozen(a) \(born)").font(.caption).foregroundStyle(.secondary) }
-                        if let place = details?.place { Text(place).font(.caption).foregroundStyle(.secondary) }
-                    }
-                }
-                .padding(.horizontal)
-                if let bio = details?.biography {
-                    Text(bio).font(.footnote).lineLimit(expanded ? nil : 5)
-                        .padding(.horizontal)
-                        .onTapGesture { withAnimation { expanded.toggle() } }
-                }
+            VStack(alignment: .leading, spacing: 22) {
+                photos
+                if let bio = details?.biography { biography(bio) }
+                if let details { info(details) }
                 if let error { Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
-                if let credits = details?.credits, !credits.isEmpty {
-                    SectionHeader(title: "Filmografie")
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], spacing: 18) {
-                        ForEach(credits, id: \.self) { item in
-                            NavigationLink(value: item) { PosterCard(item: item, width: nil) }.buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal)
-                } else if details == nil && error == nil {
-                    ProgressView().frame(maxWidth: .infinity)
-                }
+                if let known = details?.knownFor, !known.isEmpty { knownFor(known) }
+                if let credits = details?.credits, !credits.isEmpty { filmography(credits) }
+                if details == nil && error == nil { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
             }
             .padding(.vertical)
         }
@@ -177,6 +190,188 @@ struct PersonView: View {
         .task {
             guard details == nil, let client = tmdb.client else { return }
             do { details = try await client.person(person.id) } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private var photos: some View {
+        let urls = details?.photos.isEmpty == false ? details!.photos : [person.photo].compactMap { $0 }
+        return ScrollView(.horizontal) {
+            LazyHStack(spacing: 12) {
+                ForEach(urls, id: \.self) { url in
+                    FramedImage(url: url, corner: 16)
+                        .frame(width: 150)
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.12)))
+                }
+                if urls.isEmpty {
+                    RoundedRectangle(cornerRadius: 16).fill(.white.opacity(0.07)).frame(width: 150, height: 225)
+                        .overlay { Image(systemName: "person.fill").font(.largeTitle).foregroundStyle(.tertiary) }
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .contentMargins(.horizontal, 16, for: .scrollContent)
+    }
+
+    private func biography(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(text).font(.footnote).lineLimit(expanded ? nil : 3)
+            Button {
+                withAnimation { expanded.toggle() }
+            } label: {
+                Label(expanded ? "Zobrazit méně" : "Zobrazit více", systemImage: expanded ? "chevron.up" : "chevron.down")
+                    .labelStyle(TrailingIcon())
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal)
+    }
+
+    private func info(_ details: TMDBClient.PersonDetails) -> some View {
+        var rows: [(String, String)] = []
+        if let department = details.department ?? person.role { rows.append(("Obor", department)) }
+        if let born = details.birthday {
+            var text = born.formatted(date: .long, time: .omitted)
+            let end = details.deathday ?? .now
+            if let years = Calendar.current.dateComponents([.year], from: born, to: end).year {
+                text += details.deathday == nil ? " (\(years) let)" : ""
+            }
+            rows.append(("Narozen(a)", text))
+        }
+        if let died = details.deathday { rows.append(("Zemřel(a)", died.formatted(date: .long, time: .omitted))) }
+        if let place = details.place { rows.append(("Místo narození", place)) }
+        if !details.aliases.isEmpty { rows.append(("Také známý jako", details.aliases.joined(separator: ", "))) }
+        if let imdb = details.imdbID { rows.append(("IMDb", imdb)) }
+        return EditorCard {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Osobní údaje").font(.headline).padding(.bottom, 8)
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    if index > 0 { Divider() }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.0).font(.subheadline.weight(.semibold))
+                        Text(row.1).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 8)
+                }
+            }
+        }
+        .padding(.horizontal)
+    }
+
+    private func knownFor(_ credits: [TMDBClient.Credit]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Známý díky").font(.title3.bold()).padding(.horizontal)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(credits) { credit in
+                        NavigationLink(value: credit.preview) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                FramedImage(url: credit.backdrop, ratio: 16 / 9, corner: 16)
+                                Text(credit.preview.name).font(.footnote.weight(.medium)).lineLimit(1)
+                            }
+                            .frame(width: 240)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .contentMargins(.horizontal, 16, for: .scrollContent)
+        }
+    }
+
+    private func filmography(_ credits: [TMDBClient.Credit]) -> some View {
+        let departments = Array(Set(credits.map(\.department))).sorted()
+        let filtered = credits.filter {
+            (media == "all" || $0.preview.type == media) && (department == "all" || $0.department == department)
+        }
+        // Budoucí a neznámé roky nahoře, pak od nejnovějších.
+        let years = Dictionary(grouping: filtered) { $0.year ?? 9999 }
+        let order = years.keys.sorted(by: >)
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("Filmografie").font(.title3.bold()).padding(.horizontal)
+            HStack(spacing: 10) {
+                filterMenu(media == "all" ? "Vše" : media == "movie" ? "Filmy" : "Seriály") {
+                    Picker("Typ", selection: $media) {
+                        Text("Vše").tag("all")
+                        Text("Filmy").tag("movie")
+                        Text("Seriály").tag("series")
+                    }
+                }
+                filterMenu(department == "all" ? "Všechny obory" : TMDBPerson.department(department)) {
+                    Picker("Obor", selection: $department) {
+                        Text("Všechny obory").tag("all")
+                        ForEach(departments, id: \.self) { Text(TMDBPerson.department($0)).tag($0) }
+                    }
+                }
+            }
+            .padding(.horizontal)
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ForEach(order, id: \.self) { year in
+                    HStack(alignment: .top, spacing: 12) {
+                        Text(year == 9999 ? "—" : String(year))
+                            .font(.title3.bold().monospacedDigit())
+                            .frame(width: 58, alignment: .leading)
+                        VStack(spacing: 10) {
+                            ForEach(years[year] ?? []) { creditRow($0) }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal)
+            if filtered.isEmpty {
+                Text("Nic neodpovídá filtru.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+            }
+        }
+    }
+
+    private func filterMenu<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        Menu {
+            content()
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                Image(systemName: "chevron.down").font(.caption.weight(.bold))
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.white.opacity(0.1), in: .capsule)
+        }
+    }
+
+    private func creditRow(_ credit: TMDBClient.Credit) -> some View {
+        NavigationLink(value: credit.preview) {
+            HStack(alignment: .top, spacing: 12) {
+                FramedImage(url: credit.preview.poster.flatMap(URL.init(string:)), corner: 10).frame(width: 64)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(credit.preview.name).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    let parts = [TMDBPerson.department(credit.department),
+                                 credit.preview.type == "series" ? "Seriál" : "Film",
+                                 credit.episodes.map { "\($0) dílů" }].compactMap { $0 }
+                    Text(parts.joined(separator: " • ")).font(.caption).foregroundStyle(.secondary)
+                    if let rating = credit.rating, rating > 0 {
+                        Text("Hodnocení \(rating.formatted(.number.precision(.fractionLength(1))))  \((credit.votes ?? 0).formatted(.number.notation(.compactName))) hlasů")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let role = credit.role { Text(role).font(.caption).lineLimit(2) }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .background(.white.opacity(0.05), in: .rect(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct TrailingIcon: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.title
+            configuration.icon
         }
     }
 }

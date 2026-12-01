@@ -23,6 +23,7 @@ struct TMDBInfo {
     var imdbID: String?
     var votes: Int?
     var certification: String?
+    var collectionID: Int?
     var trailers: [TMDBVideo] = []
     var related: [MetaPreview] = []
     var reviews: [TMDBReview] = []
@@ -67,7 +68,7 @@ struct TMDBPerson: Identifiable, Hashable {
             "Acting": "Herectví", "Directing": "Režie", "Writing": "Scénář", "Production": "Produkce",
             "Sound": "Zvuk", "Camera": "Kamera", "Editing": "Střih", "Art": "Výprava",
             "Costume & Make-Up": "Kostýmy a masky", "Visual Effects": "Vizuální efekty", "Crew": "Štáb",
-            "Lighting": "Osvětlení",
+            "Lighting": "Osvětlení", "Voice": "Dabing",
         ][value] ?? value
     }
 }
@@ -103,6 +104,8 @@ struct TMDBEpisode {
     let name: String?
     let overview: String?
     let still: URL?
+    var airDate: Date?
+    var runtime: Int?
 }
 
 struct TMDBError: LocalizedError {
@@ -205,6 +208,8 @@ struct TMDBClient {
             let images: Images?
             let imdbId: String?
             let voteCount: Int?
+            let belongsToCollection: Collection?
+            struct Collection: Decodable { let id: Int }
             let releaseDates: ReleaseDates?
             let contentRatings: ContentRatings?
             let externalIds: External?
@@ -311,6 +316,7 @@ struct TMDBClient {
                         cast: Array(cast))
         result.imdbID = Self.text(details.imdbId ?? details.externalIds?.imdbId)
         result.votes = details.voteCount.flatMap { $0 > 0 ? $0 : nil }
+        result.collectionID = details.belongsToCollection?.id
         let region = Locale.current.region?.identifier ?? "CZ"
         func certification(_ code: String) -> String? {
             let movie = details.releaseDates?.results.first { $0.iso31661 == code }?
@@ -368,11 +374,36 @@ struct TMDBClient {
         }
     }
 
+    struct Credit: Identifiable, Hashable {
+        let preview: MetaPreview
+        let backdrop: URL?
+        let year: Int?
+        let role: String?
+        let department: String
+        let episodes: Int?
+        let rating: Double?
+        let votes: Int?
+        var id: String { "\(preview.type)|\(preview.id)|\(department)|\(role ?? "")" }
+    }
+
     struct PersonDetails {
+        let department: String?
         let biography: String?
-        let born: String?
+        let birthday: Date?
+        let deathday: Date?
         let place: String?
-        let credits: [MetaPreview]
+        let aliases: [String]
+        let imdbID: String?
+        let photos: [URL]
+        let credits: [Credit]
+
+        /// Nejznámější role: nejvíc hodnocené tituly s obrázkem na šířku.
+        var knownFor: [Credit] {
+            var seen = Set<String>()
+            return credits.filter { $0.backdrop != nil && seen.insert($0.preview.id).inserted }
+                .sorted { ($0.votes ?? 0) > ($1.votes ?? 0) }
+                .prefix(10).map { $0 }
+        }
     }
 
     func person(_ id: Int) async throws -> PersonDetails {
@@ -383,31 +414,70 @@ struct TMDBClient {
                 let title: String?
                 let name: String?
                 let posterPath: String?
+                let backdropPath: String?
                 let releaseDate: String?
                 let firstAirDate: String?
-                let popularity: Double?
+                let voteAverage: Double?
+                let voteCount: Int?
+                let character: String?
+                let job: String?
+                let department: String?
+                let episodeCount: Int?
             }
             struct Credits: Decodable {
                 let cast: [Credit]
                 let crew: [Credit]
             }
+            struct Images: Decodable {
+                struct Profile: Decodable { let filePath: String }
+                let profiles: [Profile]
+            }
+            struct External: Decodable { let imdbId: String? }
+            let knownForDepartment: String?
             let biography: String?
             let birthday: String?
+            let deathday: String?
             let placeOfBirth: String?
+            let alsoKnownAs: [String]?
+            let imdbId: String?
+            let images: Images?
             let combinedCredits: Credits?
         }
-        let reply: Reply = try await get("person/\(id)", ["append_to_response": "combined_credits"])
-        var seen = Set<String>()
-        let all = (reply.combinedCredits?.cast ?? []) + (reply.combinedCredits?.crew ?? [])
-        let credits = all.sorted { ($0.popularity ?? 0) > ($1.popularity ?? 0) }.compactMap { item -> MetaPreview? in
-            guard let name = item.title ?? item.name, let media = item.mediaType, media == "movie" || media == "tv",
-                  seen.insert("\(media)\(item.id)").inserted else { return nil }
-            return MetaPreview(id: "tmdb:\(item.id)", type: media == "tv" ? "series" : "movie", name: name,
-                               poster: Self.image(item.posterPath, "w342")?.absoluteString,
-                               releaseInfo: Self.text(item.releaseDate ?? item.firstAirDate).map { String($0.prefix(4)) })
+        // Životopis česky, a když chybí, anglicky.
+        let reply: Reply = try await get("person/\(id)", ["append_to_response": "combined_credits,images"])
+        var biography = Self.text(reply.biography)
+        if biography == nil, !language.hasPrefix("en") {
+            struct Bio: Decodable { let biography: String? }
+            var english = self
+            english.language = "en-US"
+            biography = Self.text((try? await english.get("person/\(id)") as Bio)?.biography)
         }
-        return PersonDetails(biography: Self.text(reply.biography), born: Self.text(reply.birthday),
-                             place: Self.text(reply.placeOfBirth), credits: credits)
+        func date(_ text: String?) -> Date? { text.flatMap { try? Date($0, strategy: .iso8601.year().month().day()) } }
+        func credit(_ item: Reply.Credit, cast: Bool) -> Credit? {
+            guard let name = item.title ?? item.name, let media = item.mediaType, media == "movie" || media == "tv" else { return nil }
+            let date = Self.text(item.releaseDate ?? item.firstAirDate)
+            let preview = MetaPreview(id: "tmdb:\(item.id)", type: media == "tv" ? "series" : "movie", name: name,
+                                      poster: Self.image(item.posterPath, "w342")?.absoluteString,
+                                      background: Self.image(item.backdropPath, "w780")?.absoluteString,
+                                      releaseInfo: date.map { String($0.prefix(4)) })
+            let character = Self.text(item.character)
+            let department = cast
+                ? ((character?.localizedCaseInsensitiveContains("voice") ?? false) ? "Voice" : "Acting")
+                : (item.department ?? "Crew")
+            return Credit(preview: preview, backdrop: Self.image(item.backdropPath, "w780"),
+                          year: date.flatMap { Int($0.prefix(4)) }, role: cast ? character : Self.text(item.job),
+                          department: department, episodes: item.episodeCount,
+                          rating: item.voteAverage, votes: item.voteCount)
+        }
+        let credits = (reply.combinedCredits?.cast ?? []).compactMap { credit($0, cast: true) }
+            + (reply.combinedCredits?.crew ?? []).compactMap { credit($0, cast: false) }
+        return PersonDetails(department: reply.knownForDepartment.map(TMDBPerson.department),
+                             biography: biography, birthday: date(reply.birthday), deathday: date(reply.deathday),
+                             place: Self.text(reply.placeOfBirth),
+                             aliases: Array((reply.alsoKnownAs ?? []).prefix(4)),
+                             imdbID: Self.text(reply.imdbId),
+                             photos: (reply.images?.profiles ?? []).prefix(12).compactMap { Self.image($0.filePath, "w500") },
+                             credits: credits)
     }
 
     /// Kde titul legálně sledovat (data JustWatch přes TMDB) pro region zařízení.
@@ -451,14 +521,40 @@ struct TMDBClient {
                 let name: String?
                 let overview: String?
                 let stillPath: String?
+                let airDate: String?
+                let runtime: Int?
             }
             let episodes: [Episode]
         }
         let season: Season = try await get("tv/\(show)/season/\(number)")
         return Dictionary(season.episodes.map {
             ($0.episodeNumber, TMDBEpisode(name: Self.text($0.name), overview: Self.text($0.overview),
-                                           still: Self.image($0.stillPath, "w300")))
+                                           still: Self.image($0.stillPath, "w500"),
+                                           airDate: $0.airDate.flatMap { try? Date($0, strategy: .iso8601.year().month().day()) },
+                                           runtime: $0.runtime))
         }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Filmy ze stejné kolekce (např. všechny díly Matrixu), seřazené podle data.
+    func collection(_ id: Int) async throws -> (name: String, parts: [MetaPreview]) {
+        struct Reply: Decodable {
+            struct Part: Decodable {
+                let id: Int
+                let title: String?
+                let posterPath: String?
+                let releaseDate: String?
+            }
+            let name: String
+            let parts: [Part]
+        }
+        let reply: Reply = try await get("collection/\(id)")
+        let parts = reply.parts.sorted { ($0.releaseDate ?? "9999") < ($1.releaseDate ?? "9999") }.compactMap { part -> MetaPreview? in
+            guard let title = part.title else { return nil }
+            return MetaPreview(id: "tmdb:\(part.id)", type: "movie", name: title,
+                               poster: Self.image(part.posterPath, "w342")?.absoluteString,
+                               releaseInfo: Self.text(part.releaseDate).map { String($0.prefix(4)) })
+        }
+        return (reply.name, parts)
     }
 }
 

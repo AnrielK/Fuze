@@ -18,6 +18,8 @@ struct DetailView: View {
     /// U podobných titulů z TMDB se ID převede na IMDb, se kterým pracují addony.
     @State private var resolved: MetaPreview?
     @State private var providers: TMDBProviders?
+    @State private var collection: (name: String, parts: [MetaPreview])?
+    @State private var shuffled: PlaybackContext?
 
     private var videos: [MetaDetail.Video] { meta?.videos?.compactMap(\.value) ?? [] }
     /// Speciály (řada 0) až na konec.
@@ -106,6 +108,11 @@ struct DetailView: View {
                 if let reviews = info?.reviews, !reviews.isEmpty {
                     PlainSection(title: "Komentáře", note: "Od uživatelů TMDB") { reviewRow(reviews) }
                 }
+                if let collection {
+                    PlainSection(title: collection.name) {
+                        ClassicRow(items: collection.parts.map { WidgetItem(preview: $0) })
+                    }
+                }
                 if let related = info?.related, !related.isEmpty {
                     PlainSection(title: "Podobné") {
                         ClassicRow(items: related.map { WidgetItem(preview: $0) })
@@ -119,6 +126,7 @@ struct DetailView: View {
         .background(Color.fuzeBackground)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: tmdb.credential) { await load() }
+        .navigationDestination(item: $shuffled) { StreamsView(context: $0) }
     }
 
     // MARK: Akce
@@ -126,6 +134,7 @@ struct DetailView: View {
     private struct PlayTarget {
         let context: PlaybackContext
         let label: String
+        var episode: String?
     }
 
     /// U seriálu rozkoukaný díl, jinak první nezhlédnutý.
@@ -135,13 +144,13 @@ struct DetailView: View {
                               label: watch.position(for: movieContext) > 0 ? "Pokračovat" : "Přehrát")
         }
         if let entry = watch.entries.first(where: { $0.context.item.id == current.id }) {
-            return PlayTarget(context: entry.context, label: "Pokračovat")
+            let video = videos.first { $0.id == entry.context.videoID }
+            return PlayTarget(context: entry.context, label: "Pokračovat", episode: video.map(code))
         }
         let regular = videos.filter { ($0.season ?? 0) > 0 && $0.isReleased }.sorted { $0.order < $1.order }
         guard let video = regular.first(where: { !watch.isWatched(context(for: $0)) }) ?? regular.first ?? videos.first
         else { return nil }
-        return PlayTarget(context: context(for: video),
-                          label: "Přehrát S\(video.season ?? 0) E\(video.episode ?? video.number ?? 0)")
+        return PlayTarget(context: context(for: video), label: "Přehrát", episode: code(video))
     }
 
     private var actions: some View {
@@ -152,7 +161,11 @@ struct DetailView: View {
                 NavigationLink {
                     StreamsView(context: target.context)
                 } label: {
-                    Label(target.label, systemImage: "play.fill")
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.fill")
+                        Text(target.label)
+                        if let episode = target.episode { Text(episode).foregroundStyle(.black.opacity(0.45)) }
+                    }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity, minHeight: 42)
@@ -170,6 +183,17 @@ struct DetailView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(saved ? "Odebrat z Mého seznamu" : "Přidat do Mého seznamu")
             }
+            if loaded && isSeries {
+                let regular = videos.filter { ($0.season ?? 0) > 0 && $0.isReleased }
+                Button {
+                    shuffled = regular.randomElement().map { context(for: $0) }
+                } label: {
+                    SquareIcon(symbol: "shuffle")
+                }
+                .buttonStyle(.plain)
+                .disabled(regular.isEmpty)
+                .accessibilityLabel("Náhodný díl")
+            }
             if loaded && !isSeries {
                 let seen = watch.isWatched(movieContext)
                 Button {
@@ -185,6 +209,10 @@ struct DetailView: View {
 
     // MARK: Epizody
 
+    private func code(_ video: MetaDetail.Video) -> String {
+        String(format: "S%02dE%02d", video.season ?? 0, video.episode ?? video.number ?? 0)
+    }
+
     private func seasonName(_ number: Int) -> String {
         number == 0 ? "Speciály" : "\(number). série"
     }
@@ -199,69 +227,80 @@ struct DetailView: View {
     }
 
     private var episodesSection: some View {
-        let current = season ?? seasons.first ?? 0
+        let current = season ?? seasons.first(where: { $0 > 0 }) ?? seasons.first ?? 0
         let list = videos.filter { ($0.season ?? 0) == current }.sorted { $0.order < $1.order }
         return VStack(alignment: .leading, spacing: 14) {
             Menu {
-                ForEach(seasons, id: \.self) { number in
-                    Button(seasonName(number)) { season = number }
+                Picker("Série", selection: Binding(get: { current }, set: { season = $0 })) {
+                    ForEach(seasons, id: \.self) { Text(seasonName($0)).tag($0) }
                 }
             } label: {
-                HStack(spacing: 6) {
-                    Text(seasonName(current)).font(.title3.bold())
+                HStack(spacing: 8) {
+                    Text(seasonName(current)).font(.headline)
                     Image(systemName: "chevron.down").font(.subheadline.bold())
+                    Spacer(minLength: 0)
                 }
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .glassEffect()
+                .padding(.vertical, 9)
+                .background(.white.opacity(0.08), in: .capsule)
             }
             .padding(.horizontal)
 
-            LazyVStack(spacing: 14) {
-                ForEach(list, id: \.self) { episodeRow($0) }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(list, id: \.self) { episodeCard($0).id($0.id) }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollIndicators(.hidden)
+                .scrollTargetBehavior(.viewAligned)
+                .contentMargins(.horizontal, 16, for: .scrollContent)
+                // Posune na první nezhlédnutý díl série.
+                .task(id: current) {
+                    if let next = list.first(where: { !watch.isWatched(context(for: $0)) }), next != list.first {
+                        proxy.scrollTo(next.id, anchor: .leading)
+                    }
+                }
             }
-            .padding(.horizontal)
         }
     }
 
-    private func episodeRow(_ video: MetaDetail.Video) -> some View {
+    private func episodeCard(_ video: MetaDetail.Video) -> some View {
         let context = context(for: video)
         let seen = watch.isWatched(context)
-        let extra = episodes[video.season ?? 0]?[video.episode ?? video.number ?? 0]
+        let number = video.episode ?? video.number ?? 0
+        let extra = episodes[video.season ?? 0]?[number]
+        let meta = [extra?.airDate?.formatted(date: .numeric, time: .omitted),
+                    extra?.runtime.map { "\($0) min" }].compactMap { $0 }
         return NavigationLink {
             StreamsView(context: context)
         } label: {
-            HStack(alignment: .top, spacing: 12) {
-                Color.clear
-                    .frame(width: 130, height: 73)
-                    .overlay {
-                        AsyncImage(url: extra?.still ?? video.thumbnail.flatMap(URL.init(string:))) {
-                            $0.resizable().scaledToFill()
-                        } placeholder: {
-                            Rectangle().fill(.white.opacity(0.08))
-                                .overlay(Image(systemName: "play.fill").foregroundStyle(.secondary))
-                        }
+            VStack(alignment: .leading, spacing: 4) {
+                FramedImage(url: extra?.still ?? video.thumbnail.flatMap(URL.init(string:)), ratio: 16 / 9, corner: 14)
+                    .overlay(alignment: .topLeading) {
+                        Image(systemName: seen ? "checkmark.circle.fill" : "circle.dashed")
+                            .font(.title3)
+                            .foregroundStyle(seen ? AnyShapeStyle(.green) : AnyShapeStyle(.white))
+                            .padding(6)
+                            .background(.black.opacity(0.35), in: .circle)
+                            .padding(8)
+                            .accessibilityLabel(seen ? "Zhlédnuto" : "Nezhlédnuto")
                     }
-                    .clipShape(.rect(cornerRadius: 10))
-                    .overlay(alignment: .bottomTrailing) {
-                        if seen {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.white, .green)
-                                .padding(4)
-                                .accessibilityLabel("Zhlédnuto")
-                        }
-                    }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(episodeTitle(video)).font(.subheadline.weight(.semibold)).lineLimit(2)
-                    if let overview = extra?.overview ?? video.overview {
-                        Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                    }
+                Text("Epizoda \(number)").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+                Text(extra?.name ?? video.title ?? video.name ?? "Epizoda \(number)")
+                    .font(.subheadline.weight(.semibold)).lineLimit(1)
+                if let overview = extra?.overview ?? video.overview {
+                    Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                .foregroundStyle(seen ? .secondary : .primary)
-                Spacer(minLength: 0)
+                if !meta.isEmpty {
+                    Text(meta.joined(separator: " • ")).font(.caption2).foregroundStyle(.secondary)
+                }
             }
-            .contentShape(.rect)
+            .frame(width: 280)
+            .opacity(seen ? 0.75 : 1)
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -366,6 +405,7 @@ struct DetailView: View {
         tmdbError = nil
         episodes = [:]
         providers = nil
+        collection = nil
         let fromTMDB = item.id.hasPrefix("tmdb:")
         // Addon první: jeho metadata často nesou IMDb ID pro dohledání v TMDB.
         if !loaded && !fromTMDB {
@@ -394,6 +434,9 @@ struct DetailView: View {
         }
         guard let client, let found else { return }
         providers = try? await client.providers(found.id, series: found.isSeries)
+        if let id = found.collectionID, let result = try? await client.collection(id), result.parts.count > 1 {
+            collection = result
+        }
         guard found.isSeries else { return }
         for number in seasons {
             // Chybějící řada na TMDB nesmí zastavit ostatní.
