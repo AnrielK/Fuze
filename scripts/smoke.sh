@@ -19,7 +19,9 @@ launch() {
   echo "== $1"
   shift
   PID=$(xcrun simctl launch "$UDID" $ID "$@" | awk '{print $2}')
-  sleep 20
+  sleep 45
+  echo "-- požadavky dosud:"; grep -o '"GET [^"]*" [0-9]*' http.log || true
+  sample "$PID" 3 -mayDie 2>/dev/null | sed -n '/Call graph/,/Total number/p' | head -60 || true
   if ! kill -0 "$PID" 2>/dev/null; then
     echo "APPKA SPADLA"
     sleep 15
