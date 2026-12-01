@@ -28,20 +28,18 @@ Vlastní implementace; neobsahuje kód ani grafiku jiné aplikace.
 Workflow `Build unsigned IPA` vytvoří artefakt `Fuze-unsigned-ipa` (nepodepsaná IPA k vlastnímu podepsání).
 
 ### Mac a Xcode
-Potřebuješ Mac s Xcode 26 nebo novějším a [Homebrew](https://brew.sh).
+Potřebuješ Mac s Xcode 26 nebo novějším. Projekt je v repozitáři hotový, nic se negeneruje.
 
 ```bash
 git clone https://github.com/AnrielK/Fuze.git
 cd Fuze
-./scripts/mac-setup.sh
+cp Config/Local.xcconfig.example Config/Local.xcconfig
+open ios-scc.xcodeproj
 ```
 
-Skript nainstaluje XcodeGen, vytvoří `Config/Local.xcconfig`, vygeneruje `Fuze.xcodeproj` a otevře ho.
+1. Do `Config/Local.xcconfig` doplň `DEVELOPMENT_TEAM` (Team ID z Xcode → Settings → Accounts) a vlastní `PRODUCT_BUNDLE_IDENTIFIER`. S bezplatným Apple ID musí být bundle ID unikátní. Soubor se necommituje.
+2. V Xcode vyber schéma **Fuze**, iPhone (kabelem, nebo simulátor) a dej Run (⌘R). Při prvním otevření Xcode stáhne balíček MPVKit.
+3. Na iPhonu zapni Režim pro vývojáře (Nastavení → Soukromí a zabezpečení) a povol svůj certifikát (Nastavení → Obecné → Správa VPN a zařízení).
 
-1. Do `Config/Local.xcconfig` doplň `DEVELOPMENT_TEAM` (Team ID z Xcode → Settings → Accounts) a vlastní `PRODUCT_BUNDLE_IDENTIFIER`. S bezplatným Apple ID musí být bundle ID unikátní.
-2. Spusť znovu `xcodegen generate` (nebo `./scripts/mac-setup.sh`), aby se nastavení načetlo.
-3. V Xcode vyber iPhone (připojený kabelem, nebo simulátor) a dej Run (⌘R). Při prvním otevření Xcode stáhne balíček MPVKit, chvíli to trvá.
-4. Na iPhonu povol vývojářský režim (Nastavení → Soukromí a zabezpečení → Režim pro vývojáře) a důvěřuj svému certifikátu (Nastavení → Obecné → Správa VPN a zařízení).
-
-Projekt `Fuze.xcodeproj` se generuje z `project.yml` a necommituje se. Po přidání nebo přejmenování souborů spusť `xcodegen generate`.
+Nové soubory přidávej přímo v Xcode do skupiny `Fuze`, aby se dostaly do projektu.
 S bezplatným Apple ID platí podpis 7 dní, pak appku z Xcode nainstaluj znovu.
