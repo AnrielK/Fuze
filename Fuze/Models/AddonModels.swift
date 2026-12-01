@@ -1,0 +1,162 @@
+import Foundation
+
+// Datové typy veřejného addon protokolu (kompatibilního se Stremio).
+
+struct Manifest: Decodable, Hashable {
+    let id: String
+    let name: String
+    let version: String?
+    let description: String?
+    let types: [String]
+    let idPrefixes: [String]?
+    let resources: [Resource]
+    let catalogs: [Catalog]
+
+    /// Položka `resources` je buď řetězec, nebo objekt.
+    struct Resource: Decodable, Hashable {
+        let name: String
+        let types: [String]?
+        let idPrefixes: [String]?
+
+        private enum Keys: String, CodingKey { case name, types, idPrefixes }
+
+        init(from decoder: Decoder) throws {
+            if let single = try? decoder.singleValueContainer().decode(String.self) {
+                name = single
+                types = nil
+                idPrefixes = nil
+                return
+            }
+            let c = try decoder.container(keyedBy: Keys.self)
+            name = try c.decode(String.self, forKey: .name)
+            types = try c.decodeIfPresent([String].self, forKey: .types)
+            idPrefixes = try c.decodeIfPresent([String].self, forKey: .idPrefixes)
+        }
+    }
+
+    struct Catalog: Decodable, Hashable {
+        let type: String
+        let id: String
+        let name: String?
+        let extra: [Extra]?
+        let extraRequired: [String]?
+        let extraSupported: [String]?
+
+        struct Extra: Decodable, Hashable {
+            let name: String
+            let isRequired: Bool?
+        }
+
+        var requiresInput: Bool {
+            (extra?.contains { $0.isRequired == true } ?? false) || !(extraRequired ?? []).isEmpty
+        }
+
+        var supportsSearch: Bool {
+            let names = (extra?.map(\.name) ?? []) + (extraSupported ?? [])
+            let required = (extra?.filter { $0.isRequired == true }.map(\.name) ?? []) + (extraRequired ?? [])
+            return names.contains("search") && required.allSatisfy { $0 == "search" }
+        }
+    }
+
+    private enum Keys: String, CodingKey {
+        case id, name, version, description, types, idPrefixes, resources, catalogs
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        version = try c.decodeIfPresent(String.self, forKey: .version)
+        description = try c.decodeIfPresent(String.self, forKey: .description)
+        types = try c.decodeIfPresent([String].self, forKey: .types) ?? []
+        idPrefixes = try c.decodeIfPresent([String].self, forKey: .idPrefixes)
+        resources = try c.decodeIfPresent([Resource].self, forKey: .resources) ?? []
+        catalogs = try c.decodeIfPresent([Catalog].self, forKey: .catalogs) ?? []
+    }
+
+    /// Umí addon obsloužit daný zdroj pro tento typ a ID?
+    func handles(_ resource: String, type: String, id: String) -> Bool {
+        guard let match = resources.first(where: { $0.name == resource }) else { return false }
+        let allowedTypes = match.types ?? types
+        guard allowedTypes.isEmpty || allowedTypes.contains(type) else { return false }
+        guard let prefixes = match.idPrefixes ?? idPrefixes, !prefixes.isEmpty else { return true }
+        return prefixes.contains { id.hasPrefix($0) }
+    }
+}
+
+/// Prvek, jehož chybné dekódování neshodí celé pole.
+struct Lossy<T: Decodable>: Decodable {
+    let value: T?
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+}
+
+struct MetaPreview: Decodable, Hashable {
+    let id: String
+    let type: String
+    let name: String
+    let poster: String?
+}
+
+struct CatalogResponse: Decodable { let metas: [Lossy<MetaPreview>]? }
+
+struct MetaDetail: Decodable {
+    let name: String
+    let description: String?
+    let poster: String?
+    let background: String?
+    let releaseInfo: String?
+    let videos: [Lossy<Video>]?
+
+    struct Video: Decodable, Hashable {
+        let id: String
+        let title: String?
+        let name: String?
+        let season: Int?
+        let episode: Int?
+        let number: Int?
+
+        var label: String {
+            let text = title ?? name ?? id
+            guard let ep = episode ?? number else { return text }
+            return "\(ep). \(text)"
+        }
+    }
+
+    private enum Keys: String, CodingKey {
+        case name, description, poster, background, releaseInfo, videos
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        name = try c.decode(String.self, forKey: .name)
+        description = try? c.decode(String.self, forKey: .description)
+        poster = try? c.decode(String.self, forKey: .poster)
+        background = try? c.decode(String.self, forKey: .background)
+        // Některé addony posílají rok jako číslo.
+        releaseInfo = (try? c.decode(String.self, forKey: .releaseInfo))
+            ?? (try? c.decode(Int.self, forKey: .releaseInfo)).map(String.init)
+        videos = try? c.decode([Lossy<Video>].self, forKey: .videos)
+    }
+}
+
+struct MetaResponse: Decodable { let meta: MetaDetail }
+
+struct StreamItem: Decodable, Hashable {
+    let url: String?
+    let externalUrl: String?
+    let name: String?
+    let title: String?
+    let description: String?
+    let behaviorHints: BehaviorHints?
+
+    struct BehaviorHints: Decodable, Hashable {
+        let bingeGroup: String?
+        let proxyHeaders: ProxyHeaders?
+
+        struct ProxyHeaders: Decodable, Hashable { let request: [String: String]? }
+    }
+
+    var headers: [String: String] { behaviorHints?.proxyHeaders?.request ?? [:] }
+}
+
+struct StreamResponse: Decodable { let streams: [Lossy<StreamItem>]? }

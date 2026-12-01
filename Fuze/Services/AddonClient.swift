@@ -1,0 +1,69 @@
+import Foundation
+
+enum AddonError: LocalizedError {
+    case invalidURL
+    case badStatus(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL: "Neplatná adresa addonu."
+        case .badStatus(let code): "Addon odpověděl chybou HTTP \(code)."
+        }
+    }
+}
+
+struct AddonClient {
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 20
+        return URLSession(configuration: config)
+    }()
+
+    /// Přijme adresu manifestu, kořen addonu i odkaz `stremio://` a vrátí kořen bez koncového lomítka.
+    static func baseURL(from input: String) throws -> String {
+        var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("stremio://") { text = "https://" + text.dropFirst("stremio://".count) }
+        if text.hasSuffix("/manifest.json") { text.removeLast("/manifest.json".count) }
+        while text.hasSuffix("/") { text.removeLast() }
+        guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased()), url.host() != nil else {
+            throw AddonError.invalidURL
+        }
+        return text
+    }
+
+    private static func encode(_ segment: String) -> String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?#&=%+")
+        return segment.addingPercentEncoding(withAllowedCharacters: allowed) ?? segment
+    }
+
+    private static func get<T: Decodable>(_ string: String) async throws -> T {
+        guard let url = URL(string: string) else { throw AddonError.invalidURL }
+        let (data, response) = try await session.data(from: url)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw AddonError.badStatus(http.statusCode)
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    static func manifest(base: String) async throws -> Manifest {
+        try await get("\(base)/manifest.json")
+    }
+
+    static func catalog(base: String, type: String, id: String, search: String? = nil) async throws -> [MetaPreview] {
+        var path = "\(base)/catalog/\(encode(type))/\(encode(id))"
+        if let search { path += "/search=\(encode(search))" }
+        let response: CatalogResponse = try await get(path + ".json")
+        return response.metas?.compactMap(\.value) ?? []
+    }
+
+    static func meta(base: String, type: String, id: String) async throws -> MetaDetail {
+        let response: MetaResponse = try await get("\(base)/meta/\(encode(type))/\(encode(id)).json")
+        return response.meta
+    }
+
+    static func streams(base: String, type: String, id: String) async throws -> [StreamItem] {
+        let response: StreamResponse = try await get("\(base)/stream/\(encode(type))/\(encode(id)).json")
+        return response.streams?.compactMap(\.value) ?? []
+    }
+}
