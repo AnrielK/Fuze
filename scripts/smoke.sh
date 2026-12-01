@@ -39,7 +39,7 @@ launch() {
     xcrun simctl io "$UDID" screenshot fail.png >/dev/null 2>&1
     sips -Z 700 -s format jpeg -s formatOptions 50 fail.png --out fail.jpg >/dev/null
     echo "SCREEN-BEGIN"; base64 -i fail.jpg | fold -w 200; echo "SCREEN-END"
-    xcrun simctl spawn "$UDID" log show --last 4m --style compact --predicate 'process == "Fuze"' | grep -iE 'error|fail|fuze:|keychain|-34018' | tail -40 | cut -c1-250
+    xcrun simctl spawn "$UDID" log show --last 4m --style compact --predicate 'process == "Fuze"' | grep -E 'fuze:' | tail -20 | cut -c1-600
     sample "$PID" 3 -mayDie 2>/dev/null | grep -E 'in Fuze\)' | head -30
     exit 1
   fi

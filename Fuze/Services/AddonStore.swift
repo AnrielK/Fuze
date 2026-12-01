@@ -56,6 +56,8 @@ final class AddonStore {
     func reload() async {
         isLoading = true
         defer { isLoading = false }
+        NSLog("fuze: reload urls=%d", urls.count)
+        defer { NSLog("fuze: reload end addons=%d failures=%d cancelled=%d", addons.count, failures.count, Task.isCancelled ? 1 : 0) }
         await withTaskGroup(of: (String, Result<(Manifest, Data), Error>).self) { group in
             for base in urls {
                 group.addTask {
@@ -73,6 +75,7 @@ final class AddonStore {
                     failures[base] = nil
                     sort()
                 case .failure(let error):
+                    NSLog("fuze: manifest error %@", String(describing: error))
                     failures[base] = error.localizedDescription
                 }
             }
