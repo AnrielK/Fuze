@@ -1,20 +1,20 @@
 import SwiftUI
 
+struct WidgetState {
+    let items: [WidgetItem]
+    let loading: Bool
+    let error: String?
+    let row: HomeRow?
+}
+
 /// Načte položky zdroje a předá je obsahu.
 struct WidgetData<Content: View>: View {
     @Environment(AddonStore.self) private var store
     @Environment(WatchStore.self) private var watch
     @Environment(WatchlistStore.self) private var watchlist
 
-    struct State {
-        let items: [WidgetItem]
-        let loading: Bool
-        let error: String?
-        let row: HomeRow?
-    }
-
     let source: WidgetSource
-    @ViewBuilder let content: (State) -> Content
+    @ViewBuilder let content: (WidgetState) -> Content
 
     @SwiftUI.State private var loaded: [MetaPreview]?
     @SwiftUI.State private var error: String?
@@ -37,7 +37,7 @@ struct WidgetData<Content: View>: View {
 
     var body: some View {
         let row = row
-        content(State(items: items, loading: row != nil && loaded == nil && error == nil, error: error, row: row))
+        content(WidgetState(items: items, loading: row != nil && loaded == nil && error == nil, error: error, row: row))
             .task(id: row?.id) {
                 guard let row else { return }
                 do {
@@ -118,7 +118,11 @@ struct WidgetView: View {
     let widget: HomeWidget
 
     var body: some View {
-        WidgetData(source: widget.source) { state in
+        WidgetData(source: widget.source, content: content)
+    }
+
+    @ViewBuilder
+    private func content(_ state: WidgetState) -> some View {
             if widget.style == .hero {
                 if !state.items.isEmpty {
                     HeroCarousel(items: Array(state.items.prefix(7)))
@@ -138,7 +142,6 @@ struct WidgetView: View {
                     }
                 }
             }
-        }
     }
 }
 

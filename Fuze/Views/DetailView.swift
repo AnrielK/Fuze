@@ -105,7 +105,7 @@ struct DetailView: View {
             return PlayTarget(context: movieContext,
                               label: watch.position(for: movieContext) > 0 ? "Pokračovat" : "Přehrát")
         }
-        if let entry = watch.entries.first(where: { $0.context.current.id == current.id }) {
+        if let entry = watch.entries.first(where: { $0.context.item.id == current.id }) {
             return PlayTarget(context: entry.context, label: "Pokračovat")
         }
         let regular = videos.filter { ($0.season ?? 0) > 0 && $0.isReleased }.sorted { $0.order < $1.order }

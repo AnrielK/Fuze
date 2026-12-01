@@ -129,9 +129,12 @@ private struct WidgetTile: View {
     let widget: HomeWidget
 
     var body: some View {
-        WidgetData(source: widget.source) { state in
+        WidgetData(source: widget.source, content: tile)
+    }
+
+    private func tile(_ state: WidgetState) -> some View {
             let urls = state.items.prefix(4).map { $0.preview.poster.flatMap(URL.init(string:)) }
-            VStack(spacing: 3) {
+            return VStack(spacing: 3) {
                 HStack(spacing: 3) { cell(urls, 0); cell(urls, 1) }
                 HStack(spacing: 3) { cell(urls, 2); cell(urls, 3) }
             }
@@ -148,7 +151,6 @@ private struct WidgetTile: View {
             }
             .aspectRatio(0.72, contentMode: .fit)
             .clipShape(.rect(cornerRadius: 22))
-        }
     }
 
     private var isCatalog: Bool {
@@ -224,7 +226,13 @@ private struct ChooseStyleView: View {
     var body: some View {
         // Náhledy používají první katalog, aby bylo vidět, jak bude styl vypadat s opravdovými plakáty.
         let sample = HomeRow.all(store.addons).first?.source ?? .watchlist
-        WidgetData(source: sample) { state in
+        WidgetData(source: sample, content: list)
+            .background(Color.fuzeBackground)
+            .navigationTitle("Vyber styl")
+            .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func list(_ state: WidgetState) -> some View {
             ScrollView {
                 VStack(spacing: 14) {
                     ForEach(WidgetStyle.allCases) { style in
@@ -245,10 +253,6 @@ private struct ChooseStyleView: View {
                 }
                 .padding()
             }
-        }
-        .background(Color.fuzeBackground)
-        .navigationTitle("Vyber styl")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
