@@ -146,6 +146,7 @@ struct MetaDetail: Decodable {
     let runtime: String?
     let cast: [String]?
     let director: [String]?
+    let imdbID: String?
     let trailerStreams: [Lossy<Trailer>]?
     let videos: [Lossy<Video>]?
 
@@ -194,6 +195,7 @@ struct MetaDetail: Decodable {
     private enum Keys: String, CodingKey {
         case name, description, poster, background, logo, releaseInfo, genres, imdbRating, runtime, videos
         case cast, director, trailerStreams
+        case imdbID = "imdb_id"
     }
 
     init(from decoder: Decoder) throws {
@@ -209,6 +211,7 @@ struct MetaDetail: Decodable {
         runtime = try? c.decode(String.self, forKey: .runtime)
         cast = try? c.decode([String].self, forKey: .cast)
         director = try? c.decode([String].self, forKey: .director)
+        imdbID = try? c.decode(String.self, forKey: .imdbID)
         trailerStreams = try? c.decode([Lossy<Trailer>].self, forKey: .trailerStreams)
         // Některé addony posílají rok jako číslo.
         releaseInfo = (try? c.decode(String.self, forKey: .releaseInfo))

@@ -52,7 +52,7 @@ struct SectionHeader: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.title2.bold()).lineLimit(1)
+                Text(title).font(.title3.bold()).lineLimit(1)
                 if let subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -60,7 +60,7 @@ struct SectionHeader: View {
             Spacer()
             if let route {
                 NavigationLink(value: route) {
-                    Image(systemName: "arrow.right").font(.headline).frame(width: 34, height: 34)
+                    Image(systemName: "arrow.right").font(.subheadline.weight(.semibold)).frame(width: 28, height: 28)
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)

@@ -2,14 +2,17 @@ import SwiftUI
 
 struct CastRow: View {
     let cast: [TMDBPerson]
+    /// Herce z addonu (jen jména) nelze otevřít.
+    var linked = true
 
     var body: some View {
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 12) {
                 ForEach(cast) { person in
+                    NavigationLink(value: person) {
                     VStack(spacing: 4) {
                         Color.clear
-                            .frame(width: 104, height: 138)
+                            .frame(width: 96, height: 128)
                             .overlay { RemoteImage(url: person.photo, symbol: "person.fill") }
                             .clipShape(.rect(cornerRadius: 14))
                         Text(person.name).font(.caption.weight(.medium)).lineLimit(1)
@@ -17,7 +20,10 @@ struct CastRow: View {
                             Text(role).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
-                    .frame(width: 104)
+                    .frame(width: 96)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!linked)
                 }
             }
         }
@@ -39,7 +45,7 @@ struct CollapsibleSection<Content: View>: View {
                 withAnimation(.snappy) { open.toggle() }
             } label: {
                 HStack(spacing: 8) {
-                    Text(title).font(.title3.bold())
+                    Text(title).font(.headline)
                     Image(systemName: "chevron.down")
                         .font(.subheadline.bold())
                         .rotationEffect(.degrees(open ? 0 : -90))
@@ -48,14 +54,32 @@ struct CollapsibleSection<Content: View>: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
                 .background(.white.opacity(0.08), in: .capsule)
                 .contentShape(.capsule)
             }
             .buttonStyle(.plain)
             .padding(.horizontal)
             if open { content() }
+        }
+    }
+}
+
+/// Sekce s prostým nadpisem a šedou poznámkou.
+struct PlainSection<Content: View>: View {
+    let title: String
+    var note: String?
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title).font(.title3.bold())
+                if let note { Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            .padding(.horizontal)
+            content()
         }
     }
 }

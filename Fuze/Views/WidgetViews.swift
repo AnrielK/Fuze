@@ -204,10 +204,10 @@ struct NumberedRow: View {
         Rail {
             ForEach(Array(items.prefix(10).enumerated()), id: \.offset) { index, item in
                 ItemLink(item: item) {
-                    PosterCard(item: item.preview, width: 150, progress: item.progress)
+                    PosterCard(item: item.preview, width: 135, progress: item.progress)
                         .overlay(alignment: .topLeading) {
                             Text("\(index + 1)")
-                                .font(.system(size: 54, weight: .black, design: .rounded))
+                                .font(.system(size: 46, weight: .black, design: .rounded))
                                 .foregroundStyle(.white)
                                 .shadow(color: .black.opacity(0.7), radius: 8)
                                 .padding(.leading, 10)
@@ -225,16 +225,21 @@ struct WideRow: View {
     var body: some View {
         Rail {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                ItemLink(item: item) {
-                    ArtLoader(preview: item.preview) { art in
-                        VStack(alignment: .leading, spacing: 6) {
-                            FramedImage(url: art.backdrop ?? art.image, ratio: 16 / 9)
-                                .overlay(alignment: .bottom) { ProgressOverlay(progress: item.progress) }
-                            Text(item.label ?? art.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                        }
-                        .frame(width: 270)
-                    }
-                }
+                ItemLink(item: item) { WideCard(item: item).frame(width: 260) }
+            }
+        }
+    }
+}
+
+struct WideCard: View {
+    let item: WidgetItem
+
+    var body: some View {
+        ArtLoader(preview: item.preview) { art in
+            VStack(alignment: .leading, spacing: 6) {
+                FramedImage(url: art.backdrop ?? art.image, ratio: 16 / 9, corner: 14)
+                    .overlay(alignment: .bottom) { ProgressOverlay(progress: item.progress) }
+                Text(item.label ?? art.title).font(.footnote.weight(.medium)).lineLimit(1)
             }
         }
     }
@@ -258,7 +263,7 @@ struct CinematicRow: View {
                                 }
                                 .overlay(alignment: .bottom) {
                                     VStack(spacing: 2) {
-                                        Text(item.label ?? art.title).font(.title2.bold()).lineLimit(1)
+                                        Text(item.label ?? art.title).font(.title3.bold()).lineLimit(1)
                                         if let year = item.preview.year ?? art.facts.first {
                                             Text(year).font(.subheadline).foregroundStyle(.white.opacity(0.8))
                                         }
@@ -330,7 +335,7 @@ struct SpotlightCard: View {
                             }
                             .overlay(alignment: .topLeading) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(first.label ?? art.title).font(.title.bold()).lineLimit(2)
+                                    Text(first.label ?? art.title).font(.title2.bold()).lineLimit(2)
                                     if let year = first.preview.year ?? art.facts.first {
                                         Text(year).font(.subheadline).foregroundStyle(.white.opacity(0.8))
                                     }

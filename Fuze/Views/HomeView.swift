@@ -49,6 +49,7 @@ extension View {
     func fuzeDestinations() -> some View {
         navigationDestination(for: MetaPreview.self) { DetailView(item: $0) }
             .navigationDestination(for: CatalogRoute.self) { CatalogGridView(route: $0) }
+            .navigationDestination(for: TMDBPerson.self) { PersonView(person: $0) }
             .navigationDestination(for: PlaybackContext.self) { context in
                 if context.item.type == WebDAVFile.type {
                     WebDAVResumeView(context: context)

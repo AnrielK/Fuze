@@ -56,11 +56,20 @@ struct TMDBInfo {
     ]
 }
 
-struct TMDBPerson: Identifiable {
+struct TMDBPerson: Identifiable, Hashable {
     let id: Int
     let name: String
     let role: String?
     let photo: URL?
+
+    static func department(_ value: String) -> String {
+        [
+            "Acting": "Herectví", "Directing": "Režie", "Writing": "Scénář", "Production": "Produkce",
+            "Sound": "Zvuk", "Camera": "Kamera", "Editing": "Střih", "Art": "Výprava",
+            "Costume & Make-Up": "Kostýmy a masky", "Visual Effects": "Vizuální efekty", "Crew": "Štáb",
+            "Lighting": "Osvětlení",
+        ][value] ?? value
+    }
 }
 
 struct TMDBVideo: Identifiable, Hashable {
@@ -138,22 +147,30 @@ struct TMDBClient {
         value.flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// Umí ID ve tvaru `tt…` (IMDb) a `tmdb:123`; ostatní vrací nil.
-    func info(id: String, type: String) async throws -> TMDBInfo? {
+    /// IMDb ID kdekoli v řetězci, např. `scc:<oid>:tt0133093` → `tt0133093`.
+    static func imdbID(in text: String) -> String? {
+        text.firstMatch(of: /tt\d{5,}/).map { String($0.output) }
+    }
+
+    /// Najde titul podle `tmdb:123`, IMDb ID obsaženého v ID, nebo nakonec podle názvu a roku.
+    func info(id: String, type: String, name: String? = nil, year: String? = nil) async throws -> TMDBInfo? {
         guard type == "movie" || type == "series" else { return nil }
         let isSeries = type == "series"
         let tmdbID: Int
         if id.hasPrefix("tmdb:"), let number = id.split(separator: ":").dropFirst().first.flatMap({ Int($0) }) {
             tmdbID = number
-        } else if id.hasPrefix("tt"), id.dropFirst(2).allSatisfy(\.isNumber) {
+        } else if let imdb = Self.imdbID(in: id) {
             struct Found: Decodable {
                 struct Match: Decodable { let id: Int }
                 let movieResults: [Match]
                 let tvResults: [Match]
             }
-            let found: Found = try await get("find/\(id)", ["external_source": "imdb_id"])
+            let found: Found = try await get("find/\(imdb)", ["external_source": "imdb_id"])
             guard let match = (isSeries ? found.tvResults : found.movieResults).first else { return nil }
             tmdbID = match.id
+        } else if let name, !name.isEmpty, let match = try await searchTitles(name, series: isSeries, year: year).first,
+                  let number = Int(match.id.dropFirst("tmdb:".count)) {
+            tmdbID = number
         } else {
             return nil
         }
@@ -306,6 +323,91 @@ struct TMDBClient {
         result.related = related
         result.reviews = Array(reviews)
         return result
+    }
+
+    /// Filmy nebo seriály podle názvu; ID mají tvar `tmdb:123`.
+    func searchTitles(_ query: String, series: Bool, year: String? = nil) async throws -> [MetaPreview] {
+        struct Reply: Decodable {
+            struct Item: Decodable {
+                let id: Int
+                let title: String?
+                let name: String?
+                let posterPath: String?
+                let backdropPath: String?
+                let releaseDate: String?
+                let firstAirDate: String?
+            }
+            let results: [Item]
+        }
+        var query = ["query": query]
+        if let year, year.count == 4 { query[series ? "first_air_date_year" : "year"] = year }
+        let reply: Reply = try await get("search/\(series ? "tv" : "movie")", query)
+        return reply.results.compactMap { item in
+            guard let name = item.title ?? item.name else { return nil }
+            return MetaPreview(id: "tmdb:\(item.id)", type: series ? "series" : "movie", name: name,
+                               poster: Self.image(item.posterPath, "w342")?.absoluteString,
+                               background: Self.image(item.backdropPath, "w780")?.absoluteString,
+                               releaseInfo: Self.text(item.releaseDate ?? item.firstAirDate).map { String($0.prefix(4)) })
+        }
+    }
+
+    func searchPeople(_ query: String) async throws -> [TMDBPerson] {
+        struct Reply: Decodable {
+            struct Item: Decodable {
+                let id: Int
+                let name: String
+                let knownForDepartment: String?
+                let profilePath: String?
+            }
+            let results: [Item]
+        }
+        let reply: Reply = try await get("search/person", ["query": query])
+        return reply.results.map {
+            TMDBPerson(id: $0.id, name: $0.name, role: $0.knownForDepartment.map(TMDBPerson.department),
+                       photo: Self.image($0.profilePath, "w342"))
+        }
+    }
+
+    struct PersonDetails {
+        let biography: String?
+        let born: String?
+        let place: String?
+        let credits: [MetaPreview]
+    }
+
+    func person(_ id: Int) async throws -> PersonDetails {
+        struct Reply: Decodable {
+            struct Credit: Decodable {
+                let id: Int
+                let mediaType: String?
+                let title: String?
+                let name: String?
+                let posterPath: String?
+                let releaseDate: String?
+                let firstAirDate: String?
+                let popularity: Double?
+            }
+            struct Credits: Decodable {
+                let cast: [Credit]
+                let crew: [Credit]
+            }
+            let biography: String?
+            let birthday: String?
+            let placeOfBirth: String?
+            let combinedCredits: Credits?
+        }
+        let reply: Reply = try await get("person/\(id)", ["append_to_response": "combined_credits"])
+        var seen = Set<String>()
+        let all = (reply.combinedCredits?.cast ?? []) + (reply.combinedCredits?.crew ?? [])
+        let credits = all.sorted { ($0.popularity ?? 0) > ($1.popularity ?? 0) }.compactMap { item -> MetaPreview? in
+            guard let name = item.title ?? item.name, let media = item.mediaType, media == "movie" || media == "tv",
+                  seen.insert("\(media)\(item.id)").inserted else { return nil }
+            return MetaPreview(id: "tmdb:\(item.id)", type: media == "tv" ? "series" : "movie", name: name,
+                               poster: Self.image(item.posterPath, "w342")?.absoluteString,
+                               releaseInfo: Self.text(item.releaseDate ?? item.firstAirDate).map { String($0.prefix(4)) })
+        }
+        return PersonDetails(biography: Self.text(reply.biography), born: Self.text(reply.birthday),
+                             place: Self.text(reply.placeOfBirth), credits: credits)
     }
 
     /// Kde titul legálně sledovat (data JustWatch přes TMDB) pro region zařízení.

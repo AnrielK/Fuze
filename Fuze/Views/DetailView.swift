@@ -68,12 +68,12 @@ struct DetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 // Tlačítka a popis leží přímo na spodku obrázku.
-                ArtHeader(art: art, height: 680, showOverview: false) {
+                ArtHeader(art: art, height: 640, showOverview: false, compact: true) {
                     VStack(spacing: 14) {
                         actions.padding(.top, 4)
                         if let overview = art.overview {
                             Text(overview)
-                                .font(.subheadline)
+                                .font(.footnote)
                                 .multilineTextAlignment(.center)
                                 .lineLimit(expanded ? nil : 2)
                                 .foregroundStyle(.white.opacity(0.9))
@@ -83,25 +83,31 @@ struct DetailView: View {
                 }
                 if let tmdbError {
                     Text(tmdbError).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                } else if tmdb.client == nil && loaded {
+                    Label("Obsazení, trailery, komentáře a podobné tituly doplní TMDB. Klíč zadáš v Nastavení.",
+                          systemImage: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal)
                 }
                 if isSeries { episodesSection }
                 if !trailers.isEmpty {
                     CollapsibleSection(title: "Trailery") { trailerRow(trailers) }
                 }
                 if !cast.isEmpty {
-                    CollapsibleSection(title: "Obsazení") { CastRow(cast: cast) }
+                    CollapsibleSection(title: "Obsazení") { CastRow(cast: cast, linked: info?.cast.isEmpty == false) }
                 }
                 if !about.isEmpty {
-                    CollapsibleSection(title: "Informace") { aboutSection(about) }
+                    PlainSection(title: "Informace") { aboutSection(about) }
                 }
                 if let providers {
-                    CollapsibleSection(title: "Kde sledovat", note: "JustWatch přes TMDB") { providerRow(providers) }
+                    PlainSection(title: "Kde sledovat?", note: "Data JustWatch přes TMDB") { providerRow(providers) }
                 }
                 if let reviews = info?.reviews, !reviews.isEmpty {
-                    CollapsibleSection(title: "Recenze", note: "Uživatelé TMDB") { reviewRow(reviews) }
+                    PlainSection(title: "Komentáře", note: "Od uživatelů TMDB") { reviewRow(reviews) }
                 }
                 if let related = info?.related, !related.isEmpty {
-                    CollapsibleSection(title: "Podobné") {
+                    PlainSection(title: "Podobné") {
                         ClassicRow(items: related.map { WidgetItem(preview: $0) })
                     }
                 }
@@ -147,10 +153,10 @@ struct DetailView: View {
                     StreamsView(context: target.context)
                 } label: {
                     Label(target.label, systemImage: "play.fill")
-                        .font(.headline)
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.black)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(.white, in: .rect(cornerRadius: 16))
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .background(.white, in: .rect(cornerRadius: 13))
                 }
                 .buttonStyle(.plain)
             }
@@ -346,7 +352,9 @@ struct DetailView: View {
             VStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Divider() }
-                    LabeledContent(row.0, value: row.1).padding(.vertical, 10)
+                    LabeledContent(row.0, value: row.1)
+                        .font(.subheadline)
+                        .padding(.vertical, 10)
                 }
             }
         }
@@ -358,11 +366,18 @@ struct DetailView: View {
         tmdbError = nil
         episodes = [:]
         providers = nil
+        let fromTMDB = item.id.hasPrefix("tmdb:")
+        // Addon první: jeho metadata často nesou IMDb ID pro dohledání v TMDB.
+        if !loaded && !fromTMDB {
+            meta = await store.meta(type: item.type, id: item.id)
+            loaded = true
+        }
         let client = tmdb.client
         var found: TMDBInfo?
         if let client {
+            let lookup = fromTMDB ? item.id : (TMDBClient.imdbID(in: item.id) ?? meta?.imdbID ?? item.id)
             do {
-                found = try await client.info(id: item.id, type: item.type)
+                found = try await client.info(id: lookup, type: item.type, name: meta?.name ?? item.name, year: item.year)
             } catch {
                 if Task.isCancelled { return }
                 tmdbError = "TMDB: \(error.localizedDescription)"
@@ -370,7 +385,7 @@ struct DetailView: View {
         }
         info = found
         if !loaded {
-            if item.id.hasPrefix("tmdb:"), let imdb = found?.imdbID {
+            if let imdb = found?.imdbID {
                 resolved = MetaPreview(id: imdb, type: item.type, name: item.name, poster: item.poster,
                                        background: item.background, releaseInfo: item.releaseInfo)
             }
@@ -392,9 +407,9 @@ private struct SquareIcon: View {
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.title3.weight(.semibold))
+            .font(.body.weight(.semibold))
             .foregroundStyle(.black)
-            .frame(width: 50, height: 50)
-            .background(.white.opacity(0.85), in: .rect(cornerRadius: 16))
+            .frame(width: 42, height: 42)
+            .background(.white.opacity(0.85), in: .rect(cornerRadius: 13))
     }
 }

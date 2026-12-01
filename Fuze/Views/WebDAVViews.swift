@@ -1,6 +1,6 @@
 import SwiftUI
 
-private struct Folder: Hashable {
+struct Folder: Hashable {
     let server: WebDAVServer
     let url: URL
     let title: String
@@ -35,7 +35,7 @@ struct WebDAVView: View {
     }
 }
 
-private struct AddServerView: View {
+struct AddServerView: View {
     @Environment(WebDAVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
@@ -98,7 +98,7 @@ private struct AddServerView: View {
     }
 }
 
-private struct WebDAVFolderView: View {
+struct WebDAVFolderView: View {
     let folder: Folder
     @State private var files: [WebDAVFile] = []
     @State private var error: String?

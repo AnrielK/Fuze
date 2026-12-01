@@ -3,7 +3,7 @@ import SwiftUI
 struct PosterCard: View {
     let item: MetaPreview
     /// Bez šířky se karta přizpůsobí buňce mřížky.
-    var width: CGFloat? = 140
+    var width: CGFloat? = 125
     var progress: Double? = nil
 
     var body: some View {
@@ -19,9 +19,9 @@ struct PosterCard: View {
                 .overlay(alignment: .bottom) {
                     if let progress { ProgressView(value: progress).tint(.white).padding(8) }
                 }
-                .clipShape(.rect(cornerRadius: 16))
-            Text(item.name).font(.subheadline.weight(.medium)).lineLimit(1)
-            Text(item.year ?? " ").font(.caption).foregroundStyle(.secondary)
+                .clipShape(.rect(cornerRadius: 14))
+            Text(item.name).font(.footnote.weight(.medium)).lineLimit(1)
+            Text(item.year ?? " ").font(.caption2).foregroundStyle(.secondary)
         }
         .frame(width: width)
     }

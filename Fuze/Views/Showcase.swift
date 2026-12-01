@@ -49,10 +49,15 @@ struct Showcase {
     @MainActor
     static func load(_ preview: MetaPreview, store: AddonStore, tmdb: TMDBClient?) async -> Showcase {
         var result = Showcase(preview: preview)
-        if let tmdb, let info = try? await tmdb.info(id: preview.id, type: preview.type) {
-            result.apply(info)
-        } else if let meta = await store.meta(type: preview.type, id: preview.id) {
-            result.apply(meta)
+        // Údaje z addonu jsou základ; TMDB je přepíše tam, kde je má.
+        let meta = await store.meta(type: preview.type, id: preview.id)
+        if let meta { result.apply(meta) }
+        if let tmdb {
+            let lookup = TMDBClient.imdbID(in: preview.id) ?? meta?.imdbID ?? preview.id
+            if let info = try? await tmdb.info(id: lookup, type: preview.type,
+                                               name: meta?.name ?? preview.name, year: preview.year) {
+                result.apply(info)
+            }
         }
         return result
     }
@@ -73,7 +78,7 @@ struct FactsLine: View {
             }
             if !facts.isEmpty { Text(facts.joined(separator: " • ")) }
         }
-        .font(.subheadline.weight(.medium))
+        .font(.footnote.weight(.medium))
         .lineLimit(1)
     }
 }
@@ -82,6 +87,7 @@ struct ArtHeader<Extra: View>: View {
     let art: Showcase
     let height: CGFloat
     var showOverview = true
+    var compact = false
     @ViewBuilder var extra: () -> Extra
 
     var body: some View {
@@ -99,7 +105,7 @@ struct ArtHeader<Extra: View>: View {
             VStack(spacing: 10) {
                 if let logo = art.logo {
                     AsyncImage(url: logo) { $0.resizable().scaledToFit() } placeholder: { title }
-                        .frame(maxWidth: 300, maxHeight: 110)
+                        .frame(maxWidth: compact ? 260 : 300, maxHeight: compact ? 90 : 110)
                         .accessibilityLabel(art.title)
                 } else {
                     title
@@ -107,7 +113,7 @@ struct ArtHeader<Extra: View>: View {
                 FactsLine(rating: art.rating, votes: art.votes, facts: art.facts)
                 if showOverview, let overview = art.overview {
                     Text(overview)
-                        .font(.subheadline)
+                        .font(.footnote)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                         .foregroundStyle(.white.opacity(0.85))
@@ -125,7 +131,7 @@ struct ArtHeader<Extra: View>: View {
 
     private var titleText: some View {
         Text(art.title)
-            .font(.system(size: 40, weight: .heavy))
+            .font(.system(size: compact ? 32 : 38, weight: .heavy))
             .multilineTextAlignment(.center)
             .lineLimit(2)
             .minimumScaleFactor(0.5)
@@ -134,7 +140,7 @@ struct ArtHeader<Extra: View>: View {
 
 extension ArtHeader where Extra == EmptyView {
     init(art: Showcase, height: CGFloat, showOverview: Bool = true) {
-        self.init(art: art, height: height, showOverview: showOverview) { EmptyView() }
+        self.init(art: art, height: height, showOverview: showOverview, compact: false) { EmptyView() }
     }
 }
 
