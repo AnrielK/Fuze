@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 
 /// Nastavení přehrávání: jazyky stop, vzhled titulků, další díl, výchozí přehrávač, překlad titulků.
 /// Hodnoty jsou v UserDefaults, takže patří k profilu a synchronizují se přes iCloud.
@@ -293,5 +294,44 @@ enum OnlineTranslator {
               let first = try JSONDecoder().decode(Reply.self, from: data).translations.first
         else { throw URLError(.badServerResponse) }
         return first.text
+    }
+}
+
+/// Přeložené titulky se ukládají na 7 dní, aby se při dalším sledování neposílaly znovu.
+enum TranslationCache {
+    private static let maxAge: TimeInterval = 7 * 86_400
+
+    private static var directory: URL {
+        URL.cachesDirectory.appending(path: "Translations", directoryHint: .isDirectory)
+    }
+
+    /// Klíč podle videa, překladače a cílového jazyka.
+    static func key(video: String, engine: PlaybackPreferences.TranslationEngine, target: String) -> String {
+        let raw = "\(video)|\(engine.rawValue)|\(target)"
+        return SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func load(_ key: String) -> [String: String] {
+        prune()
+        let file = directory.appending(path: "\(key).json")
+        guard let data = try? Data(contentsOf: file) else { return [:] }
+        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }
+
+    static func save(_ key: String, _ translations: [String: String]) {
+        // Nepřeložené řádky (chyba překladu) se neukládají, příště se zkusí znovu.
+        let kept = translations.filter { $0.key != $0.value }
+        guard !kept.isEmpty, let data = try? JSONEncoder().encode(kept) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: directory.appending(path: "\(key).json"), options: .atomic)
+    }
+
+    private static func prune() {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))) ?? []
+        for file in files {
+            let date = (try? file.resourceValues(forKeys: keys).contentModificationDate) ?? .distantPast
+            if Date.now.timeIntervalSince(date) > maxAge { try? FileManager.default.removeItem(at: file) }
+        }
     }
 }

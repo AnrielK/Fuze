@@ -23,6 +23,7 @@ struct PlayerView: View {
     @State private var appliedRemoteProgress = false
     @State private var translation: TranslationSession.Configuration?
     @State private var translated: [String: String] = [:]
+    @State private var translationKey: String?
 
     var body: some View {
         ZStack {
@@ -79,6 +80,11 @@ struct PlayerView: View {
             }
         }
         .task {
+            if player.translating, let target = PlaybackPreferences.translateTarget {
+                let key = TranslationCache.key(video: context.key, engine: PlaybackPreferences.translateEngine, target: target)
+                translationKey = key
+                translated.merge(TranslationCache.load(key)) { current, _ in current }
+            }
             if player.translating, PlaybackPreferences.translateEngine == .onDevice,
                let target = PlaybackPreferences.translateTarget {
                 translation = TranslationSession.Configuration(source: nil, target: Locale.Language(identifier: target))
@@ -129,6 +135,7 @@ struct PlayerView: View {
             switch scenePhase {
             case .background:
                 saveProgress()
+                if let translationKey { TranslationCache.save(translationKey, translated) }
                 // Během obrazu v obraze hraje druhý přehrávač, hlavní už stojí.
                 guard !player.pip.isActive else { break }
                 player.pause()
@@ -140,6 +147,7 @@ struct PlayerView: View {
             }
         }
         .onDisappear {
+            if let translationKey { TranslationCache.save(translationKey, translated) }
             saveProgress()
             if player.isLoaded && !player.hasEnded {
                 trakt.scrobble(.stop, context, progress: progress)

@@ -326,14 +326,27 @@ actor OfflineTranslator {
         let tiledHidden = try MLMultiArray(shape: [NSNumber(value: batch), NSNumber(value: srcLength),
                                                    NSNumber(value: hiddenCount / srcLength)], dataType: .float32)
         let tiledMask = try MLMultiArray(shape: [NSNumber(value: batch), NSNumber(value: srcLength)], dataType: .int32)
-        let source = hidden.dataPointer.bindMemory(to: Float.self, capacity: hiddenCount)
-        let target = tiledHidden.dataPointer.bindMemory(to: Float.self, capacity: hiddenCount * batch)
-        for row in 0..<batch {
-            if hidden.dataType == .float32 {
-                (target + row * hiddenCount).update(from: source, count: hiddenCount)
-            } else {
-                for i in 0..<hiddenCount { target[row * hiddenCount + i] = hidden[i].floatValue }
+        // Výstup kodéru se převede na souvislé pole (Core ML může mít řádky zarovnané).
+        let channels = hiddenCount / srcLength
+        var flat = [Float](repeating: 0, count: hiddenCount)
+        let strides = hidden.strides.map(\.intValue)
+        if hidden.dataType == .float32, strides.count == 3 {
+            let pointer = hidden.dataPointer.assumingMemoryBound(to: Float.self)
+            for position in 0..<srcLength {
+                for channel in 0..<channels {
+                    flat[position * channels + channel] = pointer[position * strides[1] + channel * strides[2]]
+                }
             }
+        } else {
+            for position in 0..<srcLength {
+                for channel in 0..<channels {
+                    flat[position * channels + channel] = hidden[[0, NSNumber(value: position), NSNumber(value: channel)]].floatValue
+                }
+            }
+        }
+        let target = tiledHidden.dataPointer.assumingMemoryBound(to: Float.self)
+        for row in 0..<batch {
+            flat.withUnsafeBufferPointer { (target + row * hiddenCount).update(from: $0.baseAddress!, count: hiddenCount) }
             for i in 0..<srcLength { tiledMask[row * srcLength + i] = mask[i] }
         }
         let decoderIDs = try MLMultiArray(shape: [NSNumber(value: batch), NSNumber(value: decLength)], dataType: .int32)
@@ -360,7 +373,8 @@ actor OfflineTranslator {
                     "encoder_attention_mask": tiledMask, "index": index,
                 ]))
                 guard let logits = result.featureValue(for: "logits")?.multiArrayValue else { break }
-                let vocabSize = logits.count / batch
+                // Řádky výstupu mohou mít zarovnání (stride větší než velikost slovníku).
+                let vocabSize = logits.shape.last?.intValue ?? logits.count / batch
                 for (row, beam) in chunk.enumerated() {
                     for (token, logProb) in topLogProbs(logits, row: row, vocabSize: vocabSize, k: width) {
                         expansions.append(Beam(tokens: beam.tokens + [token], logProb: beam.logProb + logProb))
@@ -394,11 +408,19 @@ actor OfflineTranslator {
     /// `k` nejpravděpodobnějších tokenů v řádku (log-softmax), bez výplně.
     private func topLogProbs(_ logits: MLMultiArray, row: Int, vocabSize: Int, k: Int) -> [(Int, Double)] {
         var values = [Float](repeating: 0, count: vocabSize)
+        let rowStride = logits.strides.first?.intValue ?? vocabSize
+        let columnStride = logits.strides.last?.intValue ?? 1
         if logits.dataType == .float32 {
-            let pointer = logits.dataPointer.bindMemory(to: Float.self, capacity: logits.count) + row * vocabSize
-            values = Array(UnsafeBufferPointer(start: pointer, count: vocabSize))
+            let pointer = logits.dataPointer.assumingMemoryBound(to: Float.self) + row * rowStride
+            if columnStride == 1 {
+                values = Array(UnsafeBufferPointer(start: pointer, count: vocabSize))
+            } else {
+                for i in 0..<vocabSize { values[i] = pointer[i * columnStride] }
+            }
         } else {
-            for i in 0..<vocabSize { values[i] = logits[row * vocabSize + i].floatValue }
+            for i in 0..<vocabSize {
+                values[i] = logits[[NSNumber(value: row), NSNumber(value: i)]].floatValue
+            }
         }
         if pad < vocabSize { values[pad] = -.infinity }
         var maxValue: Float = 0
