@@ -37,6 +37,11 @@ actor OfflineTranslator {
         static var preferred: Units { Units(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .all }
     }
 
+    /// Navazovat na předchozí repliku (Nastavení → Offline model). Model pak drží číslo, rod a oslovení
+    /// mezi větami („Hectore, Parisi, pojďte.“ → „Napijte se se mnou.“), překlad trvá asi o polovinu déle.
+    static let contextKey = "offlineContext"
+    static var usesContext: Bool { UserDefaults.standard.object(forKey: contextKey) as? Bool ?? true }
+
     enum TranslatorError: LocalizedError {
         case notInstalled, badOutput
         var errorDescription: String? {
@@ -85,9 +90,27 @@ actor OfflineTranslator {
     /// Kolik paprsků zpracuje dekodér naráz.
     private var batch = 1
     private let beamWidth = 4
-    private var cache: [String: String] = [:]
+    private var cache: [String: Translation] = [:]
     /// Tykání (-) nebo vykání (+) v aktuální scéně, zvlášť pro každý proud replik.
     private var scenes: [String: Int] = [:]
+    /// Předchozí replika každého proudu: zdroj a tokeny jejího překladu.
+    private var contexts: [String: Context] = [:]
+
+    private struct Translation {
+        let text: String
+        let tokens: [Int]
+    }
+
+    private struct Context {
+        let source: String
+        let tokens: [Int]
+    }
+
+    private struct Candidate {
+        let text: String
+        let score: Double
+        let tokens: [Int]
+    }
 
     // MARK: Veřejné rozhraní
 
@@ -112,7 +135,7 @@ actor OfflineTranslator {
         defer { release() }
         do {
             try load()
-            _ = try await candidates(for: "Hello.", language: "cs")
+            _ = try await candidates(for: "Hello.", language: "cs", context: nil)
         } catch {}
     }
 
@@ -122,29 +145,38 @@ actor OfflineTranslator {
     /// - `urgent`: replika se má ukázat hned, předběhne frontu předpřekladu.
     func translate(_ text: String, to language: String = "cs", scene: String = "live",
                    newScene: Bool = false, urgent: Bool = false) async throws -> String {
-        if newScene { scenes[scene] = 0 }
+        if newScene {
+            scenes[scene] = 0
+            contexts[scene] = nil
+        }
         // Dva řádky titulků bývají jedna věta, překládají se spolu.
         let source = SubtitleText.flatten(text)
-        let key = language + "|" + source
-        if let hit = cache[key] {
-            remember(hit, scene: scene)
-            return hit
-        }
+        let context = Self.usesContext ? contexts[scene] : nil
+        let key = [language, context?.source ?? "", source].joined(separator: "|")
+        if let hit = cache[key] { return finish(hit, source: source, scene: scene) }
         guard Self.isInstalled else { throw TranslatorError.notInstalled }
         await acquire(urgent: urgent)
         defer { release() }
-        if let hit = cache[key] {
-            remember(hit, scene: scene)
-            return hit
-        }
+        if let hit = cache[key] { return finish(hit, source: source, scene: scene) }
         try load()
-        let variants = try await candidates(for: source, language: language)
-        let chosen = Formality.choose(variants.map { $0.text }, scores: variants.map { $0.score },
-                                      scene: scenes[scene, default: 0])
+        var variants = try await candidates(for: source, language: language, context: context)
+        // Model někdy po vynuceném začátku hned skončí; pak se replika přeloží samostatně.
+        if context != nil, variants.first?.text.isEmpty ?? true {
+            variants = try await candidates(for: source, language: language, context: nil)
+        }
+        let text = Formality.choose(variants.map { $0.text }, scores: variants.map { $0.score },
+                                    scene: scenes[scene, default: 0])
+        let chosen = Translation(text: text, tokens: variants.first { $0.text == text }?.tokens ?? [])
         if cache.count > 5000 { cache.removeAll() }
         cache[key] = chosen
-        remember(chosen, scene: scene)
-        return chosen
+        return finish(chosen, source: source, scene: scene)
+    }
+
+    /// Zapamatuje si oslovení a repliku jako kontext pro další.
+    private func finish(_ translation: Translation, source: String, scene: String) -> String {
+        remember(translation.text, scene: scene)
+        contexts[scene] = translation.tokens.isEmpty ? nil : Context(source: source, tokens: translation.tokens)
+        return translation.text
     }
 
     struct BenchmarkResult: Identifiable, Sendable {
@@ -167,10 +199,14 @@ actor OfflineTranslator {
                 encoder = nil
                 decoder = nil
                 try load(units: units)
-                _ = try await candidates(for: "Hello.", language: "cs")
+                _ = try await candidates(for: "Hello.", language: "cs", context: nil)
                 let clock = ContinuousClock()
                 let start = clock.now
-                for sentence in sentences { _ = try await candidates(for: sentence, language: "cs") }
+                var previous: Context?
+                for sentence in sentences {
+                    let best = try await candidates(for: sentence, language: "cs", context: Self.usesContext ? previous : nil).first
+                    previous = best.map { Context(source: sentence, tokens: $0.tokens) }
+                }
                 let elapsed = clock.now - start
                 let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
                 results.append(BenchmarkResult(units: units, milliseconds: ms / Double(sentences.count)))
@@ -270,9 +306,21 @@ actor OfflineTranslator {
     }
 
     /// Varianty překladu seřazené od nejlepší.
-    private func candidates(for source: String, language: String) async throws -> [(text: String, score: Double)] {
+    /// S kontextem: zdroj je předchozí + aktuální replika a začátek překladu je vynucený překladem
+    /// předchozí repliky; vrací se jen pokračování (překlad aktuální repliky).
+    private func candidates(for source: String, language: String, context: Context?) async throws -> [Candidate] {
         guard let encoder, let decoder, let tokenizer else { throw TranslatorError.notInstalled }
-        let ids = tokenizer.encode(source, prefix: targets[language] ?? targets["cs"], maxLength: srcLength)
+        let languageToken = targets[language] ?? targets["cs"]
+        var ids = tokenizer.encode(source, prefix: languageToken, maxLength: srcLength)
+        var forced: [Int] = []
+        if let context {
+            let joined = tokenizer.encode(context.source + " " + source, prefix: languageToken, maxLength: Int.max)
+            // Kontext jen když se celý vejde do zdroje a zbude dost místa na překlad.
+            if joined.count <= srcLength, context.tokens.count + 40 < decLength {
+                ids = joined
+                forced = context.tokens
+            }
+        }
         let inputIDs = try MLMultiArray(shape: [1, NSNumber(value: srcLength)], dataType: .int32)
         let mask = try MLMultiArray(shape: [1, NSNumber(value: srcLength)], dataType: .int32)
         let idPointer = inputIDs.dataPointer.assumingMemoryBound(to: Int32.self)
@@ -288,12 +336,12 @@ actor OfflineTranslator {
         if usesCache {
             guard let crossK = encoded.featureValue(for: "cross_k")?.multiArrayValue,
                   let crossV = encoded.featureValue(for: "cross_v")?.multiArrayValue else { throw TranslatorError.badOutput }
-            beams = try await beamSearchCached(decoder: decoder, crossK: crossK, crossV: crossV, mask: mask)
+            beams = try await beamSearchCached(decoder: decoder, crossK: crossK, crossV: crossV, mask: mask, prefix: forced)
         } else {
             guard let hidden = encoded.featureValue(for: "hidden")?.multiArrayValue else { throw TranslatorError.badOutput }
-            beams = try await beamSearchLegacy(decoder: decoder, hidden: hidden, mask: mask)
+            beams = try await beamSearchLegacy(decoder: decoder, hidden: hidden, mask: mask, prefix: forced)
         }
-        return beams.map { (tokenizer.decode($0.tokens), $0.score) }
+        return beams.map { Candidate(text: tokenizer.decode($0.tokens), score: $0.score, tokens: $0.tokens) }
     }
 
     /// Vybere z rozšíření nové paprsky a dokončené věty. Stejné pravidlo jako transformers
@@ -323,7 +371,7 @@ actor OfflineTranslator {
 
     /// Beam search s KV cache (formát 3). Cache paprsků se po každém kroku přeuspořádá podle rodičů.
     private func beamSearchCached(decoder: MLModel, crossK: MLMultiArray, crossV: MLMultiArray,
-                                  mask: MLMultiArray) async throws -> [Beam] {
+                                  mask: MLMultiArray, prefix: [Int]) async throws -> [Beam] {
         guard let constraint = decoder.modelDescription.inputDescriptionsByName["self_k"]?.multiArrayConstraint,
               constraint.shape.count == 5 else { throw TranslatorError.badOutput }
         let shape = constraint.shape
@@ -339,19 +387,38 @@ actor OfflineTranslator {
         let idPointer = ids.dataPointer.assumingMemoryBound(to: Int32.self)
         let positionPointer = position.dataPointer.assumingMemoryBound(to: Int32.self)
 
-        var beams = [Beam(tokens: [], logProb: 0, row: 0)]
-        var finished: [Beam] = []
-        var done = false
-        for step in 0..<min(decLength, length) - 1 {
-            for row in 0..<rows {
-                let beam = beams[min(row, beams.count - 1)]
-                idPointer[row * ids.strides[0].intValue] = Int32(step == 0 ? pad : beam.tokens.last!)
-            }
+        let limit = min(decLength, length) - 1
+        func run(_ step: Int) async throws -> MLFeatureProvider {
             positionPointer[0] = Int32(step)
-            let result = try await decoder.prediction(from: MLDictionaryFeatureProvider(dictionary: [
+            return try await decoder.prediction(from: MLDictionaryFeatureProvider(dictionary: [
                 "input_ids": ids, "position": position, "self_k": cacheK.array, "self_v": cacheV.array,
                 "cross_k": crossK, "cross_v": crossV, "encoder_attention_mask": mask,
             ]))
+        }
+        // Vynucený začátek (překlad předchozí repliky) jen naplní cache; všechny řádky stejně.
+        let forced = Array(prefix.prefix(max(0, limit - 1)))
+        for step in forced.indices {
+            let token = Int32(step == 0 ? pad : forced[step - 1])
+            for row in 0..<rows { idPointer[row * ids.strides[0].intValue] = token }
+            let result = try await run(step)
+            guard let newK = result.featureValue(for: "new_k")?.multiArrayValue,
+                  let newV = result.featureValue(for: "new_v")?.multiArrayValue else { throw TranslatorError.badOutput }
+            for row in 0..<rows {
+                cacheK.write(newK, from: row, to: row, at: step, layers: layers, heads: heads, dims: dims)
+                cacheV.write(newV, from: row, to: row, at: step, layers: layers, heads: heads, dims: dims)
+            }
+        }
+
+        var beams = [Beam(tokens: [], logProb: 0, row: 0)]
+        var finished: [Beam] = []
+        var done = false
+        for step in forced.count..<limit {
+            for row in 0..<rows {
+                let beam = beams[min(row, beams.count - 1)]
+                let previous = beam.tokens.last ?? forced.last
+                idPointer[row * ids.strides[0].intValue] = Int32(step == 0 ? pad : previous ?? pad)
+            }
+            let result = try await run(step)
             guard let values = result.featureValue(for: "values")?.multiArrayValue,
                   let indices = result.featureValue(for: "indices")?.multiArrayValue,
                   let newK = result.featureValue(for: "new_k")?.multiArrayValue,
@@ -361,11 +428,14 @@ actor OfflineTranslator {
             for (row, beam) in beams.enumerated() {
                 for j in 0..<k {
                     let token = Int(MultiArray.value(indices, [row, j]))
+                    // Po vynuceném začátku nesmí překlad hned skončit (jako min_new_tokens=1),
+                    // jinak model bere předchozí repliku za celý překlad a vrátí prázdný text.
+                    if !forced.isEmpty, step == forced.count, token == eos { continue }
                     let logProb = MultiArray.value(values, [row, j])
                     expansions.append(Beam(tokens: beam.tokens + [token], logProb: beam.logProb + logProb, row: row))
                 }
             }
-            done = select(expansions, width: width, step: step, beams: &beams, finished: &finished)
+            done = select(expansions, width: width, step: step - forced.count, beams: &beams, finished: &finished)
             // Nová cache: řádek i dostane historii rodiče a klíč/hodnotu jeho nového tokenu na pozici `step`.
             let parents = beams.map(\.row)
             if parents.enumerated().allSatisfy({ $0.offset == $0.element }) {
@@ -392,7 +462,8 @@ actor OfflineTranslator {
     }
 
     /// Beam search starším dekodérem (formát 2): celá sekvence v každém kroku.
-    private func beamSearchLegacy(decoder: MLModel, hidden: MLMultiArray, mask: MLMultiArray) async throws -> [Beam] {
+    private func beamSearchLegacy(decoder: MLModel, hidden: MLMultiArray, mask: MLMultiArray,
+                                  prefix: [Int]) async throws -> [Beam] {
         let batch = self.batch
         let width = beamWidth
         let hiddenCount = hidden.count
@@ -417,17 +488,18 @@ actor OfflineTranslator {
         let idPointer = decoderIDs.dataPointer.assumingMemoryBound(to: Int32.self)
         let index = try MLMultiArray(shape: [1], dataType: .int32)
 
+        let forced = Array(prefix.prefix(max(0, decLength - 2)))
         var beams = [Beam(tokens: [], logProb: 0)]
         var finished: [Beam] = []
         var done = false
-        for step in 0..<(decLength - 1) {
+        for step in forced.count..<(decLength - 1) {
             index[0] = NSNumber(value: step)
             var expansions: [Beam] = []
             var offset = 0
             while offset < beams.count {
                 let chunk = Array(beams[offset..<min(offset + batch, beams.count)])
                 for row in 0..<batch {
-                    let tokens = chunk[min(row, chunk.count - 1)].tokens
+                    let tokens = forced + chunk[min(row, chunk.count - 1)].tokens
                     for t in 0..<decLength {
                         idPointer[row * decLength + t] = Int32(t == 0 ? pad : (t - 1 < tokens.count ? tokens[t - 1] : pad))
                     }
@@ -439,13 +511,14 @@ actor OfflineTranslator {
                 guard let logits = result.featureValue(for: "logits")?.multiArrayValue else { throw TranslatorError.badOutput }
                 let vocabSize = logits.shape.last?.intValue ?? logits.count / batch
                 for (row, beam) in chunk.enumerated() {
-                    for (token, logProb) in topLogProbs(logits, row: row, vocabSize: vocabSize, k: 2 * width) {
+                    for (token, logProb) in topLogProbs(logits, row: row, vocabSize: vocabSize, k: 2 * width)
+                    where forced.isEmpty || step > forced.count || token != eos {
                         expansions.append(Beam(tokens: beam.tokens + [token], logProb: beam.logProb + logProb))
                     }
                 }
                 offset += batch
             }
-            done = select(expansions, width: width, step: step, beams: &beams, finished: &finished)
+            done = select(expansions, width: width, step: step - forced.count, beams: &beams, finished: &finished)
             if done { break }
         }
         if !done { finished += beams }

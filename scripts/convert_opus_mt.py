@@ -220,6 +220,10 @@ def beam_search(run_step, src, width=BEAM, max_steps=DEC_LEN - 1, prefix=()):
         expansions = []
         for r, (toks, lp, _) in enumerate(beams):
             for j in range(TOP_K if width > 1 else 1):
+                # Po vynuceném začátku nesmí překlad hned skončit (jako min_new_tokens=1),
+                # jinak model bere předchozí repliku za celý překlad a vrátí prázdný text.
+                if P and t == P and int(indices[r, j]) == EOS:
+                    continue
                 expansions.append((toks + [int(indices[r, j])], lp + float(values[r, j]), r))
         expansions.sort(key=lambda e: -e[1])
         survivors = []
@@ -302,7 +306,7 @@ for src in beam_sources[:2]:
     n_new = 20 if SELFTEST else DEC_LEN - 1 - len(forced)
     ref = model.generate(input_ids=ids.long(), attention_mask=msk.long(), decoder_input_ids=torch.tensor([[PAD] + forced]),
                          num_beams=BEAM, length_penalty=1.0, early_stopping=False, max_new_tokens=n_new,
-                         do_sample=False, bad_words_ids=[[PAD]])
+                         min_new_tokens=1, do_sample=False, bad_words_ids=[[PAD]])
     ref_tokens = [t for t in ref[0].tolist()[1 + len(forced):] if t != EOS and t != PAD]
     mine = beam_search(torch_runner(src), src, max_steps=n_new, prefix=forced)[0][0]
     ok = mine == ref_tokens or (len(mine) == n_new and mine[:-1] == ref_tokens[: n_new - 1])
@@ -481,7 +485,10 @@ context_pairs = [("Hector, Paris, young princes, come.", "Drink with me."),
                  ("Mom, Dad, sit down, please.", "I have something to tell you."),
                  ("Excuse me, sir, is this your car?", "You can't park here."),
                  ("Mary was there, too.", "She was tired."),
-                 ("I'm sorry, Your Majesty.", "Will you forgive me?")]
+                 ("I'm sorry, Your Majesty.", "Will you forgive me?"),
+                 ("Boys, it's time.", "Get your weapons."),
+                 ("Anna, come here.", "Are you ready?"),
+                 ("The doctor said she's fine.", "She can go home tomorrow.")]
 
 
 def with_context(run_factory, prev, cur, lang="cs"):
@@ -498,7 +505,7 @@ for prev, cur in context_pairs:
     src = encode(prev + " " + cur)
     ids, msk = encode_torch(src)
     ref = model.generate(input_ids=ids.long(), attention_mask=msk.long(),
-                         decoder_input_ids=torch.tensor([[PAD] + prev_best]), num_beams=BEAM,
+                         decoder_input_ids=torch.tensor([[PAD] + prev_best]), num_beams=BEAM, min_new_tokens=1,
                          max_new_tokens=DEC_LEN - 1 - len(prev_best), bad_words_ids=[[PAD]])
     ref_tail = [t for t in ref[0].tolist()[1 + len(prev_best):] if t not in (EOS, PAD)]
     print("EN:", prev, "|", cur)

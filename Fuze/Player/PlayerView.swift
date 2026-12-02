@@ -94,7 +94,9 @@ struct PlayerView: View {
             if player.translating, let target = PlaybackPreferences.translateTarget {
                 let engine = PlaybackPreferences.translateEngine
                 let store = OfflineModelStore.shared
-                let model = engine == .offline ? "\(store.installedVariant?.rawValue ?? "")v\(store.installedVersion)" : ""
+                // Překlady s kontextem a bez něj se liší, ukládají se zvlášť.
+                let model = engine == .offline
+                    ? "\(store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")" : ""
                 let key = TranslationCache.key(video: context.key + model, engine: engine, target: target)
                 translationKey = key
                 translated.merge(TranslationCache.load(key)) { current, _ in current }
