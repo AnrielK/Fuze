@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreML
 import Foundation
 import Libavcodec
@@ -5,6 +6,7 @@ import Libavformat
 import Libavutil
 import Libswresample
 import Observation
+import SoundAnalysis
 
 /// Rozpoznání, jestli titulek říká muž, nebo žena: zvuk úseku titulku (FFmpeg, 16 kHz mono)
 /// a model JaesungHuh/voice-gender-classifier (ECAPA-TDNN, MIT) v Core ML.
@@ -129,10 +131,48 @@ final class VoiceAnalyzer: @unchecked Sendable {
         guard to - from >= 0.6, let samples = await reader.samples(from: from, to: to) else { return nil }
         // Ticho nebo skoro ticho: nic k rozpoznání.
         let energy = samples.reduce(0) { $0 + $1 * $1 } / Float(max(samples.count, 1))
-        guard energy > 1e-5,
+        // Hudbu a hluk by model hlasu s jistotou označil za muže; nejdřív se ověří, že jde o řeč.
+        guard energy > 1e-5, SpeechDetector.isSpeech(samples),
               let result = await VoiceClassifier.shared.classify(samples),
               result.confidence >= Self.minimumConfidence else { return nil }
         return result.gender
+    }
+}
+
+/// Je v úseku řeč? Vestavěný klasifikátor zvuků v iOS (SoundAnalysis) rozezná řeč od hudby a hluku.
+enum SpeechDetector {
+    private final class Observer: NSObject, SNResultsObserving {
+        var speech: Double = 0
+        var analyzed = false
+        func request(_ request: SNRequest, didProduce result: SNResult) {
+            guard let result = result as? SNClassificationResult else { return }
+            analyzed = true
+            speech = max(speech, result.classification(forIdentifier: "speech")?.confidence ?? 0)
+        }
+    }
+
+    static func isSpeech(_ samples: [Float], sampleRate: Double = 16_000) -> Bool {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
+              let channel = buffer.floatChannelData?[0],
+              let request = try? SNClassifySoundRequest(classifierIdentifier: .version1) else { return true }
+        buffer.frameLength = AVAudioFrameCount(samples.count)
+        samples.withUnsafeBufferPointer { channel.update(from: $0.baseAddress!, count: samples.count) }
+        // Okno nejvýš tak dlouhé jako úsek (klasifikátor má spodní mez okna).
+        let seconds = Double(samples.count) / sampleRate
+        let constraint = request.windowDurationConstraint
+        if case .durationRange(let range) = constraint {
+            let wanted = min(max(1.0, range.start.seconds), seconds)
+            guard wanted >= range.start.seconds else { return true }
+            request.windowDuration = CMTime(seconds: wanted, preferredTimescale: 48_000)
+        }
+        let observer = Observer()
+        let analyzer = SNAudioStreamAnalyzer(format: format)
+        guard (try? analyzer.add(request, withObserver: observer)) != nil else { return true }
+        analyzer.analyze(buffer, atAudioFramePosition: 0)
+        analyzer.completeAnalysis()
+        // Bez výsledku (moc krátký úsek) se rozhodne model hlasu sám.
+        return !observer.analyzed || observer.speech >= 0.5
     }
 }
 
