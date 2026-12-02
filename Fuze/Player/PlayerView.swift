@@ -67,14 +67,16 @@ struct PlayerView: View {
         .persistentSystemOverlays(visible ? .automatic : .hidden)
         // Překlad titulků na zařízení (Apple Translation); jazyk titulků se pozná sám.
         .translationTask(translation) { session in
-            await translateLoop { try await session.translate($0).targetText }
+            await translateLoop { text, _ in try await session.translate(text).targetText }
         }
         // Online překlad (Google nebo DeepL), řádek po řádku.
         .task {
             guard player.translating, PlaybackPreferences.translateEngine != .onDevice,
                   let target = PlaybackPreferences.translateTarget else { return }
             let engine = PlaybackPreferences.translateEngine
-            await translateLoop { try await OnlineTranslator.translate($0, to: target, engine: engine) }
+            await translateLoop { text, context in
+                try await OnlineTranslator.translate(text, to: target, engine: engine, context: context)
+            }
         }
         .task {
             if player.translating, PlaybackPreferences.translateEngine == .onDevice,
@@ -156,7 +158,10 @@ struct PlayerView: View {
 
     /// Překládá nadcházející řádky. Věta rozdělená do více titulků se přeloží vcelku
     /// a překlad se pak rozdělí zpátky na jednotlivé titulky.
-    private func translateLoop(_ translate: (String) async throws -> String) async {
+    /// Předchozí repliky se posílají jako kontext (DeepL, Google), aby překlad držel rod a tykání/vykání.
+    private func translateLoop(_ translate: (String, [String]) async throws -> String) async {
+        var history: [String] = []
+        var lastEnd = -Double.infinity
         while !Task.isCancelled {
             guard let group = SubtitleGrouping.nextGroup(player.subtitleLines, time: player.time,
                                                        isDone: { translated[$0] != nil }) else {
@@ -165,8 +170,12 @@ struct PlayerView: View {
             }
             let sources = group.map { SubtitleGrouping.flatten($0.text) }
             let joined = sources.joined(separator: " ")
+            // Po delší pauze (střih, přeskok) začíná nová scéna a starý kontext by mátl.
+            if group[0].start - lastEnd > 20 || group[0].start < lastEnd - 1 { history.removeAll() }
             // Když překlad selže, zůstane původní text a znovu se nezkouší.
-            let result = (try? await translate(joined)) ?? joined
+            let result = (try? await translate(joined, history)) ?? joined
+            history = Array((history + [joined]).suffix(3))
+            lastEnd = group.last?.end ?? lastEnd
             let parts = SubtitleGrouping.split(result, like: sources)
             for (line, part) in zip(group, parts) where translated[line.text] == nil {
                 translated[line.text] = part

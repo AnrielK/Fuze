@@ -210,13 +210,26 @@ enum OnlineTranslator {
         Keychain.read(deeplKeychainKey).flatMap { String(data: $0, encoding: .utf8) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    /// `context` jsou předchozí repliky; ovlivní překlad, ale nepřekládají se (vrací se jen `text`).
     static func translate(_ text: String, to target: String,
-                          engine: PlaybackPreferences.TranslationEngine) async throws -> String {
+                          engine: PlaybackPreferences.TranslationEngine, context: [String] = []) async throws -> String {
         switch engine {
-        case .deepl: try await deepl(text, to: target)
+        case .deepl: try await deepl(text, to: target, context: context)
         case .offline: try await OfflineTranslator.shared.translate(text)
-        default: try await google(text, to: target)
+        default: try await googleWithContext(text, to: target, context: context)
         }
+    }
+
+    /// Google nemá parametr pro kontext: předchozí repliky se pošlou na samostatných řádcích
+    /// a z překladu se vezme poslední řádek. Když počet řádků nesedí, přeloží se replika sama.
+    private static func googleWithContext(_ text: String, to target: String, context: [String]) async throws -> String {
+        let previous = context.suffix(2).map { $0.replacingOccurrences(of: "\n", with: " ") }
+        guard !previous.isEmpty else { return try await google(text, to: target) }
+        let source = (previous + [text.replacingOccurrences(of: "\n", with: " ")]).joined(separator: "\n")
+        let result = try await google(source, to: target)
+        let lines = result.split(separator: "\n", omittingEmptySubsequences: true)
+        guard lines.count == previous.count + 1, let last = lines.last else { return try await google(text, to: target) }
+        return last.trimmingCharacters(in: .whitespaces)
     }
 
     /// Veřejné rozhraní webového Překladače Google (bez klíče, neoficiální).
@@ -238,7 +251,7 @@ enum OnlineTranslator {
         return result
     }
 
-    private static func deepl(_ text: String, to target: String) async throws -> String {
+    private static func deepl(_ text: String, to target: String, context: [String]) async throws -> String {
         guard let key = deeplKey else { throw URLError(.userAuthenticationRequired) }
         // Klíče bezplatného účtu končí na „:fx“ a mají vlastní adresu.
         let host = key.hasSuffix(":fx") ? "api-free.deepl.com" : "api.deepl.com"
@@ -246,9 +259,10 @@ enum OnlineTranslator {
         request.httpMethod = "POST"
         request.setValue("DeepL-Auth-Key \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "text": [text], "target_lang": target.uppercased(), "preserve_formatting": true,
-        ])
+        var body: [String: Any] = ["text": [text], "target_lang": target.uppercased(), "preserve_formatting": true]
+        // DeepL umí kontext, který se nepřekládá ani nepočítá do limitu znaků.
+        if !context.isEmpty { body["context"] = context.joined(separator: "\n") }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: request)
         struct Reply: Decodable {
             struct Item: Decodable { let text: String }
