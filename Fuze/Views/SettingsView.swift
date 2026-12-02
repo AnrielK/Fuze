@@ -139,6 +139,9 @@ struct AccountsView: View {
                 NavigationLink { MetadataSettingsView() } label: {
                     LabeledContent("TMDB", value: tmdb.credential.isEmpty ? "Nepřipojeno" : "Připojeno")
                 }
+                NavigationLink { DeepLSettingsView() } label: {
+                    LabeledContent("DeepL", value: OnlineTranslator.deeplKey == nil ? "Nepřipojeno" : "Připojeno")
+                }
             } footer: {
                 Text("Správa připojených účtů a API služeb.")
             }
@@ -258,7 +261,7 @@ struct PlayerSettingsView: View {
     @AppStorage(P.translateKey) private var translate = false
     @AppStorage(P.translateTargetKey) private var translateTarget = ""
     @AppStorage(P.translateEngineKey) private var translateEngine = P.TranslationEngine.google.rawValue
-    @State private var deeplKey = OnlineTranslator.deeplKey ?? ""
+    @State private var deeplConnected = OnlineTranslator.deeplKey != nil
 
     var body: some View {
         Form {
@@ -311,18 +314,9 @@ struct PlayerSettingsView: View {
                     LabeledContent("Překladač", value: P.TranslationEngine(rawValue: translateEngine)?.name ?? "")
                 }
                 if translateEngine == P.TranslationEngine.deepl.rawValue {
-                    DeepLUsageRow(key: deeplKey)
-                    SecureField("DeepL API klíč", text: $deeplKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .onChange(of: deeplKey) {
-                            let trimmed = deeplKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if trimmed.isEmpty {
-                                Keychain.delete(OnlineTranslator.deeplKeychainKey)
-                            } else {
-                                _ = Keychain.write(Data(trimmed.utf8), for: OnlineTranslator.deeplKeychainKey)
-                            }
-                        }
+                    NavigationLink { DeepLSettingsView() } label: {
+                        LabeledContent("Účet DeepL", value: deeplConnected ? "Připojeno" : "Nepřipojeno")
+                    }
                 }
                 if translateEngine == P.TranslationEngine.offline.rawValue {
                     OfflineModelRow()
@@ -347,8 +341,6 @@ struct PlayerSettingsView: View {
                 } label: {
                     LabeledContent("Vyrovnávací paměť", value: Self.size(bufferMB))
                 }
-                LabeledContent("Obraz v obraze",
-                               value: PiPController.isSupported ? "Tlačítko v přehrávači" : "Nepodporováno")
             } header: {
                 Text("Obraz")
             } footer: {
@@ -359,19 +351,20 @@ struct PlayerSettingsView: View {
             }
         }
         .navigationTitle("Přehrávač")
+        .onAppear { deeplConnected = OnlineTranslator.deeplKey != nil }
     }
 
     private var translationFooter: String {
-        let common = "Titulky se překládají průběžně řádek po řádku, jazyk titulků se pozná sám. Funguje u textových titulků (SRT, ASS), ne u obrázkových (PGS)."
+        let common = "Titulky se čtou s 8s předstihem a překládají dopředu, takže se rovnou ukazují přeložené. Věta rozdělená do více titulků se přeloží vcelku a pak se zase rozdělí. Jazyk titulků se pozná sám. Funguje u textových titulků (SRT, ASS), ne u obrázkových (PGS). Po spuštění nebo přeskočení chybí prvních pár sekund titulků."
         switch P.TranslationEngine(rawValue: translateEngine) ?? .google {
         case .google:
-            return common + " Google nepotřebuje klíč, text titulků se posílá na servery Googlu. Jde o neoficiální rozhraní, které může přestat fungovat."
+            return common + "\n\nGoogle nepotřebuje klíč. Spolu s replikou se posílají dvě předchozí jako kontext. Text titulků jde na servery Googlu a jde o neoficiální rozhraní, které může přestat fungovat."
         case .deepl:
-            return common + " DeepL překládá kvalitněji. Klíč zdarma (500 000 znaků měsíčně) získáš na deepl.com/pro-api, uloží se do Keychainu."
+            return common + "\n\nDeepL překládá nejlépe. Předchozí repliky se posílají jako kontext (nepočítá se do limitu), takže lépe drží rod a tykání/vykání. Bezplatný klíč stačí na 500 000 znaků měsíčně, zhruba 6–10 filmů."
         case .offline:
-            return common + " Offline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Umí jen angličtinu → češtinu, takže zapni anglické titulky. Kvalita je slabší než u DeepL."
+            return common + "\n\nOffline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Umí jen angličtinu → češtinu, takže zapni anglické titulky. Z několika variant překladu vybírá tu, která ve scéně drží stejné tykání nebo vykání. Kvalita je slabší než u DeepL."
         case .onDevice:
-            return common + " Překlad v zařízení nic neposílá na internet, ale překladač v iOS zatím neumí češtinu ani slovenštinu. Jazykové balíčky stáhneš v Nastavení → Aplikace → Překladač."
+            return common + "\n\nPřeklad v zařízení nic neposílá na internet, ale překladač v iOS zatím neumí češtinu ani slovenštinu. Jazykové balíčky stáhneš v Nastavení → Aplikace → Překladač."
         }
     }
 
@@ -795,31 +788,87 @@ private struct OfflineModelRow: View {
     }
 }
 
-/// Ověření klíče DeepL a spotřeba znaků za měsíc.
-private struct DeepLUsageRow: View {
-    let key: String
+/// Účet DeepL: ověření klíče, uložení do Keychainu a spotřeba znaků.
+struct DeepLSettingsView: View {
+    @State private var connected = OnlineTranslator.deeplKey != nil
+    @State private var input = ""
     @State private var usage: (used: Int, limit: Int)?
-    @State private var error: String?
+    @State private var loading = false
+    @State private var message: String?
 
     var body: some View {
-        Group {
-            if let usage {
-                LabeledContent("Využito tento měsíc") {
-                    Text("\(usage.used.formatted()) z \(usage.limit.formatted()) znaků")
+        Form {
+            Section {
+                LabeledContent("Stav", value: connected ? "Připojeno" : "Nepřipojeno")
+                if connected {
+                    LabeledContent("Využito tento měsíc") {
+                        if let usage {
+                            Text("\(usage.used.formatted()) z \(usage.limit.formatted())")
+                        } else if loading {
+                            ProgressView()
+                        } else {
+                            Text("–")
+                        }
+                    }
+                    if let usage {
+                        ProgressView(value: Double(usage.used), total: Double(max(usage.limit, 1)))
+                    }
+                    Button("Obnovit", systemImage: "arrow.clockwise") { Task { await refresh() } }
+                        .disabled(loading)
+                    Button("Odebrat klíč", role: .destructive) {
+                        Keychain.delete(OnlineTranslator.deeplKeychainKey)
+                        connected = false
+                        usage = nil
+                        message = nil
+                    }
+                } else {
+                    SecureField("API klíč DeepL", text: $input)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button(loading ? "Ověřuji…" : "Ověřit a uložit") { Task { await save() } }
+                        .disabled(loading || input.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                ProgressView(value: Double(usage.used), total: Double(max(usage.limit, 1)))
-            } else if let error {
-                Text(error).font(.caption).foregroundStyle(.red)
-            } else if !key.isEmpty {
-                LabeledContent("Využito tento měsíc") { ProgressView() }
+                if let message { Text(message).font(.caption).foregroundStyle(.red) }
+            } footer: {
+                Text("Klíč se před uložením ověří u DeepL a uloží se do Keychainu. Bezplatný účet má 500 000 znaků měsíčně, předchozí repliky posílané jako kontext se nepočítají.")
+            }
+            Section {
+                Link("Získat klíč zdarma na deepl.com", destination: URL(string: "https://www.deepl.com/pro-api")!)
+                    .foregroundStyle(.primary)
+            } footer: {
+                Text("Po registraci najdeš klíč v účtu v sekci API Keys. Klíč bezplatného účtu končí na „:fx“.")
             }
         }
-        .task(id: key) {
-            usage = nil
-            error = nil
-            guard !key.isEmpty else { return }
-            try? await Task.sleep(for: .milliseconds(600))
-            do { usage = try await OnlineTranslator.deeplUsage() } catch { self.error = error.localizedDescription }
+        .navigationTitle("DeepL")
+        .task { if connected { await refresh() } }
+    }
+
+    private func save() async {
+        let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        loading = true
+        defer { loading = false }
+        do {
+            usage = try await OnlineTranslator.deeplUsage(key: key)
+            guard Keychain.write(Data(key.utf8), for: OnlineTranslator.deeplKeychainKey) else {
+                message = "Klíč funguje, ale nepodařilo se ho uložit do Keychainu."
+                return
+            }
+            input = ""
+            message = nil
+            connected = true
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    private func refresh() async {
+        loading = true
+        defer { loading = false }
+        do {
+            usage = try await OnlineTranslator.deeplUsage()
+            message = nil
+        } catch {
+            message = error.localizedDescription
         }
     }
 }

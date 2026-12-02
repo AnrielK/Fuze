@@ -252,11 +252,12 @@ enum OnlineTranslator {
     }
 
     /// Spotřeba znaků z účtu DeepL (ověří i klíč).
-    static func deeplUsage() async throws -> (used: Int, limit: Int) {
-        guard let key = deeplKey else { throw URLError(.userAuthenticationRequired) }
+    static func deeplUsage(key candidate: String? = nil) async throws -> (used: Int, limit: Int) {
+        guard let key = candidate ?? deeplKey else { throw URLError(.userAuthenticationRequired) }
         let host = key.hasSuffix(":fx") ? "api-free.deepl.com" : "api.deepl.com"
         var request = URLRequest(url: URL(string: "https://\(host)/v2/usage")!, timeoutInterval: 10)
         request.setValue("DeepL-Auth-Key \(key)", forHTTPHeaderField: "Authorization")
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
