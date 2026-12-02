@@ -588,8 +588,9 @@ for prime, prev, cur in [("I am a woman.", "Helen, come with me.", "I'm ready.")
 print("--- Skloňování jmen ---")
 frames = ["{} is here.", "I haven't seen {}.", "I gave the sword to {}.", "{}, wait for me!",
           "We talked about {}.", "I went there with {}.", "This is {}'s house.", "Without {} we are lost."]
-for name in ["Tom", "Achilles", "Agamemnon", "Hector", "Paris", "Odysseus", "Anna", "Helen", "Briseis",
-             "Andromache", "Jack", "Mike", "Harry", "Bruno", "Kate", "Rachel", "Julia"]:
+# Zástupná jména pro skloňování (aplikace podle jejich tvaru pozná pád skutečného jména).
+frames += ["{} was tired.", "{} came alone.", "Tell {} I'm sorry."]
+for name in ["Boris", "Igor", "Oleg", "Anna", "Nina", "Dana"]:
     row = []
     for frame in frames:
         src = encode(frame.format(name))
