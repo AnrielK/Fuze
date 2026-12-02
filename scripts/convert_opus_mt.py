@@ -496,7 +496,8 @@ context_pairs = [("Hector, Paris, young princes, come.", "Drink with me."),
                  ("Helen, come with me.", "Oh."),
                  ("I love you.", "No."),
                  ("Paris!", "..."),
-                 ("Where is he?", "Hmm.")]
+                 ("Where is he?", "Hmm."),
+                 ("Will you come with me?", "Yes.")]
 
 
 def with_context(run_factory, prev, cur, lang="cs"):
@@ -535,6 +536,26 @@ for prime in primes:
     for cur in primed:
         _, alone, ctx = with_context(torch_runner, prime, cur)
         print(f"  [{prime}] {cur} -> {decode(ctx[0][0])}   (bez: {decode(alone)})")
+
+# Nápověda + předchozí replika najednou (jako ve Swiftu: zdroj = nápověda + předchozí + aktuální).
+def with_prime(run_factory, prime, prev, cur, lang="cs"):
+    def best(text, forced=()):
+        src = encode(text, lang)
+        return beam_search(run_factory(src), src, prefix=list(forced), block_repeats=True,
+                           max_steps=3 * len(encode(text.split(". ")[-1], lang)) + 8)[0][0]
+    prime_tokens = best(prime)
+    prev_tokens = best(prime + " " + prev, prime_tokens)
+    return decode(best(prime + " " + prev + " " + cur, prime_tokens + prev_tokens))
+
+
+print("--- Nápověda + předchozí replika ---")
+for prime, prev, cur in [("I am a woman.", "Helen, come with me.", "I'm ready."),
+                         ("I am a woman.", "Where were you?", "I came alone, I swear."),
+                         ("I am a man.", "Where were you?", "I came alone, I swear."),
+                         ("You are a woman.", "I'm a soldier.", "Are you ready to go?"),
+                         ("I am a woman. You are a man.", "Sit down.", "I was so worried about you."),
+                         ("I am a man. You are a woman.", "Sit down.", "I was so worried about you.")]:
+    print(f"  [{prime}] {prev} | {cur} -> {with_prime(torch_runner, prime, prev, cur)}")
 
 # --- Kontrola 4 (macOS): totéž přes Core ML ---
 if sys.platform == "darwin":
