@@ -31,6 +31,8 @@ struct PlayerView: View {
     @State private var reportedTranslationError = false
     /// Postavy a jejich rod z TMDB (nápověda rodu pro offline překlad).
     @State private var cast = CastGenders()
+    /// Rozpoznání hlasu (muž, nebo žena) v úsecích titulků, je-li zapnuté.
+    @State private var voice: VoiceAnalyzer?
 
     var body: some View {
         ZStack {
@@ -105,6 +107,10 @@ struct PlayerView: View {
                 let key = TranslationCache.key(video: context.key + model, engine: engine, target: target)
                 translationKey = key
                 translated.merge(TranslationCache.load(key)) { current, _ in current }
+            }
+            if player.translating, PlaybackPreferences.translateEngine == .offline, OfflineTranslator.usesGenderHints,
+               VoiceGenderSettings.isEnabled, VoiceModelStore.isInstalledOnDisk {
+                voice = VoiceAnalyzer(url: playback.url, headers: playback.headers)
             }
             if player.translating, PlaybackPreferences.translateEngine == .onDevice,
                let target = PlaybackPreferences.translateTarget {
@@ -211,7 +217,8 @@ struct PlayerView: View {
             let context = history
             var newScene = history.isEmpty
             speakers.cast = cast
-            let hint = speakers.hint(for: group)
+            let heard = await voice?.gender(from: group[0].start, to: group[group.count - 1].end)
+            let hint = speakers.hint(for: group, voice: heard)
             let results = await SubtitleGrouping.translate(group) { text in
                 defer { newScene = false }
                 return try await translate(text, context, newScene, hint)
@@ -250,9 +257,16 @@ struct PlayerView: View {
             pretranslation = (pretranslationKeys.filter { translated[$0] != nil }.count, total)
             guard let group = SubtitleGrouping.nextGroup(cues, time: player.time, isDone: { translated[$0] != nil },
                                                          complete: true, from: player.time - 1) else { break }
+            // S rozpoznáním hlasu jen pár minut dopředu: zvuk se čte ze zdroje a daleko dopředu
+            // by se stahovalo zbytečně (a po přeskoku by se zahodilo).
+            if voice != nil, group[0].start > player.time + 240 {
+                try? await Task.sleep(for: .seconds(2))
+                continue
+            }
             var newScene = group[0].start - lastEnd > 20 || group[0].start < lastEnd - 1
             if newScene { speakers.reset() }
-            let hint = speakers.hint(for: group)
+            let heard = await voice?.gender(from: group[0].start, to: group[group.count - 1].end)
+            let hint = speakers.hint(for: group, voice: heard)
             let results = await SubtitleGrouping.translate(group) { text in
                 defer { newScene = false }
                 return try await OfflineTranslator.shared.translate(text, to: target, scene: "file",

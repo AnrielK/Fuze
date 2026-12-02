@@ -1,0 +1,263 @@
+import CoreML
+import Foundation
+import Libavcodec
+import Libavformat
+import Libavutil
+import Libswresample
+import Observation
+
+/// Rozpoznání, jestli titulek říká muž, nebo žena: zvuk úseku titulku (FFmpeg, 16 kHz mono)
+/// a model JaesungHuh/voice-gender-classifier (ECAPA-TDNN, MIT) v Core ML.
+/// Zvuk se čte druhým spojením ze stejného zdroje, jen úseky s titulky; u streamu to znamená
+/// víc stažených dat, proto je to v Nastavení zvlášť a ve výchozím stavu vypnuté.
+enum VoiceGenderSettings {
+    static let key = "offlineVoiceGender"
+    static var isEnabled: Bool { UserDefaults.standard.bool(forKey: key) }
+}
+
+// MARK: Model
+
+@MainActor
+@Observable
+final class VoiceModelStore {
+    static let shared = VoiceModelStore()
+    static let url = URL(string: "https://github.com/AnrielK/Fuze/releases/download/voice-gender-v1/model.tar")!
+
+    nonisolated static var directory: URL {
+        OfflineModelStore.modelsDirectory.appending(path: "voice-gender", directoryHint: .isDirectory)
+    }
+    nonisolated static var modelURL: URL { directory.appending(path: "VoiceGender.mlmodelc") }
+    nonisolated static var isInstalledOnDisk: Bool { FileManager.default.fileExists(atPath: modelURL.path) }
+
+    private(set) var isInstalled = VoiceModelStore.isInstalledOnDisk
+    private(set) var progress: Double? = nil
+    var error: String? = nil
+
+    func download() async {
+        guard progress == nil else { return }
+        progress = 0
+        error = nil
+        defer { progress = nil }
+        do {
+            let (file, response) = try await URLSession.shared.download(from: Self.url)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                throw NSError(domain: "Fuze", code: 4, userInfo: [NSLocalizedDescriptionKey:
+                    "Model pro rozpoznání hlasu zatím není ke stažení."])
+            }
+            defer { try? FileManager.default.removeItem(at: file) }
+            progress = 0.8
+            // Kontrolní součet vedle archivu.
+            let checksumURL = Self.url.appendingPathExtension("sha256")
+            if let reply = try? await URLSession.shared.data(from: checksumURL),
+               (reply.1 as? HTTPURLResponse)?.statusCode == 200,
+               let expected = String(data: reply.0, encoding: .utf8)?.split(whereSeparator: \.isWhitespace).first?.lowercased(),
+               expected.count == 64 {
+                let actual = try await Task.detached { try OfflineModelStore.sha256(of: file) }.value
+                guard actual == expected else {
+                    throw NSError(domain: "Fuze", code: 5, userInfo: [NSLocalizedDescriptionKey:
+                        "Stažený model je poškozený (nesouhlasí kontrolní součet)."])
+                }
+            }
+            try await Task.detached {
+                let manager = FileManager.default
+                let staging = OfflineModelStore.modelsDirectory.appending(path: "voice-gender.staging")
+                try? manager.removeItem(at: staging)
+                try TarReader.extract(file, to: staging)
+                try? manager.removeItem(at: Self.directory)
+                try manager.moveItem(at: staging, to: Self.directory)
+            }.value
+            await VoiceClassifier.shared.unload()
+            isInstalled = Self.isInstalledOnDisk
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func remove() async {
+        await VoiceClassifier.shared.unload()
+        try? FileManager.default.removeItem(at: Self.directory)
+        isInstalled = false
+    }
+}
+
+actor VoiceClassifier {
+    static let shared = VoiceClassifier()
+    private var model: MLModel?
+
+    func unload() { model = nil }
+
+    /// Rod a jistota (0,5–1) pro vzorky 16 kHz mono; nil, když model chybí nebo je úsek moc krátký.
+    func classify(_ samples: [Float]) async -> (gender: Gender, confidence: Double)? {
+        guard samples.count >= 8_000, VoiceModelStore.isInstalledOnDisk else { return nil }
+        do {
+            if model == nil {
+                let configuration = MLModelConfiguration()
+                configuration.computeUnits = .all
+                model = try MLModel(contentsOf: VoiceModelStore.modelURL, configuration: configuration)
+            }
+            guard let model else { return nil }
+            let clip = Array(samples.prefix(160_000))
+            let input = try MLMultiArray(shape: [1, NSNumber(value: clip.count)], dataType: .float32)
+            clip.withUnsafeBufferPointer { buffer in
+                input.dataPointer.copyMemory(from: buffer.baseAddress!, byteCount: buffer.count * MemoryLayout<Float>.size)
+            }
+            let output = try await model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["audio": input]))
+            guard let probabilities = output.featureValue(for: "probabilities")?.multiArrayValue else { return nil }
+            let male = MultiArray.value(probabilities, [0, 0])
+            let female = MultiArray.value(probabilities, [0, 1])
+            return female > male ? (.female, female) : (.male, male)
+        } catch {
+            return nil
+        }
+    }
+}
+
+/// Rozpoznání hlasu pro jedno přehrávání.
+final class VoiceAnalyzer: @unchecked Sendable {
+    private let reader: AudioSnippetReader
+    /// Pod touto jistotou se hlas nepoužije (hudba, víc lidí, šum).
+    static let minimumConfidence = 0.8
+
+    init(url: URL, headers: [String: String]) {
+        reader = AudioSnippetReader(url: url, headers: headers)
+    }
+
+    /// Rod mluvčího v úseku titulku (čas videa v sekundách).
+    func gender(from start: Double, to end: Double) async -> Gender? {
+        let from = max(0, start)
+        let to = min(end, from + 8)
+        guard to - from >= 0.6, let samples = await reader.samples(from: from, to: to) else { return nil }
+        // Ticho nebo skoro ticho: nic k rozpoznání.
+        let energy = samples.reduce(0) { $0 + $1 * $1 } / Float(max(samples.count, 1))
+        guard energy > 1e-5,
+              let result = await VoiceClassifier.shared.classify(samples),
+              result.confidence >= Self.minimumConfidence else { return nil }
+        return result.gender
+    }
+}
+
+// MARK: Zvuk
+
+/// Dekóduje zvuk vybraných úseků zdroje do 16 kHz mono (FFmpeg z MPVKit).
+final class AudioSnippetReader: @unchecked Sendable {
+    private let url: URL
+    private let headers: [String: String]
+    private let queue = DispatchQueue(label: "fuze.audio-snippets", qos: .utility)
+    private var format: UnsafeMutablePointer<AVFormatContext>?
+    private var codec: UnsafeMutablePointer<AVCodecContext>?
+    private var resampler: OpaquePointer?
+    private var streamIndex: Int32 = -1
+    private var failed = false
+
+    static let sampleRate: Int32 = 16_000
+    /// AVERROR_EOF a AVERROR(EAGAIN) jsou v C makra, Swift je nevidí.
+    private static let errorEOF: Int32 = -0x2046_4F45
+    private static let errorAgain: Int32 = -EAGAIN
+
+    init(url: URL, headers: [String: String]) {
+        self.url = url
+        self.headers = headers
+    }
+
+    deinit {
+        avcodec_free_context(&codec)
+        swr_free(&resampler)
+        avformat_close_input(&format)
+    }
+
+    func samples(from start: Double, to end: Double) async -> [Float]? {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: self.read(from: start, to: end)) }
+        }
+    }
+
+    private func open() -> Bool {
+        if resampler != nil { return true }
+        if failed { return false }
+        failed = true
+        var options: OpaquePointer?
+        let headerText = headers.filter { !($0.key + $0.value).contains(where: \.isNewline) }
+            .map { "\($0.key): \($0.value)\r\n" }.joined()
+        if !headerText.isEmpty { av_dict_set(&options, "headers", headerText, 0) }
+        av_dict_set(&options, "reconnect", "1", 0)
+        av_dict_set(&options, "rw_timeout", "15000000", 0)
+        defer { av_dict_free(&options) }
+        var context: UnsafeMutablePointer<AVFormatContext>?
+        let path = url.isFileURL ? url.path : url.absoluteString
+        guard avformat_open_input(&context, path, nil, &options) >= 0, let context else { return false }
+        format = context
+        guard avformat_find_stream_info(context, nil) >= 0 else { return false }
+        var decoder: UnsafePointer<AVCodec>?
+        let index = av_find_best_stream(context, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0)
+        guard index >= 0, let decoder else { return false }
+        streamIndex = index
+        // Ostatní stopy se nedekódují (u prokládaného souboru se ale stejně čtou).
+        for i in 0..<Int(context.pointee.nb_streams) where Int32(i) != index {
+            context.pointee.streams[i]?.pointee.discard = AVDISCARD_ALL
+        }
+        guard let stream = context.pointee.streams[Int(index)], let codec = avcodec_alloc_context3(decoder) else { return false }
+        self.codec = codec
+        guard avcodec_parameters_to_context(codec, stream.pointee.codecpar) >= 0,
+              avcodec_open2(codec, decoder, nil) >= 0 else { return false }
+        var mono = AVChannelLayout()
+        av_channel_layout_default(&mono, 1)
+        var swr: OpaquePointer?
+        guard swr_alloc_set_opts2(&swr, &mono, AV_SAMPLE_FMT_FLT, Self.sampleRate,
+                                  &codec.pointee.ch_layout, codec.pointee.sample_fmt, codec.pointee.sample_rate,
+                                  0, nil) >= 0, let swr, swr_init(swr) >= 0 else { return false }
+        resampler = swr
+        failed = false
+        return true
+    }
+
+    private func read(from start: Double, to end: Double) -> [Float]? {
+        guard open(), let format, let codec, let resampler,
+              let stream = format.pointee.streams[Int(streamIndex)] else { return nil }
+        let timeBase = av_q2d(stream.pointee.time_base)
+        guard timeBase > 0,
+              av_seek_frame(format, streamIndex, Int64(start / timeBase), AVSEEK_FLAG_BACKWARD) >= 0 else { return nil }
+        avcodec_flush_buffers(codec)
+        swr_init(resampler)
+        var packetPointer = av_packet_alloc()
+        var framePointer = av_frame_alloc()
+        defer {
+            av_packet_free(&packetPointer)
+            av_frame_free(&framePointer)
+        }
+        guard let packet = packetPointer, let frame = framePointer else { return nil }
+        var output: [Float] = []
+        var firstTime: Double?
+        let rate = Double(Self.sampleRate)
+        reading: while av_read_frame(format, packet) >= 0 {
+            defer { av_packet_unref(packet) }
+            guard packet.pointee.stream_index == streamIndex, avcodec_send_packet(codec, packet) >= 0 else { continue }
+            while true {
+                let status = avcodec_receive_frame(codec, frame)
+                if status == Self.errorAgain || status == Self.errorEOF || status < 0 { break }
+                defer { av_frame_unref(frame) }
+                let pts = frame.pointee.best_effort_timestamp
+                let time = pts == Int64.min ? (firstTime ?? start) : Double(pts) * timeBase
+                let duration = Double(frame.pointee.nb_samples) / Double(max(frame.pointee.sample_rate, 1))
+                if time + duration < start { continue }
+                if time > end { break reading }
+                if firstTime == nil { firstTime = time }
+                let capacity = swr_get_out_samples(resampler, frame.pointee.nb_samples)
+                guard capacity > 0, let data = frame.pointee.extended_data else { continue }
+                var buffer = [Float](repeating: 0, count: Int(capacity))
+                let converted = buffer.withUnsafeMutableBytes { raw -> Int32 in
+                    var out: UnsafeMutablePointer<UInt8>? = raw.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                    let input = UnsafeRawPointer(data).assumingMemoryBound(to: UnsafePointer<UInt8>?.self)
+                    return swr_convert(resampler, &out, capacity, input, frame.pointee.nb_samples)
+                }
+                if converted > 0 { output += buffer.prefix(Int(converted)) }
+                if Double(output.count) / rate > end - start + 1 { break reading }
+            }
+        }
+        guard let firstTime, !output.isEmpty else { return nil }
+        // Oříznutí na úsek titulku (rámce začínají před ním).
+        let skip = max(0, Int((start - firstTime) * rate))
+        let length = Int((end - start) * rate)
+        guard skip < output.count else { return nil }
+        return Array(output[skip..<min(output.count, skip + length)])
+    }
+}

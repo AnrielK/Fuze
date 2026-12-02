@@ -383,7 +383,7 @@ struct PlayerSettingsView: View {
         case .deepl:
             return common + "\n\nDeepL překládá nejlépe. Předchozí repliky se posílají jako kontext (nepočítá se do limitu), takže lépe drží rod a tykání/vykání. Jeden film má zhruba 50–80 tisíc znaků, limit bezplatného klíče najdeš v Účty → DeepL."
         case .offline:
-            return common + "\n\nOffline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Překládá z angličtiny, takže zapni anglické titulky: malý do češtiny, velký (tc-big) do češtiny i slovenštiny a výrazně kvalitněji, ale je pomalejší. Z několika variant překladu vybírá tu, která ve scéně drží stejné tykání nebo vykání. Když navazuje na předchozí repliku, vidí model i ji a lépe drží číslo, rod a oslovení („Hectore, Parisi, pojďte.“ → „Napijte se se mnou.“); překlad pak trvá asi o polovinu déle. Rod mluvčího a oslovených pozná z oslovení v replikách („Helen, …“, „…, sir“), z popisků pro neslyšící a z postav v TMDB (potřebuje klíč TMDB); pak píše „Přišla jsem sama“ místo „Přišel jsem sám“. Externí titulky (z addonu nebo WebDAV) přeloží celé dopředu od místa, kde zrovna jsi, takže nechybí ani po přeskočení. Kvalita je slabší než u DeepL."
+            return common + "\n\nOffline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Překládá z angličtiny, takže zapni anglické titulky: malý do češtiny, velký (tc-big) do češtiny i slovenštiny a výrazně kvalitněji, ale je pomalejší. Z několika variant překladu vybírá tu, která ve scéně drží stejné tykání nebo vykání. Když navazuje na předchozí repliku, vidí model i ji a lépe drží číslo, rod a oslovení („Hectore, Parisi, pojďte.“ → „Napijte se se mnou.“); překlad pak trvá asi o polovinu déle. Rod mluvčího a oslovených pozná z oslovení v replikách („Helen, …“, „…, sir“), z popisků pro neslyšící a z postav v TMDB (potřebuje klíč TMDB); pak píše „Přišla jsem sama“ místo „Přišel jsem sám“. Rozpoznání hlasu pozná muže a ženu ze zvuku titulku (model voice-gender-classifier, MIT); zvuk čte ze zdroje druhým spojením, takže u streamu stáhne víc dat. Externí titulky (z addonu nebo WebDAV) přeloží celé dopředu od místa, kde zrovna jsi, takže nechybí ani po přeskočení. Kvalita je slabší než u DeepL."
         case .onDevice:
             let status = switch appleStatus {
             case .installed: "Jazykový balíček pro tento jazyk je stažený."
@@ -776,6 +776,8 @@ private struct OfflineModelRow: View {
     @AppStorage(PlaybackPreferences.translateTargetKey) private var translateTarget = ""
     @AppStorage(OfflineTranslator.contextKey) private var usesContext = true
     @AppStorage(OfflineTranslator.genderKey) private var usesGenderHints = true
+    @AppStorage(VoiceGenderSettings.key) private var voiceGender = false
+    @State private var voiceStore = VoiceModelStore.shared
 
     var body: some View {
         Group {
@@ -806,6 +808,21 @@ private struct OfflineModelRow: View {
                     }
                     Toggle("Navazovat na předchozí repliku", isOn: $usesContext)
                     Toggle("Rod mluvčího a oslovených", isOn: $usesGenderHints)
+                    Toggle("Rozpoznávat hlas (muž, nebo žena)", isOn: $voiceGender)
+                        .disabled(!usesGenderHints)
+                        .onChange(of: voiceGender) {
+                            if voiceGender, !voiceStore.isInstalled { Task { await voiceStore.download() } }
+                        }
+                    if voiceGender {
+                        if voiceStore.progress != nil {
+                            LabeledContent("Stahuji model hlasu") { ProgressView() }
+                        } else if !voiceStore.isInstalled {
+                            Button("Stáhnout model hlasu (asi 31 MB)", systemImage: "arrow.down.circle") {
+                                Task { await voiceStore.download() }
+                            }
+                        }
+                        if let error = voiceStore.error { Text(error).font(.caption).foregroundStyle(.red) }
+                    }
                     NavigationLink("Rychlost překladu") { OfflineSpeedView() }
                     Button("Smazat model", role: .destructive) { Task { await store.remove() } }
                 } else {

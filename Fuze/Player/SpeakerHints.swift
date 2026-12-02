@@ -5,7 +5,8 @@ import Foundation
 /// „Přišla jsem sama“ místo „Přišel jsem sám“. Odkud se rod bere:
 /// 1. oslovení v replice („Helen, …“, „…, sir.“, „my lady“) a rod postav z TMDB,
 /// 2. kdo odpovídá: na oslovení obvykle reaguje oslovený (jen při rychlé odpovědi),
-/// 3. popisky mluvčího v titulcích pro neslyšící („HELEN:“, „WOMAN:“).
+/// 3. popisky mluvčího v titulcích pro neslyšící („HELEN:“, „WOMAN:“),
+/// 4. hlas v úseku titulku (VoiceAnalyzer), je-li zapnutý.
 enum Gender: String, Sendable, Hashable {
     case female, male
 }
@@ -100,7 +101,7 @@ struct SpeakerTracker {
     mutating func reset() { previous = nil }
 
     /// Nápověda pro skupinu titulků (jedna věta); zároveň si ji zapamatuje pro další repliku.
-    mutating func hint(for group: [SubtitleCue]) -> GenderHint {
+    mutating func hint(for group: [SubtitleCue], voice: Gender? = nil) -> GenderHint {
         guard let first = group.first, let last = group.last else { return GenderHint() }
         let text = SubtitleText.flatten(SubtitleText.normalize(group.map(\.text).joined(separator: "\n")))
         // Dialog dvou mluvčích v jednom titulku: kdo je kdo, se neví.
@@ -112,7 +113,8 @@ struct SpeakerTracker {
         let isReply = previous.map { first.start - $0.end <= Self.replyGap && first.start >= $0.end - 1 } ?? false
         let vocative = vocatives(in: text)
 
-        var speaker = label(in: text)
+        // Popisek je jistý, hlas skoro jistý, odpověď na oslovení jen odhad.
+        var speaker = label(in: text) ?? voice
         if speaker == nil, isReply, let previous, previous.addressee != nil,
            previous.addresseeName.map({ !vocative.names.contains($0) }) ?? true {
             // Na oslovení odpovídá oslovený.
