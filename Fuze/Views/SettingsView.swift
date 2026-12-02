@@ -769,6 +769,10 @@ private struct OfflineModelRow: View {
                                    value: "\(installed == .standard ? "Standardní" : "Přesnější"), \(ByteCountFormatter.string(fromByteCount: store.sizeOnDisk, countStyle: .file))")
                     if installed != variant {
                         Button("Stáhnout tuto velikost místo stažené", systemImage: "arrow.down.circle") { download() }
+                    } else if store.isOutdated {
+                        Button("Aktualizovat model (rychlejší a hlídá tykání/vykání)", systemImage: "arrow.down.circle") {
+                            download()
+                        }
                     }
                     Button("Smazat model", role: .destructive) { Task { await store.remove() } }
                 } else {

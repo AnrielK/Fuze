@@ -23,20 +23,30 @@ final class OfflineModelStore {
         }
 
         var url: URL {
-            let tag = self == .standard ? "opus-mt-en-cs-v1" : "opus-mt-en-cs-v1-fp16"
+            let tag = self == .standard ? "opus-mt-en-cs-v2" : "opus-mt-en-cs-v2-fp16"
             return URL(string: "https://github.com/AnrielK/Fuze/releases/download/\(tag)/model.tar")!
         }
     }
 
     private nonisolated static var variantFile: URL { directory.appending(path: "variant.txt") }
 
-    /// Která verze je stažená.
-    private(set) var installedVariant: Variant? = OfflineModelStore.readVariant()
+    /// Verze balíčku; 2 = dekodér zpracuje víc variant překladu naráz.
+    static let currentVersion = 2
 
-    private static func readVariant() -> Variant? {
-        guard FileManager.default.fileExists(atPath: directory.appending(path: "tokenizer.json").path) else { return nil }
-        let raw = (try? String(contentsOf: variantFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return raw.flatMap(Variant.init(rawValue:)) ?? .standard
+    /// Která verze je stažená.
+    private(set) var installedVariant: Variant? = OfflineModelStore.readVariant().variant
+    private(set) var installedVersion = OfflineModelStore.readVariant().version
+
+    /// Starší balíček funguje, ale výběr variant je s ním pomalejší.
+    var isOutdated: Bool { installedVariant != nil && installedVersion < Self.currentVersion }
+
+    private static func readVariant() -> (variant: Variant?, version: Int) {
+        guard FileManager.default.fileExists(atPath: directory.appending(path: "tokenizer.json").path) else { return (nil, 0) }
+        let raw = (try? String(contentsOf: variantFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let parts = raw.split(separator: "|")
+        let variant = parts.first.flatMap { Variant(rawValue: String($0)) } ?? .standard
+        let version = parts.count > 1 ? Int(parts[1]) ?? 1 : 1
+        return (variant, version)
     }
     nonisolated static var directory: URL {
         URL.applicationSupportDirectory.appending(path: "Models/opus-mt-en-cs", directoryHint: .isDirectory)
@@ -65,8 +75,9 @@ final class OfflineModelStore {
             try? FileManager.default.removeItem(at: target)
             try await Task.detached { try TarReader.extract(file, to: target) }.value
             try? FileManager.default.removeItem(at: file)
-            try? variant.rawValue.write(to: Self.variantFile, atomically: true, encoding: .utf8)
+            try? "\(variant.rawValue)|\(Self.currentVersion)".write(to: Self.variantFile, atomically: true, encoding: .utf8)
             installedVariant = variant
+            installedVersion = Self.currentVersion
             await OfflineTranslator.shared.unload()
         } catch {
             self.error = error.localizedDescription
@@ -217,10 +228,20 @@ actor OfflineTranslator {
         decoder = try MLModel(contentsOf: directory.appending(path: "Decoder.mlmodelc"), configuration: configuration)
     }
 
-    func translate(_ text: String) throws -> String {
+    /// Tykání (-1) nebo vykání (+1) v aktuální scéně; 0 = zatím nevíme.
+    private var sceneFormality = 0
+    private let beamWidth = 4
+
+    /// Přeloží repliku. Z několika variant (beam search) vybere tu, která drží v dané scéně
+    /// stejné oslovení (tykání/vykání) jako předchozí repliky.
+    func translate(_ text: String, newScene: Bool = false) throws -> String {
+        if newScene { sceneFormality = 0 }
         // Dva řádky titulků bývají jedna věta, překládají se spolu.
         let source = text.split(whereSeparator: \.isNewline).joined(separator: " ")
-        if let hit = cache[source] { return hit }
+        if let hit = cache[source] {
+            remember(Formality.of(hit))
+            return hit
+        }
         try load()
         guard let encoder, let decoder else { throw CocoaError(.fileNoSuchFile) }
 
@@ -236,42 +257,165 @@ actor OfflineTranslator {
         ]))
         guard let hidden = encoded.featureValue(for: "hidden")?.multiArrayValue else { throw CocoaError(.coderReadCorrupt) }
 
-        let decoderIDs = try MLMultiArray(shape: [1, NSNumber(value: decLength)], dataType: .int32)
-        for i in 0..<decLength { decoderIDs[i] = NSNumber(value: pad) }
-        let index = try MLMultiArray(shape: [1], dataType: .int32)
-        var output: [Int] = []
-        for step in 0..<(decLength - 1) {
-            index[0] = NSNumber(value: step)
-            let result = try decoder.prediction(from: MLDictionaryFeatureProvider(dictionary: [
-                "decoder_input_ids": decoderIDs, "encoder_hidden_states": hidden,
-                "encoder_attention_mask": mask, "index": index,
-            ]))
-            guard let logits = result.featureValue(for: "logits")?.multiArrayValue else { break }
-            let next = argmax(logits)
-            if next == eos { break }
-            output.append(next)
-            decoderIDs[step + 1] = NSNumber(value: next)
-        }
-        let translated = decode(output)
-        cache[source] = translated
-        return translated
+        let candidates = try beamSearch(decoder: decoder, hidden: hidden, mask: mask)
+        let texts = candidates.map { decode($0.tokens) }
+        let chosen = choose(texts, scores: candidates.map(\.score))
+        cache[source] = chosen
+        remember(Formality.of(chosen))
+        return chosen
     }
 
-    private func argmax(_ logits: MLMultiArray) -> Int {
-        let count = logits.count
-        var values = [Float](repeating: 0, count: count)
-        switch logits.dataType {
-        case .float32:
-            let pointer = logits.dataPointer.bindMemory(to: Float.self, capacity: count)
-            values = Array(UnsafeBufferPointer(start: pointer, count: count))
-        default:
-            for i in 0..<count { values[i] = logits[i].floatValue }
+    // MARK: Oslovení
+
+    private enum Formality {
+        static let formal: Set<String> = ["vy", "vás", "vám", "vámi", "váš", "vaše", "vašeho", "vašemu", "vaší",
+                                          "vaši", "vašich", "vašim", "vašimi", "vašem", "jste", "byste"]
+        static let informal: Set<String> = ["ty", "tě", "tebe", "tobě", "tebou", "tvůj", "tvoje", "tvá", "tvé",
+                                            "tvého", "tvému", "tvým", "tvými", "tvých", "tvou", "tvoji", "jsi", "bys"]
+
+        /// +1 vykání, -1 tykání, 0 nepoznáno.
+        static func of(_ text: String) -> Int {
+            let words = text.lowercased().split { !$0.isLetter }.map(String.init)
+            let f = words.filter(formal.contains).count
+            let i = words.filter(informal.contains).count
+            return f > i ? 1 : (i > f ? -1 : 0)
         }
-        if pad < count { values[pad] = -.infinity }
+    }
+
+    private func remember(_ formality: Int) {
+        guard formality != 0 else { return }
+        sceneFormality = max(-3, min(3, sceneFormality + formality))
+    }
+
+    /// Nejlepší varianta, která neodporuje oslovení ve scéně, pokud není o moc horší.
+    private func choose(_ texts: [String], scores: [Double]) -> String {
+        guard let best = texts.first else { return "" }
+        let wanted = sceneFormality > 0 ? 1 : (sceneFormality < 0 ? -1 : 0)
+        guard wanted != 0, Formality.of(best) == -wanted else { return best }
+        for (text, score) in zip(texts, scores).dropFirst() where scores[0] - score < 0.6 {
+            let formality = Formality.of(text)
+            if formality == wanted { return text }
+        }
+        return best
+    }
+
+    // MARK: Beam search
+
+    private struct Beam {
+        var tokens: [Int]
+        var logProb: Double
+        /// Skóre normalizované délkou (jako `length_penalty = 1` v transformers).
+        var score: Double { logProb / Double(max(tokens.count, 1)) }
+    }
+
+    /// Kolik paprsků zvládne dekodér naráz (starší model jen 1).
+    private var decoderBatch: Int {
+        let shape = decoder?.modelDescription.inputDescriptionsByName["decoder_input_ids"]?.multiArrayConstraint?.shape
+        return shape?.first?.intValue ?? 1
+    }
+
+    private func beamSearch(decoder: MLModel, hidden: MLMultiArray, mask: MLMultiArray) throws -> [Beam] {
+        let batch = decoderBatch
+        let width = beamWidth
+        let hiddenCount = hidden.count
+        // Výstup kodéru a maska se zopakují pro každý řádek dávky.
+        let tiledHidden = try MLMultiArray(shape: [NSNumber(value: batch), NSNumber(value: srcLength),
+                                                   NSNumber(value: hiddenCount / srcLength)], dataType: .float32)
+        let tiledMask = try MLMultiArray(shape: [NSNumber(value: batch), NSNumber(value: srcLength)], dataType: .int32)
+        let source = hidden.dataPointer.bindMemory(to: Float.self, capacity: hiddenCount)
+        let target = tiledHidden.dataPointer.bindMemory(to: Float.self, capacity: hiddenCount * batch)
+        for row in 0..<batch {
+            if hidden.dataType == .float32 {
+                (target + row * hiddenCount).update(from: source, count: hiddenCount)
+            } else {
+                for i in 0..<hiddenCount { target[row * hiddenCount + i] = hidden[i].floatValue }
+            }
+            for i in 0..<srcLength { tiledMask[row * srcLength + i] = mask[i] }
+        }
+        let decoderIDs = try MLMultiArray(shape: [NSNumber(value: batch), NSNumber(value: decLength)], dataType: .int32)
+        let index = try MLMultiArray(shape: [1], dataType: .int32)
+
+        var beams = [Beam(tokens: [], logProb: 0)]
+        var finished: [Beam] = []
+        for step in 0..<(decLength - 1) {
+            index[0] = NSNumber(value: step)
+            var expansions: [Beam] = []
+            // Paprsky se zpracují po dávkách podle velikosti dekodéru.
+            var offset = 0
+            while offset < beams.count {
+                let chunk = Array(beams[offset..<min(offset + batch, beams.count)])
+                for row in 0..<batch {
+                    let tokens = chunk[min(row, chunk.count - 1)].tokens
+                    for t in 0..<decLength {
+                        let value = t == 0 ? pad : (t - 1 < tokens.count ? tokens[t - 1] : pad)
+                        decoderIDs[row * decLength + t] = NSNumber(value: value)
+                    }
+                }
+                let result = try decoder.prediction(from: MLDictionaryFeatureProvider(dictionary: [
+                    "decoder_input_ids": decoderIDs, "encoder_hidden_states": tiledHidden,
+                    "encoder_attention_mask": tiledMask, "index": index,
+                ]))
+                guard let logits = result.featureValue(for: "logits")?.multiArrayValue else { break }
+                let vocabSize = logits.count / batch
+                for (row, beam) in chunk.enumerated() {
+                    for (token, logProb) in topLogProbs(logits, row: row, vocabSize: vocabSize, k: width) {
+                        expansions.append(Beam(tokens: beam.tokens + [token], logProb: beam.logProb + logProb))
+                    }
+                }
+                offset += batch
+            }
+            expansions.sort { $0.logProb > $1.logProb }
+            beams = []
+            for candidate in expansions {
+                if candidate.tokens.last == eos {
+                    finished.append(Beam(tokens: Array(candidate.tokens.dropLast()), logProb: candidate.logProb))
+                } else {
+                    beams.append(candidate)
+                }
+                if beams.count == width { break }
+            }
+            // Hotovo, když je dost dokončených variant a žádný otevřený paprsek už nemůže být lepší.
+            // Stejné pravidlo jako transformers (early_stopping = false).
+            if finished.count >= width {
+                let worstKept = finished.map(\.score).sorted(by: >)[width - 1]
+                let bestOpen = beams.first.map { $0.logProb / Double(step + 1) } ?? -.infinity
+                if bestOpen <= worstKept { break }
+            }
+            if beams.isEmpty { break }
+        }
+        if finished.isEmpty { finished = beams }
+        return finished.sorted { $0.score > $1.score }
+    }
+
+    /// `k` nejpravděpodobnějších tokenů v řádku (log-softmax), bez výplně.
+    private func topLogProbs(_ logits: MLMultiArray, row: Int, vocabSize: Int, k: Int) -> [(Int, Double)] {
+        var values = [Float](repeating: 0, count: vocabSize)
+        if logits.dataType == .float32 {
+            let pointer = logits.dataPointer.bindMemory(to: Float.self, capacity: logits.count) + row * vocabSize
+            values = Array(UnsafeBufferPointer(start: pointer, count: vocabSize))
+        } else {
+            for i in 0..<vocabSize { values[i] = logits[row * vocabSize + i].floatValue }
+        }
+        if pad < vocabSize { values[pad] = -.infinity }
         var maxValue: Float = 0
-        var maxIndex: vDSP_Length = 0
-        vDSP_maxvi(values, 1, &maxValue, &maxIndex, vDSP_Length(count))
-        return Int(maxIndex)
+        vDSP_maxv(values, 1, &maxValue, vDSP_Length(vocabSize))
+        var shifted = [Float](repeating: 0, count: vocabSize)
+        var negMax = -maxValue
+        vDSP_vsadd(values, 1, &negMax, &shifted, 1, vDSP_Length(vocabSize))
+        var count = Int32(vocabSize)
+        var exps = [Float](repeating: 0, count: vocabSize)
+        vvexpf(&exps, shifted, &count)
+        var sum: Float = 0
+        vDSP_sve(exps, 1, &sum, vDSP_Length(vocabSize))
+        let logSum = Double(maxValue) + log(Double(sum))
+        // Výběr k největších bez řazení celého slovníku.
+        var top: [(Int, Float)] = []
+        for (i, value) in values.enumerated() where value > (top.count < k ? -.infinity : top[k - 1].1) {
+            top.append((i, value))
+            top.sort { $0.1 > $1.1 }
+            if top.count > k { top.removeLast() }
+        }
+        return top.map { ($0.0, Double($0.1) - logSum) }
     }
 
     /// Unigram Viterbi nad kusy SentencePiece (stejně jako kontrola v převodním skriptu).

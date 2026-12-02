@@ -215,7 +215,7 @@ enum OnlineTranslator {
                           engine: PlaybackPreferences.TranslationEngine, context: [String] = []) async throws -> String {
         switch engine {
         case .deepl: try await deepl(text, to: target, context: context)
-        case .offline: try await OfflineTranslator.shared.translate(text)
+        case .offline: try await OfflineTranslator.shared.translate(text, newScene: context.isEmpty)
         default: try await googleWithContext(text, to: target, context: context)
         }
     }
