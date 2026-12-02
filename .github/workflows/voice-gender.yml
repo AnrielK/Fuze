@@ -3,6 +3,11 @@ name: Voice gender model
 # Převede JaesungHuh/voice-gender-classifier (MIT) do Core ML a nahraje ho jako vydání,
 # odkud si ho aplikace stáhne (rozpoznání, jestli titulek říká muž, nebo žena).
 on:
+  # Při změně skriptu jen převod a kontrola, bez nahrání.
+  push:
+    paths:
+      - scripts/convert_voice_gender.py
+      - .github/workflows/voice-gender.yml
   workflow_dispatch:
     inputs:
       precision:
@@ -35,7 +40,7 @@ jobs:
           git clone --depth 1 https://github.com/JaesungHuh/voice-gender-classifier.git
       - name: Convert
         env:
-          VOICE_PRECISION: ${{ inputs.precision }}
+          VOICE_PRECISION: ${{ inputs.precision || 'fp16' }}
         run: python scripts/convert_voice_gender.py
       - name: Compile and pack
         run: |
@@ -46,7 +51,7 @@ jobs:
           shasum -a 256 model.tar | cut -d' ' -f1 > model.tar.sha256
           ls -la model.tar
       - name: Publish
-        if: inputs.publish
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
