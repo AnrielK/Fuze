@@ -79,9 +79,7 @@ struct StreamsView: View {
     /// Předání do externího přehrávače.
     @ViewBuilder
     private func externalPlayers(_ stream: StreamItem) -> some View {
-        if let raw = stream.url,
-           let encoded = raw.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
-            _ = encoded
+        if let raw = stream.url {
             if PlaybackPreferences.defaultPlayer != .fuze {
                 Button("Přehrát ve Fuze") {
                     if let source = sources.first(where: { $0.stream.url == raw }) {
