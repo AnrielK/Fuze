@@ -1,3 +1,4 @@
+import Translation
 import SwiftUI
 
 /// Řádek hlavního nastavení: ikona a název jako ve Fusion.
@@ -262,6 +263,8 @@ struct PlayerSettingsView: View {
     @AppStorage(P.translateTargetKey) private var translateTarget = ""
     @AppStorage(P.translateEngineKey) private var translateEngine = P.TranslationEngine.google.rawValue
     @State private var deeplConnected = OnlineTranslator.deeplKey != nil
+    /// Umí překladač v iOS cílový jazyk? (Z angličtiny, nejčastější jazyk titulků.)
+    @State private var appleStatus: LanguageAvailability.Status?
 
     var body: some View {
         Form {
@@ -364,19 +367,31 @@ struct PlayerSettingsView: View {
         }
         .navigationTitle("Přehrávač")
         .onAppear { deeplConnected = OnlineTranslator.deeplKey != nil }
+        .task(id: translateTarget) {
+            appleStatus = nil
+            guard !translateTarget.isEmpty else { return }
+            appleStatus = await LanguageAvailability().status(from: Locale.Language(identifier: "en"),
+                                                               to: Locale.Language(identifier: translateTarget))
+        }
     }
 
     private var translationFooter: String {
-        let common = "Titulky se čtou s 8s předstihem a překládají dopředu, takže se rovnou ukazují přeložené. Věta rozdělená do více titulků se přeloží vcelku a pak se zase rozdělí. Jazyk titulků se pozná sám. Funguje u textových titulků (SRT, ASS), ne u obrázkových (PGS). Po spuštění nebo přeskočení chybí prvních pár sekund titulků."
+        let common = "Titulky se čtou s 8s předstihem a překládají dopředu, takže se rovnou ukazují přeložené. Věta rozdělená do více titulků se přeloží vcelku a pak se zase rozdělí; repliky dialogu, popisy zvuků a jména mluvčích se překládají zvlášť. Jazyk titulků se pozná sám. Funguje u textových titulků (SRT, ASS), ne u obrázkových (PGS). Po spuštění nebo přeskočení chybí prvních pár sekund titulků."
         switch P.TranslationEngine(rawValue: translateEngine) ?? .google {
         case .google:
             return common + "\n\nGoogle nepotřebuje klíč. Spolu s replikou se posílají dvě předchozí jako kontext. Text titulků jde na servery Googlu a jde o neoficiální rozhraní, které může přestat fungovat."
         case .deepl:
             return common + "\n\nDeepL překládá nejlépe. Předchozí repliky se posílají jako kontext (nepočítá se do limitu), takže lépe drží rod a tykání/vykání. Jeden film má zhruba 50–80 tisíc znaků, limit bezplatného klíče najdeš v Účty → DeepL."
         case .offline:
-            return common + "\n\nOffline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Překládá z angličtiny, takže zapni anglické titulky: malý do češtiny, velký (tc-big) do češtiny i slovenštiny a výrazně kvalitněji, ale je pomalejší. Z několika variant překladu vybírá tu, která ve scéně drží stejné tykání nebo vykání. Kvalita je slabší než u DeepL."
+            return common + "\n\nOffline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Překládá z angličtiny, takže zapni anglické titulky: malý do češtiny, velký (tc-big) do češtiny i slovenštiny a výrazně kvalitněji, ale je pomalejší. Z několika variant překladu vybírá tu, která ve scéně drží stejné tykání nebo vykání. Když navazuje na předchozí repliku, vidí model i ji a lépe drží číslo, rod a oslovení („Hectore, Parisi, pojďte.“ → „Napijte se se mnou.“); překlad pak trvá asi o polovinu déle. Rod mluvčího a oslovených pozná z oslovení v replikách („Helen, …“, „…, sir“), z popisků pro neslyšící a z postav v TMDB (potřebuje klíč TMDB); pak píše „Přišla jsem sama“ místo „Přišel jsem sám“. Rozpoznání hlasu pozná muže a ženu ze zvuku titulku (model voice-gender-classifier, MIT); zvuk čte ze zdroje druhým spojením, takže u streamu stáhne víc dat. Jména postav z TMDB skloňuje podle českých pravidel a rodu postavy („s Parisem“, ne „s Paříží“; „Briseis byla“, ne „Briseis byl“). Externí titulky (z addonu nebo WebDAV) přeloží celé dopředu od místa, kde zrovna jsi, takže nechybí ani po přeskočení. Kvalita je slabší než u DeepL."
         case .onDevice:
-            return common + "\n\nPřeklad v zařízení nic neposílá na internet, ale překladač v iOS zatím neumí češtinu ani slovenštinu. Jazykové balíčky stáhneš v Nastavení → Aplikace → Překladač."
+            let status = switch appleStatus {
+            case .installed: "Jazykový balíček pro tento jazyk je stažený."
+            case .supported: "Překladač v iOS tento jazyk umí, balíček se stáhne při prvním použití."
+            case .unsupported: "Překladač v iOS tento jazyk zatím neumí, zvol jiný překladač."
+            default: "Zjišťuji, jestli překladač v iOS tento jazyk umí…"
+            }
+            return common + "\n\nPřeklad v zařízení nic neposílá na internet. " + status + " Jazykové balíčky spravuješ v Nastavení → Aplikace → Překladač."
         }
     }
 
@@ -759,12 +774,24 @@ private struct OfflineModelRow: View {
     @State private var store = OfflineModelStore.shared
     @State private var variant = OfflineModelStore.shared.installedVariant ?? .standard
     @AppStorage(PlaybackPreferences.translateTargetKey) private var translateTarget = ""
+    @AppStorage(OfflineTranslator.contextKey) private var usesContext = true
+    @AppStorage(OfflineTranslator.genderKey) private var usesGenderHints = true
+    @AppStorage(VoiceGenderSettings.key) private var voiceGender = false
+    @AppStorage(OfflineTranslator.namesKey) private var declinesNames = true
+    @State private var voiceStore = VoiceModelStore.shared
 
     var body: some View {
         Group {
-            if let progress = store.progress {
-                LabeledContent("Stahuji model") {
-                    ProgressView(value: progress).frame(width: 120)
+            if let phase = store.phase {
+                LabeledContent(phase.title) {
+                    if let progress = store.progress, phase == .downloading {
+                        ProgressView(value: progress).frame(width: 120)
+                    } else {
+                        ProgressView()
+                    }
+                }
+                if phase == .downloading {
+                    Button("Zrušit stahování", role: .destructive) { store.cancelDownload() }
                 }
             } else {
                 Picker("Velikost modelu", selection: $variant) {
@@ -776,10 +803,29 @@ private struct OfflineModelRow: View {
                     if installed != variant {
                         Button("Stáhnout tuto velikost místo stažené", systemImage: "arrow.down.circle") { download() }
                     } else if store.isOutdated {
-                        Button("Aktualizovat model (rychlejší a hlídá tykání/vykání)", systemImage: "arrow.down.circle") {
+                        Button("Aktualizovat model (několikrát rychlejší)", systemImage: "arrow.down.circle") {
                             download()
                         }
                     }
+                    Toggle("Navazovat na předchozí repliku", isOn: $usesContext)
+                    Toggle("Rod mluvčího a oslovených", isOn: $usesGenderHints)
+                    Toggle("Skloňovat jména postav", isOn: $declinesNames)
+                    Toggle("Rozpoznávat hlas (muž, nebo žena)", isOn: $voiceGender)
+                        .disabled(!usesGenderHints)
+                        .onChange(of: voiceGender) {
+                            if voiceGender, !voiceStore.isInstalled { Task { await voiceStore.download() } }
+                        }
+                    if voiceGender {
+                        if voiceStore.progress != nil {
+                            LabeledContent("Stahuji model hlasu") { ProgressView() }
+                        } else if !voiceStore.isInstalled {
+                            Button("Stáhnout model hlasu (asi 31 MB)", systemImage: "arrow.down.circle") {
+                                Task { await voiceStore.download() }
+                            }
+                        }
+                        if let error = voiceStore.error { Text(error).font(.caption).foregroundStyle(.red) }
+                    }
+                    NavigationLink("Rychlost překladu") { OfflineSpeedView() }
                     Button("Smazat model", role: .destructive) { Task { await store.remove() } }
                 } else {
                     Button("Stáhnout model", systemImage: "arrow.down.circle") { download() }
@@ -793,10 +839,48 @@ private struct OfflineModelRow: View {
     }
 
     private func download() {
-        Task {
-            await store.download(variant)
-            translateTarget = "cs"
+        translateTarget = "cs"
+        Task { await store.download(variant) }
+    }
+}
+
+/// Na čem offline model běží a jak rychle.
+private struct OfflineSpeedView: View {
+    typealias Units = OfflineTranslator.Units
+    @AppStorage(Units.key) private var units = Units.all.rawValue
+    @State private var results: [OfflineTranslator.BenchmarkResult] = []
+    @State private var measuring = false
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Výpočet", selection: $units) {
+                    ForEach(Units.allCases) { Text($0.name).tag($0.rawValue) }
+                }
+                .onChange(of: units) { Task { await OfflineTranslator.shared.unload() } }
+            } footer: {
+                Text("Automaticky nechá výběr na systému. Neural Engine bývá nejúspornější, GPU někdy rychlejší. Změna platí od další repliky.")
+            }
+            Section {
+                Button(measuring ? "Měřím…" : "Změřit rychlost", systemImage: "stopwatch") {
+                    Task {
+                        measuring = true
+                        results = await OfflineTranslator.shared.benchmark()
+                        measuring = false
+                    }
+                }
+                .disabled(measuring)
+                ForEach(results) { result in
+                    LabeledContent(result.units.name, value: result.milliseconds.map { "\(Int($0.rounded())) ms na repliku" } ?? "nefunguje")
+                }
+                if let best = results.filter({ $0.milliseconds != nil }).min(by: { $0.milliseconds! < $1.milliseconds! }) {
+                    Button("Použít nejrychlejší (\(best.units.name))") { units = best.units.rawValue }
+                }
+            } footer: {
+                Text("Přeloží několik vět na každé jednotce. První měření může trvat déle, systém si model připravuje.")
+            }
         }
+        .navigationTitle("Rychlost překladu")
     }
 }
 

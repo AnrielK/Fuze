@@ -5,13 +5,19 @@ on:
   workflow_dispatch:
     inputs:
       model:
-        description: Model z Hugging Face
+        description: Model z Hugging Face (malý = jen čeština, tc-big = čeština i slovenština)
+        type: choice
+        options:
+          - Helsinki-NLP/opus-mt-en-cs
+          - Helsinki-NLP/opus-mt-tc-big-en-ces_slk
         default: Helsinki-NLP/opus-mt-en-cs
       tag:
-        description: Značka vydání
-        default: opus-mt-en-cs-v1
+        description: Značka vydání (prázdné = podle modelu a přesnosti, jak ji hledá aplikace)
+        default: ""
       precision:
-        description: Přesnost vah (int8 = menší, fp16 = přesnější)
+        description: Přesnost vah (int8 = menší, fp16 = přesnější, palette6 = 6bitová paleta)
+        type: choice
+        options: [int8, fp16, palette6]
         default: int8
       beam:
         description: Počet paprsků dekodéru najednou
@@ -33,13 +39,12 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install
-        run: pip install "torch==2.5.0" "transformers==4.46.3" "coremltools==8.3.0" sentencepiece sacremoses "numpy<2"
+        run: pip install "torch==2.5.0" "transformers==4.46.3" "coremltools==8.3.0" "scikit-learn==1.5.1" sentencepiece sacremoses "numpy<2"
       - name: Convert
         env:
           OPUS_MODEL: ${{ inputs.model }}
           OPUS_PRECISION: ${{ inputs.precision }}
           OPUS_BEAM: ${{ inputs.beam }}
-          OPUS_BEAM_CHECK: "1"
         run: python scripts/convert_opus_mt.py
       - name: Compile and pack
         run: |
@@ -48,13 +53,30 @@ jobs:
           xcrun coremlcompiler compile Decoder.mlpackage .
           tar --format=ustar -cf ../model.tar Encoder.mlmodelc Decoder.mlmodelc tokenizer.json
           cd ..
+          # Aplikace podle kontrolního součtu ověří stažený soubor.
+          shasum -a 256 model.tar | cut -d' ' -f1 > model.tar.sha256
           ls -la model.tar
+          cat model.tar.sha256
       - name: Publish
         if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
+          MODEL: ${{ inputs.model }}
+          PRECISION: ${{ inputs.precision }}
+          TAG: ${{ inputs.tag }}
         run: |
-          TAG="${{ inputs.tag }}"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Offline překlad: ${{ inputs.model }}" \
-            --notes "Model ${{ inputs.model }} (Helsinki-NLP OPUS-MT, CC BY 4.0) převedený do Core ML pro offline překlad titulků." --prerelease
-          gh release upload "$TAG" model.tar --clobber
+          if [ -z "$TAG" ]; then
+            # Stejné značky jako OfflineModelStore.Variant.url(version: 3).
+            case "$MODEL" in
+              *tc-big*) TAG="opus-mt-tc-big-en-ces-slk-v3" ;;
+              *) TAG="opus-mt-en-cs-v3" ;;
+            esac
+            case "$PRECISION" in
+              fp16) TAG="$TAG-fp16" ;;
+              palette6) TAG="$TAG-p6" ;;
+            esac
+          fi
+          echo "Vydání: $TAG"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Offline překlad: $MODEL ($PRECISION)" \
+            --notes "Model $MODEL (Helsinki-NLP OPUS-MT, CC BY 4.0) převedený do Core ML pro offline překlad titulků, váhy $PRECISION." --prerelease
+          gh release upload "$TAG" model.tar model.tar.sha256 --clobber

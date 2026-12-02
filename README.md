@@ -16,11 +16,47 @@ Vlastní implementace; neobsahuje kód ani grafiku jiné aplikace.
 - záložky Domů, Knihovna (Můj seznam, rozkoukané, WebDAV), Nastavení (addony, servery, TMDB)
 - domovská obrazovka z widgetů: 7 stylů (banner, výběr, filmový pás, široké karty, klasická řada, žebříček, balíček karet), zdroje z katalogů addonů, Můj seznam, rozkoukané; editor s přetahováním, exportem a importem
 - detail: trailery, obsazení, informace, kde sledovat (JustWatch přes TMDB), recenze a podobné tituly
+- obraz v obraze, HDR passthrough, Trakt (scrobble, rozkoukané), synchronizace přes iCloud
+- překlad titulků: Google, DeepL, překladač v iOS a offline model OPUS-MT (viz níže)
 
 ## Zatím chybí
-- HDR passthrough, Picture-in-Picture
-- Trakt, synchronizace
 - torrentové zdroje (pouze `infoHash`) se nezobrazují
+- předpřeklad celého souboru u titulků vložených ve videu (MKV); ty se překládají s 8s předstihem
+
+## Offline překlad titulků
+Model OPUS-MT (Helsinki-NLP, CC BY 4.0) převedený do Core ML běží celý v telefonu.
+Externí titulky (addon, WebDAV) se přeloží celé dopředu od aktuální pozice, vložené titulky
+s předstihem. Repliky dialogu, popisy zvuků, jména mluvčích a hudba se překládají zvlášť,
+VERZÁLKY se před překladem převedou na běžný text.
+
+Balíček formátu 3 má dekodér s KV cache a výběr nejlepších tokenů přímo v modelu
+(`scripts/convert_opus_mt.py`). Aplikace umí i starší formát 2, jen je pomalejší.
+
+### Vydání modelů
+Workflow **Offline translation model** (ruční spuštění) převede model a nahraje ho do vydání
+spolu s `model.tar.sha256`, podle kterého aplikace stažený soubor ověří. Model i přesnost se
+vybírají ze seznamu; když necháš značku prázdnou, doplní se podle tabulky:
+
+| Varianta v aplikaci | model | tag | precision |
+|---|---|---|---|
+| Malý | `Helsinki-NLP/opus-mt-en-cs` | `opus-mt-en-cs-v3` | `int8` |
+| Malý přesnější | `Helsinki-NLP/opus-mt-en-cs` | `opus-mt-en-cs-v3-fp16` | `fp16` |
+| Velký | `Helsinki-NLP/opus-mt-tc-big-en-ces_slk` | `opus-mt-tc-big-en-ces-slk-v3` | `int8` |
+| Velký úsporný | `Helsinki-NLP/opus-mt-tc-big-en-ces_slk` | `opus-mt-tc-big-en-ces-slk-v3-p6` | `palette6` |
+| Velký přesnější | `Helsinki-NLP/opus-mt-tc-big-en-ces_slk` | `opus-mt-tc-big-en-ces-slk-v3-fp16` | `fp16` |
+
+Dokud vydání v3 neexistuje, aplikace stáhne starší formát (kromě úsporné varianty).
+Workflow **Offline translation export selftest** ověří skript na náhodném modelu bez stahování
+(dekodér s cache = transformers, beam search = `generate()`, převod do Core ML).
+
+### Testy
+Logika titulků (normalizace, plán překladu, skládání vět, parser SRT/VTT/ASS), tar a tokenizér
+se testují bez Xcode projektu:
+
+```bash
+xcrun swiftc -o logic-tests Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleFile.swift Fuze/Player/SpeakerHints.swift Fuze/Player/NameDeclension.swift \
+  Fuze/Services/TarReader.swift Fuze/Services/SentencePiece.swift Tests/LogicTests/main.swift && ./logic-tests
+```
 
 ## Build
 

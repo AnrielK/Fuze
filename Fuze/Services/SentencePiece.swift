@@ -1,0 +1,106 @@
+import Foundation
+
+/// Tokenizace SentencePiece (unigram, Viterbi) a převod id zpátky na text, jak je potřebuje MarianMT.
+/// Stejný algoritmus jako kontrola v `scripts/convert_opus_mt.py`.
+struct SentencePiece: Sendable {
+    let scores: [String: Double]
+    let vocab: [String: Int]
+    let inverse: [Int: String]
+    let pad: Int, eos: Int, unk: Int
+    let maxPieceLength: Int
+    let unkScore: Double
+
+    init(scores: [String: Double], vocab: [String: Int], targetVocab: [String: Int]? = nil,
+         pad: Int, eos: Int, unk: Int) {
+        self.scores = scores
+        self.vocab = vocab
+        inverse = Dictionary((targetVocab ?? vocab).map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        self.pad = pad
+        self.eos = eos
+        self.unk = unk
+        maxPieceLength = scores.keys.map { $0.unicodeScalars.count }.max() ?? 1
+        unkScore = (scores.values.min() ?? 0) - 10
+    }
+
+    /// Id kusů textu; `prefix` (značka cílového jazyka) na začátek, EOS na konec, nejvýš `maxLength`.
+    func encode(_ text: String, prefix: Int? = nil, maxLength: Int) -> [Int] {
+        let normalized = text.precomposedStringWithCompatibilityMapping
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let chars = Array(("\u{2581}" + normalized.replacingOccurrences(of: " ", with: "\u{2581}")).unicodeScalars)
+        let n = chars.count
+        var best = [Double](repeating: -.infinity, count: n + 1)
+        var back = [(start: Int, piece: String?)](repeating: (0, nil), count: n + 1)
+        best[0] = 0
+        for end in 1...max(n, 1) where n > 0 {
+            for length in 1...min(maxPieceLength, end) {
+                let start = end - length
+                guard best[start] > -.infinity else { continue }
+                var view = String.UnicodeScalarView()
+                view.append(contentsOf: chars[start..<end])
+                let piece = String(view)
+                var score = scores[piece]
+                var chosen: String? = piece
+                if score == nil {
+                    guard length == 1 else { continue }
+                    score = unkScore
+                    chosen = nil
+                }
+                if best[start] + score! > best[end] {
+                    best[end] = best[start] + score!
+                    back[end] = (start, chosen)
+                }
+            }
+        }
+        var ids: [Int] = []
+        var end = n
+        while end > 0 {
+            let (start, piece) = back[end]
+            ids.append(piece.flatMap { vocab[$0] } ?? unk)
+            end = start
+        }
+        let head = prefix.map { [$0] } ?? []
+        return Array((head + ids.reversed()).prefix(maxLength - 1)) + [eos]
+    }
+
+    func decode(_ ids: [Int]) -> String {
+        ids.filter { $0 != pad && $0 != eos && $0 != unk }
+            .compactMap { inverse[$0] }
+            .joined()
+            .replacingOccurrences(of: "\u{2581}", with: " ")
+            .trimmingCharacters(in: .whitespaces)
+    }
+}
+
+/// Tykání a vykání v českém překladu.
+enum Formality {
+    /// Jednoznačné tvary vykání. „jste“ a „byste“ můžou být i množné číslo, proto jen spolu s ostatními.
+    static let formal: Set<String> = ["vy", "vás", "vám", "vámi", "váš", "vaše", "vašeho", "vašemu", "vaší",
+                                      "vaši", "vašich", "vašim", "vašimi", "vašem", "jste", "byste"]
+    /// Tvary tykání. Chybí „ty“: bývá to i ukazovací zájmeno („ty věci“, „ty děti“).
+    static let informal: Set<String> = ["tě", "tebe", "tobě", "tebou", "tvůj", "tvoje", "tvá", "tvé",
+                                        "tvého", "tvému", "tvým", "tvými", "tvých", "tvou", "tvoji", "jsi", "bys"]
+
+    /// +1 vykání, -1 tykání, 0 nepoznáno.
+    static func of(_ text: String) -> Int {
+        let words = text.lowercased().split { !$0.isLetter }.map(String.init)
+        let f = words.filter(formal.contains).count
+        let i = words.filter(informal.contains).count
+        return f > i ? 1 : (i > f ? -1 : 0)
+    }
+
+    /// Nejlepší varianta, která neodporuje oslovení ve scéně, pokud není o moc horší.
+    /// `scene` je součet posledních replik (-3…+3); jasné je od ±2.
+    static func choose(_ texts: [String], scores: [Double], scene: Int) -> String {
+        guard let best = texts.first else { return "" }
+        let wanted = scene >= 2 ? 1 : (scene <= -2 ? -1 : 0)
+        guard wanted != 0, of(best) == -wanted else { return best }
+        let bestWords = best.split(separator: " ").count
+        for (text, score) in zip(texts, scores).dropFirst() {
+            // Jen skoro stejně dobrá varianta, která nic nevynechá (jinak by třeba
+            // „Nehýbejte se!“ nahradilo celé „Nehýbej se, polož tu zbraň.“).
+            guard scores[0] - score < 0.25, text.split(separator: " ").count >= bestWords - 1 else { continue }
+            if of(text) == wanted { return text }
+        }
+        return best
+    }
+}

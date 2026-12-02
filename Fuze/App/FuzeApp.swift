@@ -9,6 +9,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         MainActor.assumeIsolated { Self.orientations }
     }
+
+    /// Systém aplikaci probudil kvůli dokončenému stahování offline modelu.
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        guard identifier == ModelDownloader.identifier else { return completionHandler() }
+        MainActor.assumeIsolated { _ = OfflineModelStore.shared }
+        ModelDownloader.shared.backgroundCompletion = completionHandler
+    }
 }
 
 enum OrientationLock {
@@ -43,6 +51,8 @@ struct FuzeApp: App {
         CloudSync.pullAtLaunch()
         _profiles = State(initialValue: ProfileStore.shared)
         CloudSync.start()
+        // Napojí se na případné stahování offline modelu z minulého spuštění.
+        _ = OfflineModelStore.shared
     }
 
     var body: some Scene {

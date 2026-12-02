@@ -7,6 +7,8 @@ struct Track: Identifiable, Hashable {
     let type: String
     let label: String
     let selected: Bool
+    /// Cesta k souboru u externích titulků (přidaných přes `sub-add`); vložené stopy ji nemají.
+    var externalFile: String? = nil
 }
 
 enum PlayerEvent {
@@ -244,7 +246,9 @@ final class MPVCore {
             let parts = [language, string(mpv, prefix + "title"), string(mpv, prefix + "codec")].compactMap { $0 }
             return Track(id: id, type: type,
                          label: parts.isEmpty ? "Stopa \(id)" : parts.joined(separator: " · "),
-                         selected: string(mpv, prefix + "selected") == "yes")
+                         selected: string(mpv, prefix + "selected") == "yes",
+                         externalFile: string(mpv, prefix + "external") == "yes"
+                            ? string(mpv, prefix + "external-filename") : nil)
         }
     }
 }

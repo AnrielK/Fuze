@@ -1,0 +1,293 @@
+// Testy logiky titulků a offline překladu, které nepotřebují UIKit ani Core ML.
+// CI je zkompiluje spolu se soubory aplikace (viz .github/workflows/build.yml):
+//   swiftc -o logic-tests Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleFile.swift Fuze/Player/SpeakerHints.swift Fuze/Player/NameDeclension.swift \
+//     Fuze/Services/TarReader.swift Fuze/Services/SentencePiece.swift Tests/LogicTests/main.swift
+import Foundation
+
+var failures = 0
+var passed = 0
+
+func check<T: Equatable>(_ actual: T, _ expected: T, _ name: String, line: Int = #line) {
+    if actual == expected {
+        passed += 1
+    } else {
+        failures += 1
+        print("✗ \(name) (řádek \(line))\n    čekáno: \(expected)\n    je:     \(actual)")
+    }
+}
+
+/// Přeloží plán „překladačem“, který jen označí text.
+func fake(_ plan: SubtitleText.Plan) -> String { plan.assemble(plan.sources.map { "<\($0)>" }) }
+
+// MARK: Normalizace
+
+check(SubtitleText.normalize("<i>Hello</i>  there\r\n  <b>you</b> "), "Hello there\nyou", "HTML značky a mezery")
+check(SubtitleText.normalize("{\\an8}Top\\Nline"), "Top\nline", "ASS styly a \\N")
+check(SubtitleText.normalize("Tom &amp; Jerry&nbsp;!"), "Tom & Jerry !", "entity")
+check(SubtitleText.normalize("\n\nHi\n\n"), "Hi", "prázdné řádky")
+check(SubtitleText.normalize(SubtitleText.normalize("<i>A</i>\nB")), SubtitleText.normalize("<i>A</i>\nB"), "idempotentní")
+
+// MARK: Plán překladu
+
+check(fake(SubtitleText.plan("Where are you going?\nI don't know.")), "<Where are you going? I don't know.>",
+      "dva řádky jedné repliky se spojí")
+check(fake(SubtitleText.plan("- Where are you?\n- At home.")), "- <Where are you?>\n- <At home.>",
+      "dialog se překládá po replikách")
+check(fake(SubtitleText.plan("What?\n- Nothing.")), "<What?>\n- <Nothing.>", "dialog bez pomlčky u prvního")
+check(fake(SubtitleText.plan("-Hey!\n-What?")), "-<Hey!>\n-<What?>", "pomlčka bez mezery")
+check(fake(SubtitleText.plan("It was -5 degrees\n-- and cold")), "<It was -5 degrees -- and cold>", "není dialog")
+check(fake(SubtitleText.plan("[door slams]")), "[<door slams>]", "zvuk v závorkách")
+check(fake(SubtitleText.plan("(sighs) Fine, let's go.")), "(<sighs>) <Fine, let's go.>", "zvuk a text")
+check(fake(SubtitleText.plan("JOHN: Get down!")), "JOHN: <Get down!>", "jméno mluvčího")
+check(fake(SubtitleText.plan("Mr. Smith: hello")), "<Mr. Smith: hello>", "malá písmena nejsou jméno")
+check(fake(SubtitleText.plan("♪ Never gonna stop ♪")), "♪ <Never gonna stop> ♪", "hudba")
+check(fake(SubtitleText.plan("♪♪")), "♪♪", "jen noty")
+check(SubtitleText.plan("♪♪").sources, [], "jen noty se nepřekládají")
+check(SubtitleText.plan("1984").sources, [], "jen čísla")
+check(fake(SubtitleText.plan("I CAN'T BELIEVE IT! WHERE IS HE?")), "<I can't believe it! Where is he?>", "verzálky")
+check(fake(SubtitleText.plan("[GUNSHOT]")), "[<Gunshot>]", "verzálky v závorce")
+check(SubtitleText.plan("OK").sources, ["Ok"], "krátké verzálky")
+check(SubtitleText.plan("Hello there.").isPlain, true, "obyčejná věta")
+check(SubtitleText.plan("- Hi.\n- Hello.").isPlain, false, "dialog není obyčejný")
+check(SubtitleText.sentenceCase("WHAT DID I SAY? i'M FINE."), "What did I say? I'm fine.", "velké I")
+
+check(SubtitleText.matchCapitalization("odpustíte mi?", to: "Will you forgive me?"), "Odpustíte mi?", "velké písmeno podle originálu")
+check(SubtitleText.matchCapitalization("„ano,“ řekl.", to: "\"Yes,\" he said."), "„Ano,“ řekl.", "velké písmeno za uvozovkou")
+check(SubtitleText.matchCapitalization("...a pak odešel.", to: "...and then he left."), "...a pak odešel.", "malé zůstane malé")
+
+check(SubtitleText.looksBroken(". . . . . . . . . .", source: "Oh."), true, "zacyklené tečky")
+check(SubtitleText.looksBroken("Ne, ne, ne!", source: "No, no, no!"), false, "opakování z originálu je v pořádku")
+check(SubtitleText.looksBroken("ne ne ne ne ne", source: "No."), true, "opakované slovo")
+check(SubtitleText.looksBroken("...", source: "..."), false, "originál bez písmen")
+check(SubtitleText.looksBroken("Ach jo.", source: "Oh."), false, "krátký překlad")
+
+check(SubtitleText.collapseEcho("Ano, ano.", source: "Yes."), "Ano.", "zdvojené Ano")
+check(SubtitleText.collapseEcho("Ano, ano.", source: "Yes!"), "Ano!", "interpunkce z originálu")
+check(SubtitleText.collapseEcho("Ne, ne.", source: "No, no."), "Ne, ne.", "zdvojení v originálu zůstane")
+check(SubtitleText.collapseEcho("Ano, jistě.", source: "Yes."), "Ano, jistě.", "různá slova zůstanou")
+check(SubtitleText.collapseEcho("Bye-bye.", source: "Byebye."), "Bye-bye.", "bez mezery nic")
+
+// MARK: Skládání vět
+
+let cues = [
+    SubtitleCue(text: "I told you that", start: 0, end: 1.5),
+    SubtitleCue(text: "we should go.", start: 1.6, end: 3),
+    SubtitleCue(text: "- Why?\n- Because.", start: 3.2, end: 5),
+    SubtitleCue(text: "And then", start: 5.1, end: 6),
+]
+check(SubtitleGrouping.nextGroup(cues, time: 0, isDone: { _ in false })?.map(\.text),
+      ["I told you that", "we should go."], "věta přes dva titulky")
+check(SubtitleGrouping.nextGroup(cues, time: 0, isDone: { $0.hasPrefix("I") || $0.hasPrefix("we") })?.map(\.text),
+      ["- Why?\n- Because."], "dialog se nespojuje")
+check(SubtitleGrouping.nextGroup(cues, time: 0, isDone: { !$0.hasPrefix("And") }) == nil, true,
+      "nedokončená věta na konci čeká na další titulek")
+check(SubtitleGrouping.nextGroup(cues, time: 0, isDone: { !$0.hasPrefix("And") }, complete: true)?.map(\.text),
+      ["And then"], "celý soubor nečeká")
+check(SubtitleGrouping.nextGroup(cues, time: 5, isDone: { _ in false }, complete: true, from: 5)?.map(\.text),
+      ["- Why?\n- Because."], "předpřeklad začíná u aktuálního času")
+check(SubtitleGrouping.nextGroup(cues, time: 5.5, isDone: { $0.hasPrefix("And") }, complete: true, from: 5.5)?.map(\.text),
+      ["I told you that", "we should go."], "po konci pokračuje od začátku")
+check(SubtitleGrouping.split("Řekl jsem ti, že bychom měli jít.", like: ["I told you that", "we should go."]),
+      ["Řekl jsem ti,", "že bychom měli jít."], "rozdělení podle čárky")
+
+let semaphore = DispatchSemaphore(value: 0)
+// Odpojená úloha: top-level kód může běžet na hlavním vlákně, které čeká na semafor.
+Task.detached {
+    let dialog = await SubtitleGrouping.translate([cues[2]]) { "[\($0)]" }
+    check(dialog, ["- [Why?]\n- [Because.]"], "překlad dialogu")
+    let failed = await SubtitleGrouping.translate([cues[2]]) { _ in throw CocoaError(.featureUnsupported) }
+    check(failed == nil, true, "chyba překladu vrátí nil")
+    let notes = await SubtitleGrouping.translate([SubtitleCue(text: "♪", start: 0, end: 1)]) { _ in "x" }
+    check(notes, ["♪"], "nic k překladu")
+    semaphore.signal()
+}
+semaphore.wait()
+
+// MARK: Soubory titulků
+
+let srt = """
+1
+00:00:01,000 --> 00:00:02,500
+<i>Hello</i> there.
+
+2
+00:00:03,000 --> 00:00:04,000 X1:0
+- Hi.
+- Bye.
+
+3
+00:01:00,000 --> 00:01:01,000
+
+"""
+let parsedSRT = SubtitleFile.parse(Data(srt.utf8), fileExtension: "srt")
+check(parsedSRT.map(\.text), ["Hello there.", "- Hi.\n- Bye."], "SRT text")
+check(parsedSRT.map(\.start), [1, 3], "SRT začátky")
+check(parsedSRT.first?.end, 2.5, "SRT konec")
+
+let vtt = "WEBVTT\n\nNOTE komentář\n\n00:01.000 --> 00:02.000 align:start\nFirst\n\nid2\n01:00:00.500 --> 01:00:01.000\nSecond\n"
+check(SubtitleFile.parse(Data(vtt.utf8), fileExtension: "vtt").map(\.start), [1, 3600.5], "WebVTT časy")
+
+let ass = """
+[Script Info]
+Title: test
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}Hello, world{\\i0}\\Nsecond line
+Dialogue: 0,0:00:03.50,0:00:04.00,Default,,0,0,0,,{\\p1}m 0 0 l 100 0
+"""
+let parsedASS = SubtitleFile.parse(Data(ass.utf8), fileExtension: "ass")
+check(parsedASS.map(\.text), ["Hello, world\nsecond line"], "ASS text s čárkou, bez kreslení")
+
+check(SubtitleFile.decode(Data([0xEF, 0xBB, 0xBF] + Array("Ahoj".utf8))), "Ahoj", "UTF-8 s BOM")
+check(SubtitleFile.decode(Data([0x43, 0x61, 0x66, 0xE9])), "Café", "Windows-1252")
+check(abs((SubtitleFile.time("01:02:03,450") ?? 0) - 3723.45) < 1e-9, true, "čas SRT")
+
+// MARK: Tar
+
+func tarHeader(_ name: String, size: Int, type: UInt8) -> Data {
+    var header = Data(count: 512)
+    header.replaceSubrange(0..<name.utf8.count, with: Array(name.utf8))
+    let sizeField = Array(String(format: "%011o", size).utf8) + [0]
+    header.replaceSubrange(124..<136, with: sizeField)
+    header[156] = type
+    header.replaceSubrange(257..<263, with: Array("ustar\0".utf8))
+    return header
+}
+
+do {
+    let root = FileManager.default.temporaryDirectory.appending(path: "fuze-tar-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let big = Data((0..<(TarReader.chunkSize * 2 + 123)).map { UInt8($0 % 251) })
+    var archive = Data()
+    archive += tarHeader("Model.mlmodelc/", size: 0, type: UInt8(ascii: "5"))
+    archive += tarHeader("Model.mlmodelc/weight.bin", size: big.count, type: UInt8(ascii: "0"))
+    archive += big + Data(count: (512 - big.count % 512) % 512)
+    archive += tarHeader("../evil.txt", size: 4, type: UInt8(ascii: "0")) + Data("evil".utf8) + Data(count: 508)
+    archive += tarHeader("tokenizer.json", size: 2, type: UInt8(ascii: "0")) + Data("{}".utf8) + Data(count: 510)
+    archive += Data(count: 1024)
+    let file = root.appending(path: "model.tar")
+    try archive.write(to: file)
+    let out = root.appending(path: "out")
+    try TarReader.extract(file, to: out)
+    check(try Data(contentsOf: out.appending(path: "Model.mlmodelc/weight.bin")), big, "tar: velký soubor po blocích")
+    check(try String(contentsOf: out.appending(path: "tokenizer.json"), encoding: .utf8), "{}", "tar: soubor za velkým")
+    check(FileManager.default.fileExists(atPath: root.appending(path: "evil.txt").path), false, "tar: cesta mimo cíl")
+    // Uříznutý archiv musí skončit chybou, ne tichým neúplným modelem.
+    try archive.prefix(512 * 3).write(to: file)
+    var threw = false
+    do { try TarReader.extract(file, to: root.appending(path: "out2")) } catch { threw = true }
+    check(threw, true, "tar: uříznutý archiv")
+    try? FileManager.default.removeItem(at: root)
+} catch {
+    failures += 1
+    print("✗ tar: \(error)")
+}
+
+// MARK: SentencePiece a oslovení
+
+let sp = SentencePiece(scores: ["▁Hello": -1, "▁he": -2, "llo": -2, "▁": -3, "H": -5, "e": -5, "l": -5, "o": -5,
+                                ",": -4, "▁world": -1],
+                       vocab: ["▁Hello": 10, "▁he": 11, "llo": 12, "▁": 13, ",": 14, "▁world": 15, "H": 16],
+                       pad: 0, eos: 1, unk: 2)
+check(sp.encode("Hello, world", prefix: 99, maxLength: 64), [99, 10, 14, 15, 1], "Viterbi + značka jazyka + EOS")
+check(sp.encode("Hello   world", maxLength: 64), [10, 15, 1], "víc mezer")
+check(sp.encode("Hello Ž", maxLength: 64), [10, 13, 2, 1], "neznámý znak = unk")
+check(sp.encode("Hello world Hello world", maxLength: 4), [10, 15, 10, 1], "oříznutí na délku")
+check(sp.decode([10, 14, 15, 1, 0]), "Hello, world", "dekódování")
+
+check(Formality.of("Kde jsi byl?"), -1, "tykání")
+check(Formality.of("Kde jste byl?"), 1, "vykání")
+check(Formality.of("Dej mi ty věci."), 0, "„ty“ jako ukazovací zájmeno se nepočítá")
+check(Formality.choose(["Pojď sem, ať tě vidím.", "Pojďte sem, ať vás vidím."], scores: [-0.5, -0.6], scene: 2),
+      "Pojďte sem, ať vás vidím.", "scéna s vykáním vybere vykání")
+check(Formality.choose(["Pojď sem, ať tě vidím.", "Pojďte sem, ať vás vidím."], scores: [-0.5, -0.6], scene: 1),
+      "Pojď sem, ať tě vidím.", "nejasná scéna nechá nejlepší")
+check(Formality.choose(["Pojď sem, ať tě vidím.", "Pojďte sem, ať vás vidím."], scores: [-0.5, -0.9], scene: 3),
+      "Pojď sem, ať tě vidím.", "o moc horší varianta se nevybere")
+
+// MARK: Rod mluvčího a oslovených
+
+check(CastGenders.tokens(of: "Helen of Troy"), ["helen", "troy"], "jméno postavy")
+check(CastGenders.tokens(of: "Jack 'Bud' Smith (voice)"), ["jack", "bud", "smith"], "přezdívka a poznámka")
+check(CastGenders.tokens(of: "King Priam"), ["priam"], "titul se vynechá")
+let ambiguousCast = CastGenders(characters: [("Alex Smith", .male), ("Alex Brown", .female)])
+check(ambiguousCast.gender(of: "alex"), nil, "jméno obou rodů se nepoužije")
+check(ambiguousCast.gender(of: "brown"), .female, "příjmení zůstane")
+
+let troy = CastGenders(characters: [("Helen", .female), ("Paris", .male), ("Hector", .male), ("King Priam", .male)])
+let tracker = SpeakerTracker(cast: troy)
+check(tracker.vocatives(in: "Helen, come with me.").gender, .female, "oslovení jménem")
+check(tracker.vocatives(in: "Come here, Paris!").gender, .male, "oslovení na konci")
+check(tracker.vocatives(in: "Hector, Paris, young princes, come.").gender, nil, "víc oslovených = bez nápovědy")
+check(tracker.vocatives(in: "Excuse me, sir, is this your car?").gender, .male, "sir")
+check(tracker.vocatives(in: "Yes, my lady.").gender, .female, "my lady")
+check(tracker.vocatives(in: "Yes, sir. Thank you, sir.").gender, .male, "opakované oslovení")
+check(tracker.vocatives(in: "Mr. Smith is here.").gender, nil, "Mr. v běžné větě")
+check(tracker.vocatives(in: "Where is Helen?").gender, nil, "jméno, ale ne oslovení")
+check(tracker.label(in: "HELEN: Wait!"), .female, "popisek postavy")
+check(tracker.label(in: "MAN 2: Run!"), .male, "obecný popisek")
+check(tracker.label(in: "Note: this"), nil, "malá písmena nejsou popisek")
+
+var scene = SpeakerTracker(cast: troy)
+let helen = scene.hint(for: [SubtitleCue(text: "Helen, come with me.", start: 0, end: 2)])
+check(helen, GenderHint(speaker: nil, addressee: .female), "oslovená Helen")
+let reply = scene.hint(for: [SubtitleCue(text: "I'm ready.", start: 2.5, end: 3.5)])
+check(reply, GenderHint(speaker: .female, addressee: nil), "odpovídá oslovená")
+let back = scene.hint(for: [SubtitleCue(text: "Then let's go, Paris.", start: 4, end: 5)])
+check(back.addressee, .male, "další oslovení")
+let late = scene.hint(for: [SubtitleCue(text: "I came alone.", start: 30, end: 31)])
+check(late.isEmpty, true, "po pauze bez odhadu")
+let dialog = scene.hint(for: [SubtitleCue(text: "- Hi.\n- Hello.", start: 31.5, end: 33)])
+check(dialog.isEmpty, true, "dialog v jednom titulku bez odhadu")
+let both = GenderHint(speaker: .female, addressee: .male)
+check(both.prime(for: "I was so worried about you."), "I am a woman.", "o sobě: rod mluvčího")
+check(both.prime(for: "Were you there alone?"), "You are a man.", "oslovení: rod oslovovaného")
+check(both.prime(for: "It's raining."), "", "bez já a ty bez nápovědy")
+check(GenderHint(speaker: nil, addressee: .female).prime(for: "I'm ready."), "", "neznámý mluvčí")
+check(GenderHint().prime(for: "I came alone."), "", "bez nápovědy")
+
+// MARK: Skloňování jmen
+
+typealias Pád = NameDeclension.Case
+func forms(_ name: String, _ gender: Gender) -> [String] {
+    [Pád.genitive, .dative, .vocative, .instrumental, .possessive("ův")].map {
+        NameDeclension.form(of: name, gender: gender, case: gender == .female && $0 == .possessive("ův") ? .possessive("in") : $0)
+    }
+}
+check(forms("Paris", .male), ["Parise", "Parisovi", "Parisi", "Parisem", "Parisův"], "Paris")
+check(forms("Hector", .male), ["Hectora", "Hectorovi", "Hectore", "Hectorem", "Hectorův"], "Hector")
+check(forms("Jack", .male), ["Jacka", "Jackovi", "Jacku", "Jackem", "Jackův"], "Jack")
+check(forms("Odysseus", .male), ["Odyssea", "Odysseovi", "Odyssee", "Odysseem", "Odysseův"], "Odysseus")
+check(forms("Achilles", .male), ["Achilla", "Achillovi", "Achille", "Achillem", "Achillův"], "Achilles")
+check(forms("Charles", .male), ["Charlese", "Charlesovi", "Charlesi", "Charlesem", "Charlesův"], "Charles není řecké")
+check(forms("Bruno", .male), ["Bruna", "Brunovi", "Bruno", "Brunem", "Brunův"], "Bruno")
+check(forms("Harry", .male), ["Harryho", "Harrymu", "Harry", "Harrym", "Harryho"], "Harry")
+check(forms("Mike", .male), ["Mika", "Mikovi", "Miku", "Mikem", "Mikův"], "Mike")
+check(forms("Michael", .male), ["Michaela", "Michaelovi", "Michaeli", "Michaelem", "Michaelův"], "Michael")
+check(forms("Anna", .female), ["Anny", "Anně", "Anno", "Annou", "Annin"], "Anna")
+check(forms("Sára", .female), ["Sáry", "Sáře", "Sáro", "Sárou", "Sářin"], "Sára")
+check(forms("Erika", .female), ["Eriky", "Erice", "Eriko", "Erikou", "Eričin"], "Erika")
+check(forms("Julia", .female), ["Julie", "Julii", "Julie", "Julií", "Juliin"], "Julia")
+check(forms("Briseis", .female), ["Briseis", "Briseis", "Briseis", "Briseis", "Briseisin"], "Briseis se neskloňuje")
+check(forms("Helen", .female), ["Helen", "Helen", "Helen", "Helen", "Helenin"], "Helen")
+
+let troyNames: [String: Gender] = ["paris": .male, "hector": .male, "helen": .female, "briseis": .female, "will": .male]
+let swap = NameDeclension.substitute("Paris, I went there with Hector and Helen.", names: troyNames)
+check(swap.text, "Boris, I went there with Igor and Anna.", "zástupná jména")
+check(NameDeclension.restore("Borisi, šel jsem tam s Igorem a Annou.", swap), "Parisi, šel jsem tam s Hectorem a Helen.",
+      "zpětné dosazení pádů")
+let female = NameDeclension.substitute("Briseis was tired. This is Briseis's room.", names: troyNames)
+check(NameDeclension.restore("Anna byla unavená. Tohle je Annin pokoj.", female), "Briseis byla unavená. Tohle je Briseisin pokoj.",
+      "ženské jméno a přivlastnění")
+check(NameDeclension.restore("Byla unavená.", female) == nil, true, "chybějící zástupné jméno = přeložit bez nahrazení")
+check(NameDeclension.substitute("Will you come?", names: troyNames).isEmpty, true, "běžné slovo na začátku věty")
+check(NameDeclension.substitute("Ask Boris and Paris.", names: troyNames).text, "Ask Boris and Igor.",
+      "zástupné jméno, které už ve větě je, se přeskočí")
+check(NameDeclension.restore("Dal jsem meč Borisovi. Borisův dům.", NameDeclension.substitute("I gave Paris a sword. Paris's house.", names: troyNames)),
+      "Dal jsem meč Parisovi. Parisův dům.", "3. pád a přivlastnění")
+check(CastGenders(characters: [("Helen of Troy", .female), ("Paris", .male)]).givenNames, ["helen": .female, "paris": .male],
+      "křestní jména bez míst")
+
+print(failures == 0 ? "✓ všech \(passed) testů prošlo" : "✗ \(failures) selhalo, \(passed) prošlo")
+exit(failures == 0 ? 0 : 1)

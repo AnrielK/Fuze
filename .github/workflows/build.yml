@@ -14,6 +14,19 @@ permissions:
   contents: read
 
 jobs:
+  # Logika titulků a offline překladu (bez UIKit a Core ML), přeložená samostatně.
+  logic-tests:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Logic tests
+        run: |
+          xcrun swiftc -swift-version 5 -o logic-tests \
+            Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleFile.swift Fuze/Player/SpeakerHints.swift Fuze/Player/NameDeclension.swift \
+            Fuze/Services/TarReader.swift Fuze/Services/SentencePiece.swift \
+            Tests/LogicTests/main.swift
+          ./logic-tests
+
   build:
     runs-on: macos-26
     steps:

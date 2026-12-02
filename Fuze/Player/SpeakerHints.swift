@@ -1,0 +1,210 @@
+import Foundation
+
+/// Rod mluvčího a oslovovaného jako nápověda pro offline překlad.
+/// Model se dá řídit větou vnucenou jako kontext („I am a woman.“ → „Jsem žena.“): pak píše
+/// „Přišla jsem sama“ místo „Přišel jsem sám“. Odkud se rod bere:
+/// 1. oslovení v replice („Helen, …“, „…, sir.“, „my lady“) a rod postav z TMDB,
+/// 2. kdo odpovídá: na oslovení obvykle reaguje oslovený (jen při rychlé odpovědi),
+/// 3. popisky mluvčího v titulcích pro neslyšící („HELEN:“, „WOMAN:“),
+/// 4. hlas v úseku titulku (VoiceAnalyzer), je-li zapnutý.
+enum Gender: String, Sendable, Hashable {
+    case female, male
+}
+
+struct GenderHint: Hashable, Sendable {
+    var speaker: Gender?
+    var addressee: Gender?
+
+    var isEmpty: Bool { speaker == nil && addressee == nil }
+
+    /// Anglická věta-nápověda, kterou model dostane před replikou. Jen jedna: dvojitá nápověda
+    /// („I am a man. You are a woman.“) model mate. Podle věty: mluví-li o sobě („I“, „me“),
+    /// rod mluvčího, jinak oslovuje-li („you“), rod oslovovaného.
+    func prime(for source: String) -> String {
+        let words = Set(source.lowercased().replacingOccurrences(of: "’", with: "'")
+            .split { !$0.isLetter && $0 != "'" }.map(String.init))
+        if let speaker, !words.isDisjoint(with: Self.firstPerson) {
+            return speaker == .female ? "I am a woman." : "I am a man."
+        }
+        if let addressee, !words.isDisjoint(with: Self.secondPerson) {
+            return addressee == .female ? "You are a woman." : "You are a man."
+        }
+        return ""
+    }
+
+    private static let firstPerson: Set<String> = ["i", "i'm", "i've", "i'll", "i'd", "me", "myself", "im"]
+    private static let secondPerson: Set<String> = ["you", "you're", "you've", "you'll", "you'd", "yourself",
+                                                    "youre", "ya"]
+}
+
+/// Jména postav a jejich rod (z TMDB). Klíčem jsou jednotlivá slova jména malými písmeny;
+/// slovo, které mají postavy obojího rodu, se vynechá.
+struct CastGenders: Sendable {
+    private(set) var names: [String: Gender] = [:]
+    /// Jen první slova jmen („Helen of Troy“ → helen): ta se skloňují (NameDeclension),
+    /// ostatní slova bývají místa nebo příjmení („Troy“).
+    private(set) var givenNames: [String: Gender] = [:]
+
+    init(characters: [(name: String, gender: Gender)] = []) {
+        var found: [String: Gender] = [:]
+        var given: [String: Gender] = [:]
+        var ambiguous = Set<String>()
+        for (name, gender) in characters {
+            let tokens = Self.tokens(of: name)
+            for token in tokens {
+                if let existing = found[token], existing != gender { ambiguous.insert(token) }
+                found[token] = gender
+            }
+            if let first = tokens.first { given[first] = gender }
+        }
+        names = found.filter { !ambiguous.contains($0.key) }
+        givenNames = given.filter { !ambiguous.contains($0.key) }
+    }
+
+    var isEmpty: Bool { names.isEmpty }
+
+    /// Slova jména postavy, podle kterých se pozná v replice: „Helen of Troy“ → helen, troy;
+    /// „Jack 'Bud' Smith (voice)“ → jack, bud, smith. Tituly a obecná slova se vynechají.
+    static func tokens(of character: String) -> [String] {
+        let cleaned = character.replacingOccurrences(of: #"\([^)]*\)"#, with: " ", options: .regularExpression)
+        return cleaned.split { !$0.isLetter && $0 != "-" && $0 != "'" && $0 != "’" }
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "'’-")) }
+            .filter { word in
+                guard let first = word.first, first.isUppercase, word.count >= 3 else { return false }
+                return !ignored.contains(word.lowercased())
+            }
+            .map { $0.lowercased() }
+    }
+
+    private static let ignored: Set<String> = [
+        "the", "and", "von", "van", "der", "del", "mrs", "miss", "lord", "lady", "king", "queen", "prince",
+        "princess", "sir", "agent", "officer", "doctor", "captain", "general", "father", "mother", "young",
+        "old", "little", "big", "voice", "uncredited", "himself", "herself", "narrator", "man", "woman",
+        "girl", "boy", "guard", "soldier", "detective", "sergeant", "uncle", "aunt", "brother", "sister",
+    ]
+
+    func gender(of word: String) -> Gender? { names[word.lowercased()] }
+}
+
+/// Sleduje repliky jedné scény a odhaduje rod mluvčího a oslovovaného.
+struct SpeakerTracker {
+    var cast: CastGenders
+
+    private struct Previous {
+        let end: Double
+        let speaker: Gender?
+        let addressee: Gender?
+        let addresseeName: String?
+    }
+    private var previous: Previous?
+
+    /// Rychlá odpověď: do takové pauzy se další replika bere jako reakce na předchozí.
+    static let replyGap = 2.5
+
+    init(cast: CastGenders = CastGenders()) {
+        self.cast = cast
+    }
+
+    mutating func reset() { previous = nil }
+
+    /// Nápověda pro skupinu titulků (jedna věta); zároveň si ji zapamatuje pro další repliku.
+    mutating func hint(for group: [SubtitleCue], voice: Gender? = nil) -> GenderHint {
+        guard let first = group.first, let last = group.last else { return GenderHint() }
+        let text = SubtitleText.flatten(SubtitleText.normalize(group.map(\.text).joined(separator: "\n")))
+        // Dialog dvou mluvčích v jednom titulku: kdo je kdo, se neví.
+        let lines = SubtitleText.normalize(first.text).split(whereSeparator: \.isNewline)
+        if group.count == 1, lines.dropFirst().contains(where: { SubtitleText.isDialogLine(String($0)) }) {
+            previous = nil
+            return GenderHint()
+        }
+        let isReply = previous.map { first.start - $0.end <= Self.replyGap && first.start >= $0.end - 1 } ?? false
+        let vocative = vocatives(in: text)
+
+        // Popisek je jistý, hlas skoro jistý, odpověď na oslovení jen odhad.
+        var speaker = label(in: text) ?? voice
+        if speaker == nil, isReply, let previous, previous.addressee != nil,
+           previous.addresseeName.map({ !vocative.names.contains($0) }) ?? true {
+            // Na oslovení odpovídá oslovený.
+            speaker = previous.addressee
+        }
+        var addressee = vocative.gender
+        if addressee == nil, isReply, vocative.names.isEmpty, let previous, previous.speaker != nil {
+            // Rozhovor dvou: odpovídá se tomu, kdo mluvil předtím.
+            addressee = previous.speaker
+        }
+        previous = Previous(end: last.end, speaker: speaker, addressee: addressee,
+                            addresseeName: vocative.names.count == 1 ? vocative.names.first : nil)
+        return GenderHint(speaker: speaker, addressee: addressee)
+    }
+
+    // MARK: Rozpoznání
+
+    /// Popisek mluvčího pro neslyšící na začátku repliky: „HELEN:“, „WOMAN:“, „MAN 2:“.
+    func label(in text: String) -> Gender? {
+        guard let match = text.range(of: #"^[A-Z][A-Z0-9 .'’\-]{0,24}:"#, options: .regularExpression),
+              !text[match].contains(where: \.isLowercase) else { return nil }
+        let words = text[match].dropLast().split(separator: " ").map { $0.lowercased() }
+        for word in words {
+            if let gender = cast.gender(of: word) ?? Self.titles[word] { return gender }
+        }
+        return nil
+    }
+
+    /// Oslovení v replice: samostatný úsek mezi interpunkcí, který tvoří jen jméno postavy nebo
+    /// oslovení s rodem („Helen, …“, „…, sir.“, „Yes, my lady.“). Víc oslovených = bez nápovědy rodu
+    /// (množné číslo řeší kontext předchozí repliky).
+    func vocatives(in text: String) -> (gender: Gender?, names: [String]) {
+        var genders: [Gender] = []
+        var names: [String] = []
+        // Tečka za zkratkou titulu nedělí větu („Mr. Smith is here.“).
+        let text = text.replacingOccurrences(of: #"\b(Mr|Mrs|Ms|Dr|St)\."#, with: "$1", options: .regularExpression)
+        let clauses = text.split { ",.!?;:…\"“”„".contains($0) }
+        for clause in clauses {
+            let words = clause.split(separator: " ").map(String.init)
+            guard (1...4).contains(words.count) else { continue }
+            var gender: Gender?
+            var name: String?
+            var valid = true
+            for word in words {
+                let lower = word.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "'’-"))
+                if let cast = cast.gender(of: lower), word.first?.isUppercase == true {
+                    gender = cast
+                    name = lower
+                } else if let title = Self.titles[lower] {
+                    gender = gender ?? title
+                } else if !Self.fillers.contains(lower) {
+                    valid = false
+                    break
+                }
+            }
+            guard valid, let gender else { continue }
+            genders.append(gender)
+            names.append(name ?? "")
+        }
+        let named = names.filter { !$0.isEmpty }
+        // Jeden oslovený (i opakovaně: „Yes, sir. Thank you, sir.“), jinak bez nápovědy.
+        guard Set(genders).count == 1, Set(named).count <= 1 else { return (nil, named) }
+        return (genders.first, named)
+    }
+
+    /// Oslovení a popisky s jasným rodem.
+    static let titles: [String: Gender] = [
+        "sir": .male, "mister": .male, "mr": .male, "lord": .male, "king": .male, "prince": .male,
+        "sire": .male, "uncle": .male, "brother": .male, "son": .male, "boy": .male, "lad": .male,
+        "man": .male, "dad": .male, "daddy": .male, "father": .male, "grandpa": .male, "grandfather": .male,
+        "husband": .male, "gentleman": .male, "sonny": .male, "bro": .male, "dude": .male,
+        "ma'am": .female, "ma’am": .female, "madam": .female, "madame": .female, "mrs": .female,
+        "miss": .female, "ms": .female, "lady": .female, "queen": .female, "princess": .female,
+        "aunt": .female, "auntie": .female, "sister": .female, "daughter": .female, "girl": .female,
+        "lass": .female, "woman": .female, "mom": .female, "mommy": .female, "mum": .female,
+        "mummy": .female, "mother": .female, "grandma": .female, "grandmother": .female, "wife": .female,
+        "missus": .female,
+    ]
+
+    /// Slova, která oslovení doprovázejí, ale rod neurčují.
+    static let fillers: Set<String> = [
+        "oh", "hey", "hi", "hello", "yes", "no", "dear", "my", "sweet", "poor", "young", "little", "old",
+        "good", "dr", "doctor", "captain", "general", "officer", "please", "thanks", "thank", "you", "come",
+        "on", "well", "okay", "ok", "wait", "listen", "look", "god", "dearest", "beloved", "noble",
+    ]
+}

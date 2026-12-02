@@ -155,13 +155,12 @@ struct TMDBClient {
         text.firstMatch(of: /tt\d{5,}/).map { String($0.output) }
     }
 
-    /// Najde titul podle `tmdb:123`, IMDb ID obsaženého v ID, nebo nakonec podle názvu a roku.
-    func info(id: String, type: String, name: String? = nil, year: String? = nil) async throws -> TMDBInfo? {
+    /// TMDB ID titulu podle `tmdb:123`, IMDb ID obsaženého v ID, nebo nakonec podle názvu a roku.
+    func resolve(id: String, type: String, name: String? = nil, year: String? = nil) async throws -> Int? {
         guard type == "movie" || type == "series" else { return nil }
         let isSeries = type == "series"
-        let tmdbID: Int
         if id.hasPrefix("tmdb:"), let number = id.split(separator: ":").dropFirst().first.flatMap({ Int($0) }) {
-            tmdbID = number
+            return number
         } else if let imdb = Self.imdbID(in: id) {
             struct Found: Decodable {
                 struct Match: Decodable { let id: Int }
@@ -169,14 +168,57 @@ struct TMDBClient {
                 let tvResults: [Match]
             }
             let found: Found = try await get("find/\(imdb)", ["external_source": "imdb_id"])
-            guard let match = (isSeries ? found.tvResults : found.movieResults).first else { return nil }
-            tmdbID = match.id
+            return (isSeries ? found.tvResults : found.movieResults).first?.id
         } else if let name, !name.isEmpty, let match = try await searchTitles(name, series: isSeries, year: year).first,
                   let number = Int(match.id.dropFirst("tmdb:".count)) {
-            tmdbID = number
-        } else {
-            return nil
+            return number
         }
+        return nil
+    }
+
+    /// Postavy a rod herců (offline překlad podle nich pozná rod oslovených a mluvčích).
+    /// U seriálu postavy ze všech řad.
+    func characters(id: String, type: String, name: String? = nil, year: String? = nil) async throws
+        -> [(name: String, gender: Gender)] {
+        guard let tmdbID = try await resolve(id: id, type: type, name: name, year: year) else { return [] }
+        // TMDB: 1 = žena, 2 = muž, 0 a 3 = neuvedeno / nebinární.
+        func gender(_ value: Int?) -> Gender? { value == 1 ? .female : (value == 2 ? .male : nil) }
+        if type == "series" {
+            struct Reply: Decodable {
+                struct Cast: Decodable {
+                    struct Role: Decodable { let character: String? }
+                    let gender: Int?
+                    let roles: [Role]?
+                }
+                let cast: [Cast]
+            }
+            let reply: Reply = try await get("tv/\(tmdbID)/aggregate_credits")
+            return reply.cast.flatMap { member -> [(name: String, gender: Gender)] in
+                guard let gender = gender(member.gender) else { return [] }
+                return (member.roles ?? []).compactMap { role -> (name: String, gender: Gender)? in
+                    guard let character = role.character, !character.isEmpty else { return nil }
+                    return (name: character, gender: gender)
+                }
+            }
+        }
+        struct Reply: Decodable {
+            struct Cast: Decodable {
+                let character: String?
+                let gender: Int?
+            }
+            let cast: [Cast]
+        }
+        let reply: Reply = try await get("movie/\(tmdbID)/credits")
+        return reply.cast.compactMap { member -> (name: String, gender: Gender)? in
+            guard let gender = gender(member.gender), let character = member.character, !character.isEmpty else { return nil }
+            return (name: character, gender: gender)
+        }
+    }
+
+    /// Najde titul podle `tmdb:123`, IMDb ID obsaženého v ID, nebo nakonec podle názvu a roku.
+    func info(id: String, type: String, name: String? = nil, year: String? = nil) async throws -> TMDBInfo? {
+        guard let tmdbID = try await resolve(id: id, type: type, name: name, year: year) else { return nil }
+        let isSeries = type == "series"
 
         struct Details: Decodable {
             struct Genre: Decodable { let name: String }

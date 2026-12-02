@@ -1,0 +1,61 @@
+name: Voice gender model
+
+# Převede JaesungHuh/voice-gender-classifier (MIT) do Core ML a nahraje ho jako vydání,
+# odkud si ho aplikace stáhne (rozpoznání, jestli titulek říká muž, nebo žena).
+on:
+  # Při změně skriptu jen převod a kontrola, bez nahrání.
+  push:
+    paths:
+      - scripts/convert_voice_gender.py
+      - .github/workflows/voice-gender.yml
+  workflow_dispatch:
+    inputs:
+      precision:
+        description: Přesnost vah (fp16 asi 31 MB, int8 asi 16 MB)
+        type: choice
+        options: [fp16, int8]
+        default: fp16
+      tag:
+        description: Značka vydání
+        default: voice-gender-v1
+      publish:
+        description: Nahrát do vydání
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  convert:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          pip install "torch==2.5.0" "torchaudio==2.5.0" "coremltools==8.3.0" huggingface_hub safetensors soundfile "numpy<2"
+          git clone --depth 1 https://github.com/JaesungHuh/voice-gender-classifier.git
+      - name: Convert
+        env:
+          VOICE_PRECISION: ${{ inputs.precision || 'fp16' }}
+        run: python scripts/convert_voice_gender.py
+      - name: Compile and pack
+        run: |
+          cd out-voice
+          xcrun coremlcompiler compile VoiceGender.mlpackage .
+          tar --format=ustar -cf ../model.tar VoiceGender.mlmodelc
+          cd ..
+          shasum -a 256 model.tar | cut -d' ' -f1 > model.tar.sha256
+          ls -la model.tar
+      - name: Publish
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Rozpoznání hlasu: JaesungHuh/voice-gender-classifier" \
+            --notes "ECAPA-TDNN (MIT, JaesungHuh/voice-gender-classifier) převedený do Core ML: jestli titulek říká muž, nebo žena." --prerelease
+          gh release upload "$TAG" model.tar model.tar.sha256 --clobber
