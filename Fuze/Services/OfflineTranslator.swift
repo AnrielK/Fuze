@@ -341,7 +341,11 @@ actor OfflineTranslator {
             guard let hidden = encoded.featureValue(for: "hidden")?.multiArrayValue else { throw TranslatorError.badOutput }
             beams = try await beamSearchLegacy(decoder: decoder, hidden: hidden, mask: mask, prefix: forced)
         }
-        return beams.map { Candidate(text: tokenizer.decode($0.tokens), score: $0.score, tokens: $0.tokens) }
+        return beams.map { beam in
+            var text = tokenizer.decode(beam.tokens)
+            if !forced.isEmpty { text = SubtitleText.matchCapitalization(text, to: source) }
+            return Candidate(text: text, score: beam.score, tokens: beam.tokens)
+        }
     }
 
     /// Vybere z rozšíření nové paprsky a dokončené věty. Stejné pravidlo jako transformers

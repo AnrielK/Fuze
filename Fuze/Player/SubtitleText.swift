@@ -61,6 +61,14 @@ enum SubtitleText {
         return result.replacingOccurrences(of: #"\bi\b"#, with: "I", options: .regularExpression)
     }
 
+    /// Velké první písmeno překladu, když ho má originál. Překlad navazující na předchozí repliku
+    /// model píše jako pokračování textu, takže někdy začne malým („odpustíte mi?“).
+    static func matchCapitalization(_ translation: String, to source: String) -> String {
+        guard let sourceFirst = source.first(where: \.isLetter), sourceFirst.isUppercase,
+              let index = translation.firstIndex(where: \.isLetter), translation[index].isLowercase else { return translation }
+        return translation.replacingCharacters(in: index...index, with: translation[index].uppercased())
+    }
+
     // MARK: Rozdělení na části k překladu
 
     /// Část titulku: buď se překládá, nebo zůstává, jak je (pomlčka dialogu, závorky, jméno mluvčího, ♪).

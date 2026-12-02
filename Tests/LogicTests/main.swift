@@ -51,6 +51,10 @@ check(SubtitleText.plan("Hello there.").isPlain, true, "obyčejná věta")
 check(SubtitleText.plan("- Hi.\n- Hello.").isPlain, false, "dialog není obyčejný")
 check(SubtitleText.sentenceCase("WHAT DID I SAY? i'M FINE."), "What did I say? I'm fine.", "velké I")
 
+check(SubtitleText.matchCapitalization("odpustíte mi?", to: "Will you forgive me?"), "Odpustíte mi?", "velké písmeno podle originálu")
+check(SubtitleText.matchCapitalization("„ano,“ řekl.", to: "\"Yes,\" he said."), "„Ano,“ řekl.", "velké písmeno za uvozovkou")
+check(SubtitleText.matchCapitalization("...a pak odešel.", to: "...and then he left."), "...a pak odešel.", "malé zůstane malé")
+
 // MARK: Skládání vět
 
 let cues = [
