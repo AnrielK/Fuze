@@ -10,6 +10,9 @@ on:
       tag:
         description: Značka vydání
         default: opus-mt-en-cs-v1
+      precision:
+        description: Přesnost vah (int8 = menší, fp16 = přesnější)
+        default: int8
 
 permissions:
   contents: write
@@ -27,6 +30,7 @@ jobs:
       - name: Convert
         env:
           OPUS_MODEL: ${{ inputs.model }}
+          OPUS_PRECISION: ${{ inputs.precision }}
         run: python scripts/convert_opus_mt.py
       - name: Compile and pack
         run: |

@@ -87,8 +87,10 @@ dec_ml = ct.convert(traced_dec, convert_to="mlprogram", minimum_deployment_targe
                             ct.TensorType(name="encoder_attention_mask", shape=(1, SRC_LEN), dtype=np.int32),
                             ct.TensorType(name="index", shape=(1,), dtype=np.int32)],
                     outputs=[ct.TensorType(name="logits", dtype=np.float32)])
-enc_ml = quantize(enc_ml)
-dec_ml = quantize(dec_ml)
+# int8 = poloviční velikost, fp16 = přesnější (váhy jen v poloviční přesnosti).
+if os.environ.get("OPUS_PRECISION", "int8") == "int8":
+    enc_ml = quantize(enc_ml)
+    dec_ml = quantize(dec_ml)
 enc_ml.save(f"{OUT}/Encoder.mlpackage")
 dec_ml.save(f"{OUT}/Decoder.mlpackage")
 
@@ -170,7 +172,7 @@ print(f"tokenizace: {len(samples) - mismatch}/{len(samples)} shod")
 if sys.platform == "darwin":
     enc_rt = ct.models.MLModel(f"{OUT}/Encoder.mlpackage")
     dec_rt = ct.models.MLModel(f"{OUT}/Decoder.mlpackage")
-    for s in samples[:6]:
+    for s in samples:
         src = encode(s)
         ids = np.full((1, SRC_LEN), PAD, dtype=np.int32)
         msk = np.zeros((1, SRC_LEN), dtype=np.int32)
