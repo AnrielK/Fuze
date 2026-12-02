@@ -61,6 +61,12 @@ check(SubtitleText.looksBroken("ne ne ne ne ne", source: "No."), true, "opakovan
 check(SubtitleText.looksBroken("...", source: "..."), false, "originál bez písmen")
 check(SubtitleText.looksBroken("Ach jo.", source: "Oh."), false, "krátký překlad")
 
+check(SubtitleText.collapseEcho("Ano, ano.", source: "Yes."), "Ano.", "zdvojené Ano")
+check(SubtitleText.collapseEcho("Ano, ano.", source: "Yes!"), "Ano!", "interpunkce z originálu")
+check(SubtitleText.collapseEcho("Ne, ne.", source: "No, no."), "Ne, ne.", "zdvojení v originálu zůstane")
+check(SubtitleText.collapseEcho("Ano, jistě.", source: "Yes."), "Ano, jistě.", "různá slova zůstanou")
+check(SubtitleText.collapseEcho("Bye-bye.", source: "Byebye."), "Bye-bye.", "bez mezery nic")
+
 // MARK: Skládání vět
 
 let cues = [
@@ -234,8 +240,12 @@ let late = scene.hint(for: [SubtitleCue(text: "I came alone.", start: 30, end: 3
 check(late.isEmpty, true, "po pauze bez odhadu")
 let dialog = scene.hint(for: [SubtitleCue(text: "- Hi.\n- Hello.", start: 31.5, end: 33)])
 check(dialog.isEmpty, true, "dialog v jednom titulku bez odhadu")
-check(GenderHint(speaker: .female, addressee: .male).prime, "I am a woman. You are a man.", "věta-nápověda")
-check(GenderHint().prime, "", "bez nápovědy")
+let both = GenderHint(speaker: .female, addressee: .male)
+check(both.prime(for: "I was so worried about you."), "I am a woman.", "o sobě: rod mluvčího")
+check(both.prime(for: "Were you there alone?"), "You are a man.", "oslovení: rod oslovovaného")
+check(both.prime(for: "It's raining."), "", "bez já a ty bez nápovědy")
+check(GenderHint(speaker: nil, addressee: .female).prime(for: "I'm ready."), "", "neznámý mluvčí")
+check(GenderHint().prime(for: "I came alone."), "", "bez nápovědy")
 
 print(failures == 0 ? "✓ všech \(passed) testů prošlo" : "✗ \(failures) selhalo, \(passed) prošlo")
 exit(failures == 0 ? 0 : 1)

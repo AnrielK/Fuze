@@ -84,6 +84,19 @@ enum SubtitleText {
         return false
     }
 
+    /// „Yes.“ → „Ano, ano.“: model jednoslovnou repliku rád zdvojí. Zdvojené slovo se zkrátí,
+    /// interpunkce podle originálu.
+    static func collapseEcho(_ translation: String, source: String) -> String {
+        let sourceWords = source.split(separator: " ")
+        guard sourceWords.count == 1,
+              let match = translation.wholeMatch(of: #/(\p{L}+)[,!]?\s+(\p{L}+)([.!?…]*)/#),
+              match.1.lowercased() == match.2.lowercased(),
+              source.lowercased().filter(\.isLetter) != String(match.1).lowercased() + String(match.2).lowercased()
+        else { return translation }
+        let punctuation = String(source.reversed().prefix { ".!?…".contains($0) }.reversed())
+        return String(match.1) + (punctuation.isEmpty ? String(match.3) : punctuation)
+    }
+
     // MARK: Rozdělení na části k překladu
 
     /// Část titulku: buď se překládá, nebo zůstává, jak je (pomlčka dialogu, závorky, jméno mluvčího, ♪).

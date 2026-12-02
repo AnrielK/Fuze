@@ -162,7 +162,7 @@ actor OfflineTranslator {
         // Krátká citoslovce („Oh.“, „No.“, „Hmm.“) kontext nepotřebují a model se na nich zacyklí;
         // nápověda rodu má smysl už od dvou slov („I'm ready.“ → „Jsem připravená.“).
         let context = Self.usesContext && words >= 3 ? contexts[scene] : nil
-        let prime = Self.usesGenderHints && words >= 2 && SubtitleText.hasLetters(source) ? hint.prime : ""
+        let prime = Self.usesGenderHints && words >= 2 ? hint.prime(for: source) : ""
         let key = [language, prime, context?.source ?? "", source].joined(separator: "|")
         if let hit = cache[key] { return finish(hit, source: source, scene: scene) }
         guard Self.isInstalled else { throw TranslatorError.notInstalled }
@@ -392,7 +392,7 @@ actor OfflineTranslator {
             beams = try await beamSearchLegacy(decoder: decoder, hidden: hidden, mask: mask, prefix: forced, maxNew: maxNew)
         }
         return beams.map { beam in
-            var text = tokenizer.decode(beam.tokens)
+            var text = SubtitleText.collapseEcho(tokenizer.decode(beam.tokens), source: source)
             if !forced.isEmpty { text = SubtitleText.matchCapitalization(text, to: source) }
             return Candidate(text: text, score: beam.score, tokens: beam.tokens)
         }

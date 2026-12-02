@@ -16,13 +16,24 @@ struct GenderHint: Hashable, Sendable {
 
     var isEmpty: Bool { speaker == nil && addressee == nil }
 
-    /// Anglická věta-nápověda, kterou model dostane před replikou.
-    var prime: String {
-        var parts: [String] = []
-        if let speaker { parts.append(speaker == .female ? "I am a woman." : "I am a man.") }
-        if let addressee { parts.append(addressee == .female ? "You are a woman." : "You are a man.") }
-        return parts.joined(separator: " ")
+    /// Anglická věta-nápověda, kterou model dostane před replikou. Jen jedna: dvojitá nápověda
+    /// („I am a man. You are a woman.“) model mate. Podle věty: mluví-li o sobě („I“, „me“),
+    /// rod mluvčího, jinak oslovuje-li („you“), rod oslovovaného.
+    func prime(for source: String) -> String {
+        let words = Set(source.lowercased().replacingOccurrences(of: "’", with: "'")
+            .split { !$0.isLetter && $0 != "'" }.map(String.init))
+        if let speaker, !words.isDisjoint(with: Self.firstPerson) {
+            return speaker == .female ? "I am a woman." : "I am a man."
+        }
+        if let addressee, !words.isDisjoint(with: Self.secondPerson) {
+            return addressee == .female ? "You are a woman." : "You are a man."
+        }
+        return ""
     }
+
+    private static let firstPerson: Set<String> = ["i", "i'm", "i've", "i'll", "i'd", "me", "myself", "im"]
+    private static let secondPerson: Set<String> = ["you", "you're", "you've", "you'll", "you'd", "yourself",
+                                                    "youre", "ya"]
 }
 
 /// Jména postav a jejich rod (z TMDB). Klíčem jsou jednotlivá slova jména malými písmeny;
