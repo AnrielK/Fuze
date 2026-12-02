@@ -62,11 +62,7 @@ final class MPVPlayer {
     /// Titulky se překládají na zařízení a kreslí v aplikaci.
     let translating = PlaybackPreferences.translate && PlaybackPreferences.translateTarget != nil
     /// Řádek titulků s časem, kdy se má ukázat (jen při překladu).
-    struct TimedLine: Equatable {
-        let text: String
-        let start: Double
-        let end: Double
-    }
+    typealias TimedLine = SubtitleCue
 
     /// O kolik sekund dřív se titulky čtou, aby se stihly přeložit.
     static let translationLookahead = 8.0
@@ -109,7 +105,9 @@ final class MPVPlayer {
         case .loaded: isLoaded = true
         case .ended: hasEnded = true
         case .failed(let message): error = message
-        case .subtitle(let text, let start, let end):
+        case .subtitle(let raw, let start, let end):
+            // Stejná úprava jako u souboru titulků, aby se našel předpřeklad.
+            let text = SubtitleText.normalize(raw)
             guard !text.isEmpty else { break }
             let lookahead = Self.translationLookahead
             // Začátek podle okamžiku, kdy mpv řádek ukázal; z časů mpv se bere jen délka,

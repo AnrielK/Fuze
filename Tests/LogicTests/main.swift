@@ -1,0 +1,194 @@
+// Testy logiky titulků a offline překladu, které nepotřebují UIKit ani Core ML.
+// CI je zkompiluje spolu se soubory aplikace (viz .github/workflows/build.yml):
+//   swiftc -o logic-tests Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleFile.swift \
+//     Fuze/Services/TarReader.swift Fuze/Services/SentencePiece.swift Tests/LogicTests/main.swift
+import Foundation
+
+var failures = 0
+var passed = 0
+
+func check<T: Equatable>(_ actual: T, _ expected: T, _ name: String, line: Int = #line) {
+    if actual == expected {
+        passed += 1
+    } else {
+        failures += 1
+        print("✗ \(name) (řádek \(line))\n    čekáno: \(expected)\n    je:     \(actual)")
+    }
+}
+
+/// Přeloží plán „překladačem“, který jen označí text.
+func fake(_ plan: SubtitleText.Plan) -> String { plan.assemble(plan.sources.map { "<\($0)>" }) }
+
+// MARK: Normalizace
+
+check(SubtitleText.normalize("<i>Hello</i>  there\r\n  <b>you</b> "), "Hello there\nyou", "HTML značky a mezery")
+check(SubtitleText.normalize("{\\an8}Top\\Nline"), "Top\nline", "ASS styly a \\N")
+check(SubtitleText.normalize("Tom &amp; Jerry&nbsp;!"), "Tom & Jerry !", "entity")
+check(SubtitleText.normalize("\n\nHi\n\n"), "Hi", "prázdné řádky")
+check(SubtitleText.normalize(SubtitleText.normalize("<i>A</i>\nB")), SubtitleText.normalize("<i>A</i>\nB"), "idempotentní")
+
+// MARK: Plán překladu
+
+check(fake(SubtitleText.plan("Where are you going?\nI don't know.")), "<Where are you going? I don't know.>",
+      "dva řádky jedné repliky se spojí")
+check(fake(SubtitleText.plan("- Where are you?\n- At home.")), "- <Where are you?>\n- <At home.>",
+      "dialog se překládá po replikách")
+check(fake(SubtitleText.plan("What?\n- Nothing.")), "<What?>\n- <Nothing.>", "dialog bez pomlčky u prvního")
+check(fake(SubtitleText.plan("-Hey!\n-What?")), "-<Hey!>\n-<What?>", "pomlčka bez mezery")
+check(fake(SubtitleText.plan("It was -5 degrees\n-- and cold")), "<It was -5 degrees -- and cold>", "není dialog")
+check(fake(SubtitleText.plan("[door slams]")), "[<door slams>]", "zvuk v závorkách")
+check(fake(SubtitleText.plan("(sighs) Fine, let's go.")), "(<sighs>) <Fine, let's go.>", "zvuk a text")
+check(fake(SubtitleText.plan("JOHN: Get down!")), "JOHN: <Get down!>", "jméno mluvčího")
+check(fake(SubtitleText.plan("Mr. Smith: hello")), "<Mr. Smith: hello>", "malá písmena nejsou jméno")
+check(fake(SubtitleText.plan("♪ Never gonna stop ♪")), "♪ <Never gonna stop> ♪", "hudba")
+check(fake(SubtitleText.plan("♪♪")), "♪♪", "jen noty")
+check(SubtitleText.plan("♪♪").sources, [], "jen noty se nepřekládají")
+check(SubtitleText.plan("1984").sources, [], "jen čísla")
+check(fake(SubtitleText.plan("I CAN'T BELIEVE IT! WHERE IS HE?")), "<I can't believe it! Where is he?>", "verzálky")
+check(fake(SubtitleText.plan("[GUNSHOT]")), "[<Gunshot>]", "verzálky v závorce")
+check(SubtitleText.plan("OK").sources, ["Ok"], "krátké verzálky")
+check(SubtitleText.plan("Hello there.").isPlain, true, "obyčejná věta")
+check(SubtitleText.plan("- Hi.\n- Hello.").isPlain, false, "dialog není obyčejný")
+check(SubtitleText.sentenceCase("WHAT DID I SAY? i'M FINE."), "What did I say? I'm fine.", "velké I")
+
+// MARK: Skládání vět
+
+let cues = [
+    SubtitleCue(text: "I told you that", start: 0, end: 1.5),
+    SubtitleCue(text: "we should go.", start: 1.6, end: 3),
+    SubtitleCue(text: "- Why?\n- Because.", start: 3.2, end: 5),
+    SubtitleCue(text: "And then", start: 5.1, end: 6),
+]
+check(SubtitleGrouping.nextGroup(cues, time: 0, isDone: { _ in false })?.map(\.text),
+      ["I told you that", "we should go."], "věta přes dva titulky")
+check(SubtitleGrouping.nextGroup(cues, time: 0, isDone: { $0.hasPrefix("I") || $0.hasPrefix("we") })?.map(\.text),
+      ["- Why?\n- Because."], "dialog se nespojuje")
+check(SubtitleGrouping.nextGroup(cues, time: 0, isDone: { !$0.hasPrefix("And") }) == nil, true,
+      "nedokončená věta na konci čeká na další titulek")
+check(SubtitleGrouping.nextGroup(cues, time: 0, isDone: { !$0.hasPrefix("And") }, complete: true)?.map(\.text),
+      ["And then"], "celý soubor nečeká")
+check(SubtitleGrouping.nextGroup(cues, time: 5, isDone: { _ in false }, complete: true, from: 5)?.map(\.text),
+      ["- Why?\n- Because."], "předpřeklad začíná u aktuálního času")
+check(SubtitleGrouping.nextGroup(cues, time: 5.5, isDone: { $0.hasPrefix("And") }, complete: true, from: 5.5)?.map(\.text),
+      ["I told you that", "we should go."], "po konci pokračuje od začátku")
+check(SubtitleGrouping.split("Řekl jsem ti, že bychom měli jít.", like: ["I told you that", "we should go."]),
+      ["Řekl jsem ti,", "že bychom měli jít."], "rozdělení podle čárky")
+
+let semaphore = DispatchSemaphore(value: 0)
+// Odpojená úloha: top-level kód může běžet na hlavním vlákně, které čeká na semafor.
+Task.detached {
+    let dialog = await SubtitleGrouping.translate([cues[2]]) { "[\($0)]" }
+    check(dialog, ["- [Why?]\n- [Because.]"], "překlad dialogu")
+    let failed = await SubtitleGrouping.translate([cues[2]]) { _ in throw CocoaError(.featureUnsupported) }
+    check(failed == nil, true, "chyba překladu vrátí nil")
+    let notes = await SubtitleGrouping.translate([SubtitleCue(text: "♪", start: 0, end: 1)]) { _ in "x" }
+    check(notes, ["♪"], "nic k překladu")
+    semaphore.signal()
+}
+semaphore.wait()
+
+// MARK: Soubory titulků
+
+let srt = """
+1
+00:00:01,000 --> 00:00:02,500
+<i>Hello</i> there.
+
+2
+00:00:03,000 --> 00:00:04,000 X1:0
+- Hi.
+- Bye.
+
+3
+00:01:00,000 --> 00:01:01,000
+
+"""
+let parsedSRT = SubtitleFile.parse(Data(srt.utf8), fileExtension: "srt")
+check(parsedSRT.map(\.text), ["Hello there.", "- Hi.\n- Bye."], "SRT text")
+check(parsedSRT.map(\.start), [1, 3], "SRT začátky")
+check(parsedSRT.first?.end, 2.5, "SRT konec")
+
+let vtt = "WEBVTT\n\nNOTE komentář\n\n00:01.000 --> 00:02.000 align:start\nFirst\n\nid2\n01:00:00.500 --> 01:00:01.000\nSecond\n"
+check(SubtitleFile.parse(Data(vtt.utf8), fileExtension: "vtt").map(\.start), [1, 3600.5], "WebVTT časy")
+
+let ass = """
+[Script Info]
+Title: test
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}Hello, world{\\i0}\\Nsecond line
+Dialogue: 0,0:00:03.50,0:00:04.00,Default,,0,0,0,,{\\p1}m 0 0 l 100 0
+"""
+let parsedASS = SubtitleFile.parse(Data(ass.utf8), fileExtension: "ass")
+check(parsedASS.map(\.text), ["Hello, world\nsecond line"], "ASS text s čárkou, bez kreslení")
+
+check(SubtitleFile.decode(Data([0xEF, 0xBB, 0xBF] + Array("Ahoj".utf8))), "Ahoj", "UTF-8 s BOM")
+check(SubtitleFile.decode(Data([0x43, 0x61, 0x66, 0xE9])), "Café", "Windows-1252")
+check(abs((SubtitleFile.time("01:02:03,450") ?? 0) - 3723.45) < 1e-9, true, "čas SRT")
+
+// MARK: Tar
+
+func tarHeader(_ name: String, size: Int, type: UInt8) -> Data {
+    var header = Data(count: 512)
+    header.replaceSubrange(0..<name.utf8.count, with: Array(name.utf8))
+    let sizeField = Array(String(format: "%011o", size).utf8) + [0]
+    header.replaceSubrange(124..<136, with: sizeField)
+    header[156] = type
+    header.replaceSubrange(257..<263, with: Array("ustar\0".utf8))
+    return header
+}
+
+do {
+    let root = FileManager.default.temporaryDirectory.appending(path: "fuze-tar-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let big = Data((0..<(TarReader.chunkSize * 2 + 123)).map { UInt8($0 % 251) })
+    var archive = Data()
+    archive += tarHeader("Model.mlmodelc/", size: 0, type: UInt8(ascii: "5"))
+    archive += tarHeader("Model.mlmodelc/weight.bin", size: big.count, type: UInt8(ascii: "0"))
+    archive += big + Data(count: (512 - big.count % 512) % 512)
+    archive += tarHeader("../evil.txt", size: 4, type: UInt8(ascii: "0")) + Data("evil".utf8) + Data(count: 508)
+    archive += tarHeader("tokenizer.json", size: 2, type: UInt8(ascii: "0")) + Data("{}".utf8) + Data(count: 510)
+    archive += Data(count: 1024)
+    let file = root.appending(path: "model.tar")
+    try archive.write(to: file)
+    let out = root.appending(path: "out")
+    try TarReader.extract(file, to: out)
+    check(try Data(contentsOf: out.appending(path: "Model.mlmodelc/weight.bin")), big, "tar: velký soubor po blocích")
+    check(try String(contentsOf: out.appending(path: "tokenizer.json"), encoding: .utf8), "{}", "tar: soubor za velkým")
+    check(FileManager.default.fileExists(atPath: root.appending(path: "evil.txt").path), false, "tar: cesta mimo cíl")
+    // Uříznutý archiv musí skončit chybou, ne tichým neúplným modelem.
+    try archive.prefix(512 * 3).write(to: file)
+    var threw = false
+    do { try TarReader.extract(file, to: root.appending(path: "out2")) } catch { threw = true }
+    check(threw, true, "tar: uříznutý archiv")
+    try? FileManager.default.removeItem(at: root)
+} catch {
+    failures += 1
+    print("✗ tar: \(error)")
+}
+
+// MARK: SentencePiece a oslovení
+
+let sp = SentencePiece(scores: ["▁Hello": -1, "▁he": -2, "llo": -2, "▁": -3, "H": -5, "e": -5, "l": -5, "o": -5,
+                                ",": -4, "▁world": -1],
+                       vocab: ["▁Hello": 10, "▁he": 11, "llo": 12, "▁": 13, ",": 14, "▁world": 15, "H": 16],
+                       pad: 0, eos: 1, unk: 2)
+check(sp.encode("Hello, world", prefix: 99, maxLength: 64), [99, 10, 14, 15, 1], "Viterbi + značka jazyka + EOS")
+check(sp.encode("Hello   world", maxLength: 64), [10, 15, 1], "víc mezer")
+check(sp.encode("Hello Ž", maxLength: 64), [10, 13, 2, 1], "neznámý znak = unk")
+check(sp.encode("Hello world Hello world", maxLength: 4), [10, 15, 10, 1], "oříznutí na délku")
+check(sp.decode([10, 14, 15, 1, 0]), "Hello, world", "dekódování")
+
+check(Formality.of("Kde jsi byl?"), -1, "tykání")
+check(Formality.of("Kde jste byl?"), 1, "vykání")
+check(Formality.of("Dej mi ty věci."), 0, "„ty“ jako ukazovací zájmeno se nepočítá")
+check(Formality.choose(["Pojď sem, ať tě vidím.", "Pojďte sem, ať vás vidím."], scores: [-0.5, -0.6], scene: 2),
+      "Pojďte sem, ať vás vidím.", "scéna s vykáním vybere vykání")
+check(Formality.choose(["Pojď sem, ať tě vidím.", "Pojďte sem, ať vás vidím."], scores: [-0.5, -0.6], scene: 1),
+      "Pojď sem, ať tě vidím.", "nejasná scéna nechá nejlepší")
+check(Formality.choose(["Pojď sem, ať tě vidím.", "Pojďte sem, ať vás vidím."], scores: [-0.5, -0.9], scene: 3),
+      "Pojď sem, ať tě vidím.", "o moc horší varianta se nevybere")
+
+print(failures == 0 ? "✓ všech \(passed) testů prošlo" : "✗ \(failures) selhalo, \(passed) prošlo")
+exit(failures == 0 ? 0 : 1)

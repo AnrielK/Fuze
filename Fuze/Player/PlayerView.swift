@@ -24,6 +24,10 @@ struct PlayerView: View {
     @State private var translation: TranslationSession.Configuration?
     @State private var translated: [String: String] = [:]
     @State private var translationKey: String?
+    /// Texty titulků ze souboru, který se překládá celý dopředu (offline model).
+    @State private var pretranslationKeys: Set<String> = []
+    @State private var pretranslation: (done: Int, total: Int)?
+    @State private var reportedTranslationError = false
 
     var body: some View {
         ZStack {
@@ -68,21 +72,29 @@ struct PlayerView: View {
         .persistentSystemOverlays(visible ? .automatic : .hidden)
         // Překlad titulků na zařízení (Apple Translation); jazyk titulků se pozná sám.
         .translationTask(translation) { session in
-            await translateLoop { text, _ in try await session.translate(text).targetText }
+            await translateLoop { text, _, _ in try await session.translate(text).targetText }
         }
-        // Online překlad (Google nebo DeepL), řádek po řádku.
+        // Google, DeepL nebo offline model, řádek po řádku s předstihem.
         .task {
             guard player.translating, PlaybackPreferences.translateEngine != .onDevice,
                   let target = PlaybackPreferences.translateTarget else { return }
             let engine = PlaybackPreferences.translateEngine
-            await translateLoop { text, context in
-                try await OnlineTranslator.translate(text, to: target, engine: engine, context: context)
+            if engine == .offline { await OfflineTranslator.shared.prewarm() }
+            await translateLoop { text, context, newScene in
+                if engine == .offline {
+                    return try await OfflineTranslator.shared.translate(text, to: target, scene: "live",
+                                                                        newScene: newScene, urgent: true)
+                }
+                return try await OnlineTranslator.translate(text, to: target, engine: engine, context: context)
             }
         }
+        // Offline model přeloží celý soubor externích titulků dopředu, od aktuální pozice.
+        .task(id: pretranslationSource) { await pretranslate() }
         .task {
             if player.translating, let target = PlaybackPreferences.translateTarget {
                 let engine = PlaybackPreferences.translateEngine
-                let model = engine == .offline ? OfflineModelStore.shared.installedVariant?.rawValue ?? "" : ""
+                let store = OfflineModelStore.shared
+                let model = engine == .offline ? "\(store.installedVariant?.rawValue ?? "")v\(store.installedVersion)" : ""
                 let key = TranslationCache.key(video: context.key + model, engine: engine, target: target)
                 translationKey = key
                 translated.merge(TranslationCache.load(key)) { current, _ in current }
@@ -167,29 +179,89 @@ struct PlayerView: View {
     }
 
     /// Překládá nadcházející řádky. Věta rozdělená do více titulků se přeloží vcelku
-    /// a překlad se pak rozdělí zpátky na jednotlivé titulky.
+    /// a překlad se pak rozdělí zpátky na jednotlivé titulky; repliky dialogu, popisy zvuků
+    /// a jména mluvčích se překládají zvlášť (`SubtitleText.plan`).
     /// Předchozí repliky se posílají jako kontext (DeepL, Google), aby překlad držel rod a tykání/vykání.
-    private func translateLoop(_ translate: (String, [String]) async throws -> String) async {
+    private func translateLoop(_ translate: (String, [String], Bool) async throws -> String) async {
         var history: [String] = []
         var lastEnd = -Double.infinity
         while !Task.isCancelled {
-            guard let group = SubtitleGrouping.nextGroup(player.subtitleLines, time: player.time,
-                                                       isDone: { translated[$0] != nil }) else {
+            let now = player.time
+            // Řádky ze souboru překládá předpřeklad; tady jen ty, které by jinak nestihl.
+            guard let group = SubtitleGrouping.nextGroup(player.subtitleLines, time: now, isDone: { text in
+                translated[text] != nil || pretranslationKeys.contains(text)
+                    && (player.subtitleLines.first { $0.text == text }?.start ?? 0) - now > 3
+            }) else {
                 try? await Task.sleep(for: .milliseconds(60))
                 continue
             }
-            let sources = group.map { SubtitleGrouping.flatten($0.text) }
-            let joined = sources.joined(separator: " ")
             // Po delší pauze (střih, přeskok) začíná nová scéna a starý kontext by mátl.
             if group[0].start - lastEnd > 20 || group[0].start < lastEnd - 1 { history.removeAll() }
-            // Když překlad selže, zůstane původní text a znovu se nezkouší.
-            let result = (try? await translate(joined, history)) ?? joined
-            history = Array((history + [joined]).suffix(3))
+            let context = history
+            var newScene = history.isEmpty
+            let results = await SubtitleGrouping.translate(group) { text in
+                defer { newScene = false }
+                return try await translate(text, context, newScene)
+            }
+            history = Array((history + group.map { SubtitleText.flatten($0.text) }).suffix(3))
             lastEnd = group.last?.end ?? lastEnd
-            let parts = SubtitleGrouping.split(result, like: sources)
-            for (line, part) in zip(group, parts) where translated[line.text] == nil {
+            // Když překlad selže, zůstane původní text a znovu se nezkouší.
+            if results == nil { reportTranslationFailure() }
+            for (line, part) in zip(group, results ?? group.map(\.text)) where translated[line.text] == nil {
                 translated[line.text] = part
             }
+        }
+    }
+
+    /// Soubor vybraných externích titulků, pokud se má překládat celý dopředu.
+    private var pretranslationSource: String? {
+        guard player.translating, PlaybackPreferences.translateEngine == .offline else { return nil }
+        return player.tracks.first { $0.type == "sub" && $0.selected }?.externalFile
+    }
+
+    /// Přeloží celý soubor titulků offline modelem: nejdřív od aktuální pozice do konce, pak začátek.
+    /// Po přeskoku pokračuje od nového místa. Výsledky jdou do stejné mapy jako živý překlad.
+    private func pretranslate() async {
+        pretranslationKeys = []
+        pretranslation = nil
+        guard let path = pretranslationSource, let target = PlaybackPreferences.translateTarget,
+              let data = try? Data(contentsOf: URL(filePath: path)) else { return }
+        let cues = SubtitleFile.parse(data, fileExtension: URL(filePath: path).pathExtension)
+        guard !cues.isEmpty else { return }
+        pretranslationKeys = Set(cues.map(\.text))
+        let total = Set(cues.map(\.text)).count
+        await OfflineTranslator.shared.prewarm()
+        var lastEnd = -Double.infinity
+        while !Task.isCancelled {
+            pretranslation = (pretranslationKeys.filter { translated[$0] != nil }.count, total)
+            guard let group = SubtitleGrouping.nextGroup(cues, time: player.time, isDone: { translated[$0] != nil },
+                                                         complete: true, from: player.time - 1) else { break }
+            var newScene = group[0].start - lastEnd > 20 || group[0].start < lastEnd - 1
+            let results = await SubtitleGrouping.translate(group) { text in
+                defer { newScene = false }
+                return try await OfflineTranslator.shared.translate(text, to: target, scene: "file", newScene: newScene)
+            }
+            lastEnd = group.last?.end ?? lastEnd
+            guard let results else {
+                reportTranslationFailure()
+                break
+            }
+            for (cue, part) in zip(group, results) where translated[cue.text] == nil {
+                translated[cue.text] = part
+            }
+        }
+        if !Task.isCancelled { pretranslation = nil }
+        if let translationKey { TranslationCache.save(translationKey, translated) }
+    }
+
+    /// Chyba překladu se ukáže jednou (třeba chybějící offline model), ne u každé repliky.
+    private func reportTranslationFailure() {
+        guard !reportedTranslationError else { return }
+        reportedTranslationError = true
+        if PlaybackPreferences.translateEngine == .offline, !OfflineModelStore.shared.isInstalled {
+            player.subtitleError = OfflineTranslator.TranslatorError.notInstalled.localizedDescription
+        } else {
+            player.subtitleError = "Část titulků se nepodařilo přeložit, zůstanou v originále."
         }
     }
 
@@ -239,6 +311,11 @@ struct PlayerView: View {
             if let message = player.subtitleError {
                 Text(message).font(.caption).padding(8).glassEffect()
                     .onTapGesture { player.subtitleError = nil }
+            }
+            if let pretranslation, pretranslation.done < pretranslation.total {
+                Label("Překládám titulky dopředu: \(pretranslation.done) z \(pretranslation.total)",
+                      systemImage: "character.book.closed")
+                    .font(.caption).padding(8).glassEffect()
             }
             if player.pip.isStarting {
                 Label("Spouštím obraz v obraze…", systemImage: "pip.enter")
@@ -375,78 +452,5 @@ private struct TranslatedSubtitle: View {
             .padding(.bottom, raised ? 90 : 24 + CGFloat(100 - PlaybackPreferences.subtitlePosition) * 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .animation(.easeOut(duration: 0.2), value: raised)
-    }
-}
-
-/// Spojování titulků do vět před překladem a rozdělení překladu zpátky.
-enum SubtitleGrouping {
-    /// Řádek končí větou (tečka, otazník, vykřičník, tři tečky, uvozovky za nimi, hudba).
-    static func endsSentence(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'”’»)]}</i>"))
-        guard let last = trimmed.last else { return true }
-        return ".?!…♪".contains(last)
-    }
-
-    static func flatten(_ text: String) -> String {
-        text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
-    }
-
-    /// Další skupina řádků k překladu, nebo nil, když se má počkat na pokračování věty.
-    static func nextGroup(_ lines: [MPVPlayer.TimedLine], time: Double,
-                          isDone: (String) -> Bool) -> [MPVPlayer.TimedLine]? {
-        let sorted = lines.sorted { $0.start < $1.start }
-        guard let first = sorted.firstIndex(where: { !isDone($0.text) }) else { return nil }
-        var group = [sorted[first]]
-        var index = first
-        while !endsSentence(group.last!.text), group.count < 4, index + 1 < sorted.count,
-              sorted[index + 1].start - group.last!.end < 2 {
-            index += 1
-            group.append(sorted[index])
-        }
-        // Věta zatím nemá konec a další titulek ještě nepřišel: počká se, dokud je čas.
-        if !endsSentence(group.last!.text), index == sorted.count - 1, group.count < 4,
-           group[0].start - time > 2 {
-            return nil
-        }
-        return group
-    }
-
-    /// Rozdělí překlad na tolik částí, kolik bylo titulků, podle délky originálů;
-    /// hranice se posune na čárku nebo jiné interpunkční znaménko, je-li poblíž.
-    static func split(_ translation: String, like sources: [String]) -> [String] {
-        guard sources.count > 1 else { return [translation] }
-        let words = translation.split(separator: " ").map(String.init)
-        guard words.count >= sources.count else {
-            return [translation] + Array(repeating: "", count: sources.count - 1)
-        }
-        let weights = sources.map { Double(max($0.count, 1)) }
-        let total = weights.reduce(0, +)
-        var result: [String] = []
-        var start = 0
-        var cumulative = 0.0
-        for (k, weight) in weights.enumerated() {
-            if k == weights.count - 1 {
-                result.append(words[start...].joined(separator: " "))
-                break
-            }
-            cumulative += weight
-            let remainingParts = weights.count - k - 1
-            var cut = Int((Double(words.count) * cumulative / total).rounded())
-            cut = min(max(cut, start + 1), words.count - remainingParts)
-            // Hledá interpunkci do dvou slov od odhadu.
-            let window = max(start + 1, cut - 2)...min(words.count - remainingParts, cut + 2)
-            if let punctuated = window.filter({ isBreak(words[$0 - 1]) }).min(by: { abs($0 - cut) < abs($1 - cut) }) {
-                cut = punctuated
-            }
-            result.append(words[start..<cut].joined(separator: " "))
-            start = cut
-        }
-        return result
-    }
-
-    private static func isBreak(_ word: String) -> Bool {
-        guard let last = word.last else { return false }
-        return ",;:–—-.?!…".contains(last)
     }
 }

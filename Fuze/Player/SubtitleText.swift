@@ -1,0 +1,303 @@
+import Foundation
+
+/// Jeden titulek s časem zobrazení.
+struct SubtitleCue: Equatable, Sendable {
+    let text: String
+    let start: Double
+    let end: Double
+}
+
+/// Úprava textu titulků před překladem a po něm. Jen Foundation, aby šlo testovat mimo aplikaci.
+enum SubtitleText {
+    // MARK: Normalizace
+
+    /// Text titulku bez formátování (HTML značky, styly ASS), s oříznutými řádky a bez prázdných řádků.
+    /// Stejně se upraví text z mpv (`sub-text`) i ze souboru, takže slouží i jako klíč překladu.
+    static func normalize(_ text: String) -> String {
+        var value = text
+            .replacingOccurrences(of: "\\N", with: "\n")
+            .replacingOccurrences(of: "\\n", with: "\n")
+            .replacingOccurrences(of: "\\h", with: " ")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        value = value.replacingOccurrences(of: #"\{[^}]*\}"#, with: "", options: .regularExpression)
+        value = value.replacingOccurrences(of: #"</?[A-Za-z][^>]*>"#, with: "", options: .regularExpression)
+        for (entity, character) in entities { value = value.replacingOccurrences(of: entity, with: character) }
+        return value.split(whereSeparator: \.isNewline)
+            .map { $0.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\u{00A0}" }).joined(separator: " ") }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+    }
+
+    private static let entities = [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""),
+                                   ("&#39;", "'"), ("&apos;", "'"), ("&amp;", "&")]
+
+    static func flatten(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+    }
+
+    static func hasLetters(_ text: String) -> Bool { text.contains(where: \.isLetter) }
+
+    /// Řádek celý velkými písmeny (titulky pro neslyšící, křik).
+    static func isAllCaps(_ text: String) -> Bool {
+        let letters = text.filter(\.isLetter)
+        return letters.count >= 2 && !letters.contains(where: \.isLowercase)
+    }
+
+    /// VERZÁLKY na běžný text: malá písmena, velké na začátku věty a samostatné „I“.
+    /// Model se učil na běžném textu, na verzálkách si vymýšlí.
+    static func sentenceCase(_ text: String) -> String {
+        var result = ""
+        var capitalize = true
+        for character in text.lowercased() {
+            if capitalize, character.isLetter {
+                result += character.uppercased()
+                capitalize = false
+            } else {
+                result.append(character)
+            }
+            if ".!?…".contains(character) { capitalize = true }
+        }
+        return result.replacingOccurrences(of: #"\bi\b"#, with: "I", options: .regularExpression)
+    }
+
+    // MARK: Rozdělení na části k překladu
+
+    /// Část titulku: buď se překládá, nebo zůstává, jak je (pomlčka dialogu, závorky, jméno mluvčího, ♪).
+    enum Piece: Equatable, Sendable {
+        case literal(String)
+        case translate(String)
+    }
+
+    /// Plán překladu jednoho titulku.
+    struct Plan: Equatable, Sendable {
+        let pieces: [Piece]
+
+        /// Texty k překladu v pořadí.
+        var sources: [String] {
+            pieces.compactMap { piece -> String? in
+                if case .translate(let text) = piece { return text }
+                return nil
+            }
+        }
+
+        /// Celý titulek je jedna souvislá věta bez dialogu, závorek a značek; jen takový se smí
+        /// spojit s dalšími titulky do jedné věty.
+        var isPlain: Bool {
+            if pieces.count == 1, case .translate = pieces[0] { return true }
+            return false
+        }
+
+        /// Složí výsledek: přeložené části v pořadí `sources`, ostatní beze změny.
+        func assemble(_ translations: [String]) -> String {
+            var iterator = translations.makeIterator()
+            var result = ""
+            for piece in pieces {
+                switch piece {
+                case .literal(let text): result += text
+                case .translate(let text): result += iterator.next() ?? text
+                }
+            }
+            return result
+        }
+    }
+
+    static func plan(_ raw: String) -> Plan {
+        let text = normalize(raw)
+        let lines = text.split(whereSeparator: \.isNewline).map(String.init)
+        // Dialog: další řádek začíná pomlčkou (první mluvčí ji někdy nemá).
+        if lines.count > 1, lines.dropFirst().contains(where: isDialogLine) {
+            var pieces: [Piece] = []
+            for (index, line) in lines.enumerated() {
+                if index > 0 { pieces.append(.literal("\n")) }
+                if let dash = dialogPrefix(line) {
+                    pieces.append(.literal(dash))
+                    pieces += unit(String(line.dropFirst(dash.count)))
+                } else {
+                    pieces += unit(line)
+                }
+            }
+            return Plan(pieces: merge(pieces))
+        }
+        return Plan(pieces: merge(unit(flatten(text))))
+    }
+
+    static func isDialogLine(_ line: String) -> Bool { dialogPrefix(line) != nil }
+
+    /// Pomlčka na začátku řádku i s mezerou za ní („- “, „-“, „– “).
+    private static func dialogPrefix(_ line: String) -> String? {
+        guard let first = line.first, "-–—".contains(first) else { return nil }
+        let rest = line.dropFirst()
+        // „--“ nebo „-5 °C“ nejsou dialog.
+        guard let next = rest.first, next == " " || next.isLetter || "\"'„“¿¡".contains(next) else { return nil }
+        let spaces = rest.prefix { $0 == " " }
+        return String(first) + spaces
+    }
+
+    /// Jedna replika: jméno mluvčího, hudba a závorky zůstanou, text mezi nimi se přeloží.
+    private static func unit(_ text: String) -> [Piece] {
+        var rest = Substring(text)
+        var head: [Piece] = []
+        var tail: [Piece] = []
+        // Hudba: ♪ text ♪
+        let notes = Set<Character>(["♪", "♫", "#"])
+        let leading = rest.prefix { notes.contains($0) || $0 == " " }
+        if leading.contains(where: { notes.contains($0) }) {
+            head.append(.literal(String(leading)))
+            rest = rest.dropFirst(leading.count)
+        }
+        let trailing = String(rest.reversed().prefix { notes.contains($0) || $0 == " " }.reversed())
+        if trailing.contains(where: { notes.contains($0) }) {
+            tail.insert(.literal(trailing), at: 0)
+            rest = rest.dropLast(trailing.count)
+        }
+        // Jméno mluvčího velkými písmeny: „JOHN:“, „MAN 2:“.
+        if let match = rest.range(of: #"^[A-Z][A-Z0-9 .'’\-]{0,24}:\s+"#, options: .regularExpression),
+           !rest[match].contains(where: \.isLowercase) {
+            head.append(.literal(String(rest[match])))
+            rest = rest[match.upperBound...]
+        }
+        return head + brackets(String(rest)) + tail
+    }
+
+    /// Popis zvuků v závorkách se přeloží zvlášť a závorky zůstanou.
+    private static func brackets(_ text: String) -> [Piece] {
+        var pieces: [Piece] = []
+        var rest = Substring(text)
+        while let range = rest.range(of: #"[\[(][^\])]*[\])]"#, options: .regularExpression) {
+            pieces += plain(String(rest[..<range.lowerBound]))
+            let inner = rest[range].dropFirst().dropLast()
+            pieces.append(.literal(String(rest[range].first!)))
+            pieces += plain(String(inner))
+            pieces.append(.literal(String(rest[range].last!)))
+            rest = rest[range.upperBound...]
+        }
+        return pieces + plain(String(rest))
+    }
+
+    /// Text k překladu; mezery na okrajích a texty bez písmen zůstanou beze změny.
+    private static func plain(_ text: String) -> [Piece] {
+        guard !text.isEmpty else { return [] }
+        let core = text.trimmingCharacters(in: .whitespaces)
+        guard hasLetters(core) else { return [.literal(text)] }
+        let leading = String(text.prefix { $0 == " " })
+        let trailing = String(text.reversed().prefix { $0 == " " })
+        var pieces: [Piece] = []
+        if !leading.isEmpty { pieces.append(.literal(leading)) }
+        pieces.append(.translate(isAllCaps(core) ? sentenceCase(core) : core))
+        if !trailing.isEmpty { pieces.append(.literal(trailing)) }
+        return pieces
+    }
+
+    /// Sousední doslovné části se spojí.
+    private static func merge(_ pieces: [Piece]) -> [Piece] {
+        var result: [Piece] = []
+        for piece in pieces {
+            if case .literal(let text) = piece, case .literal(let previous)? = result.last {
+                result[result.count - 1] = .literal(previous + text)
+            } else if case .literal(let text) = piece, text.isEmpty {
+                continue
+            } else {
+                result.append(piece)
+            }
+        }
+        return result
+    }
+}
+
+/// Skládání vět rozdělených do více titulků a rozdělení překladu zpátky.
+enum SubtitleGrouping {
+    /// Řádek končí větou (tečka, otazník, vykřičník, tři tečky, uvozovky za nimi, hudba).
+    static func endsSentence(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'”’»)]}"))
+        guard let last = trimmed.last else { return true }
+        return ".?!…♪".contains(last)
+    }
+
+    /// Další skupina řádků k překladu, nebo nil, když se má počkat na pokračování věty.
+    /// - `complete`: seznam je celý soubor, na další titulky se nečeká.
+    /// - `from`: hledá se od tohoto času (předpřeklad začíná u aktuální pozice, pak zbytek).
+    static func nextGroup(_ lines: [SubtitleCue], time: Double, isDone: (String) -> Bool,
+                          complete: Bool = false, from: Double? = nil) -> [SubtitleCue]? {
+        let sorted = lines.sorted { $0.start < $1.start }
+        let startIndex = from.flatMap { time in sorted.firstIndex { $0.end >= time } } ?? 0
+        guard let first = sorted[startIndex...].firstIndex(where: { !isDone($0.text) })
+                ?? sorted[..<startIndex].firstIndex(where: { !isDone($0.text) }) else { return nil }
+        var group = [sorted[first]]
+        var index = first
+        // Spojují se jen obyčejné věty; dialog, závorky nebo jméno mluvčího se překládají samostatně.
+        guard SubtitleText.plan(sorted[first].text).isPlain else { return group }
+        while !endsSentence(group.last!.text), group.count < 4, index + 1 < sorted.count,
+              sorted[index + 1].start - group.last!.end < 2,
+              SubtitleText.plan(sorted[index + 1].text).isPlain {
+            index += 1
+            group.append(sorted[index])
+        }
+        // Věta zatím nemá konec a další titulek ještě nepřišel: počká se, dokud je čas.
+        if !complete, !endsSentence(group.last!.text), index == sorted.count - 1, group.count < 4,
+           group[0].start - time > 2 {
+            return nil
+        }
+        return group
+    }
+
+    /// Rozdělí překlad na tolik částí, kolik bylo titulků, podle délky originálů;
+    /// hranice se posune na čárku nebo jiné interpunkční znaménko, je-li poblíž.
+    static func split(_ translation: String, like sources: [String]) -> [String] {
+        guard sources.count > 1 else { return [translation] }
+        let words = translation.split(separator: " ").map(String.init)
+        guard words.count >= sources.count else {
+            return [translation] + Array(repeating: "", count: sources.count - 1)
+        }
+        let weights = sources.map { Double(max($0.count, 1)) }
+        let total = weights.reduce(0, +)
+        var result: [String] = []
+        var start = 0
+        var cumulative = 0.0
+        for (k, weight) in weights.enumerated() {
+            if k == weights.count - 1 {
+                result.append(words[start...].joined(separator: " "))
+                break
+            }
+            cumulative += weight
+            let remainingParts = weights.count - k - 1
+            var cut = Int((Double(words.count) * cumulative / total).rounded())
+            cut = min(max(cut, start + 1), words.count - remainingParts)
+            // Hledá interpunkci do dvou slov od odhadu.
+            let window = max(start + 1, cut - 2)...min(words.count - remainingParts, cut + 2)
+            if let punctuated = window.filter({ isBreak(words[$0 - 1]) }).min(by: { abs($0 - cut) < abs($1 - cut) }) {
+                cut = punctuated
+            }
+            result.append(words[start..<cut].joined(separator: " "))
+            start = cut
+        }
+        return result
+    }
+
+    private static func isBreak(_ word: String) -> Bool {
+        guard let last = word.last else { return false }
+        return ",;:–—-.?!…".contains(last)
+    }
+
+    /// Přeloží skupinu titulků a vrátí překlad pro každý z nich, nebo nil, když překlad selhal.
+    /// Víc titulků = jedna věta (přeloží se vcelku a rozdělí); jeden titulek se přeloží podle plánu
+    /// (každá replika dialogu, závorka a text zvlášť). `translate` dostává jen texty k překladu.
+    static func translate(_ group: [SubtitleCue],
+                          using translate: (String) async throws -> String) async -> [String]? {
+        if group.count > 1 {
+            let sources = group.map { SubtitleText.plan($0.text).sources.joined(separator: " ") }
+            guard let result = try? await translate(sources.joined(separator: " ")) else { return nil }
+            return split(result, like: sources)
+        }
+        let plan = SubtitleText.plan(group[0].text)
+        // Nic k překladu (♪, jen čísla): titulek zůstane, jak je.
+        guard !plan.sources.isEmpty else { return [group[0].text] }
+        var parts: [String] = []
+        for source in plan.sources {
+            guard let part = try? await translate(source) else { return nil }
+            parts.append(part)
+        }
+        return [plan.assemble(parts)]
+    }
+}
