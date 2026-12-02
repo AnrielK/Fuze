@@ -104,9 +104,19 @@ for i in range(sp.get_piece_size()):
         continue
     pieces.append([sp.id_to_piece(i), float(sp.get_score(i))])
 vocab = tok.get_vocab()
+# Některé modely (tc-big) mají oddělený slovník cílového jazyka.
+target_vocab = dict(tok.target_encoder) if getattr(tok, "separate_vocabs", False) else vocab
+# Vícejazyčné modely chtějí na začátku věty značku cílového jazyka, např. >>ces<<.
+LANG_CODES = {"cs": ">>ces<<", "sk": ">>slk<<"}
+targets = {code: vocab[token] for code, token in LANG_CODES.items() if token in vocab}
+DEFAULT_TARGET = targets.get("cs")
+print("targets", targets, "separate vocabs", target_vocab is not vocab)
+payload = {"pieces": pieces, "vocab": vocab, "pad": PAD, "eos": EOS, "unk": UNK,
+           "srcLength": SRC_LEN, "decLength": DEC_LEN, "beam": BEAM, "model": NAME, "targets": targets}
+if target_vocab is not vocab:
+    payload["targetVocab"] = target_vocab
 with open(f"{OUT}/tokenizer.json", "w", encoding="utf-8") as f:
-    json.dump({"pieces": pieces, "vocab": vocab, "pad": PAD, "eos": EOS, "unk": UNK,
-               "srcLength": SRC_LEN, "decLength": DEC_LEN, "beam": BEAM, "model": NAME}, f, ensure_ascii=False)
+    json.dump(payload, f, ensure_ascii=False)
 print("pieces", len(pieces), "vocab", len(vocab))
 
 # --- Kontrola: stejný algoritmus jako ve Swiftu ---
@@ -148,11 +158,12 @@ def encode(text):
         start, piece = back[end]
         out.append(vocab.get(piece, UNK) if piece is not None else UNK)
         end = start
-    return list(reversed(out))[: SRC_LEN - 1] + [EOS]
+    prefix = [DEFAULT_TARGET] if DEFAULT_TARGET is not None else []
+    return (prefix + list(reversed(out)))[: SRC_LEN - 1] + [EOS]
 
 
 def decode(ids):
-    inverse = {v: k for k, v in vocab.items()}
+    inverse = {v: k for k, v in target_vocab.items()}
     text = "".join(inverse.get(i, "") for i in ids if i not in (PAD, EOS, UNK))
     return text.replace("▁", " ").strip()
 
@@ -164,7 +175,7 @@ samples = ["Hello, how are you?", "I'll be back in five minutes.", "Don't move! 
            "Who's there?"]
 mismatch = 0
 for s in samples:
-    ref = tok(s).input_ids
+    ref = tok((">>ces<< " if DEFAULT_TARGET is not None else "") + s).input_ids
     mine = encode(s)
     if ref != mine:
         mismatch += 1
@@ -195,7 +206,8 @@ if sys.platform == "darwin":
             if nxt == EOS:
                 break
             out.append(nxt)
-        ref = model.generate(**tok([s], return_tensors="pt"), num_beams=1, do_sample=False, max_new_tokens=DEC_LEN)
+        ref = model.generate(**tok([(">>ces<< " if DEFAULT_TARGET is not None else "") + s], return_tensors="pt"),
+                             num_beams=1, do_sample=False, max_new_tokens=DEC_LEN)
         print("EN:", s)
         print("  HF    :", tok.decode(ref[0], skip_special_tokens=True))
         print("  CoreML:", decode(out[1:]))
@@ -264,7 +276,8 @@ if sys.platform == "darwin" and os.environ.get("OPUS_BEAM_CHECK") == "1":
               "Don't move! Put the gun down.", "Where were you on the night of December 24th?"]
     for s in dialog:
         cands = beam(s)
-        ref = model.generate(**tok([s], return_tensors="pt"), num_beams=4, max_new_tokens=DEC_LEN)
+        ref = model.generate(**tok([(">>ces<< " if DEFAULT_TARGET is not None else "") + s], return_tensors="pt"),
+                             num_beams=4, max_new_tokens=DEC_LEN)
         print("EN:", s)
         print("  HF beam :", tok.decode(ref[0], skip_special_tokens=True))
         for text, score in cands[:4]:
