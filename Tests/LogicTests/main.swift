@@ -55,6 +55,12 @@ check(SubtitleText.matchCapitalization("odpustíte mi?", to: "Will you forgive m
 check(SubtitleText.matchCapitalization("„ano,“ řekl.", to: "\"Yes,\" he said."), "„Ano,“ řekl.", "velké písmeno za uvozovkou")
 check(SubtitleText.matchCapitalization("...a pak odešel.", to: "...and then he left."), "...a pak odešel.", "malé zůstane malé")
 
+check(SubtitleText.looksBroken(". . . . . . . . . .", source: "Oh."), true, "zacyklené tečky")
+check(SubtitleText.looksBroken("Ne, ne, ne!", source: "No, no, no!"), false, "opakování z originálu je v pořádku")
+check(SubtitleText.looksBroken("ne ne ne ne ne", source: "No."), true, "opakované slovo")
+check(SubtitleText.looksBroken("...", source: "..."), false, "originál bez písmen")
+check(SubtitleText.looksBroken("Ach jo.", source: "Oh."), false, "krátký překlad")
+
 // MARK: Skládání vět
 
 let cues = [

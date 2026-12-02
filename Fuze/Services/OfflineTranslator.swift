@@ -159,10 +159,20 @@ actor OfflineTranslator {
         defer { release() }
         if let hit = cache[key] { return finish(hit, source: source, scene: scene) }
         try load()
-        var variants = try await candidates(for: source, language: language, context: context)
-        // Model někdy po vynuceném začátku hned skončí; pak se replika přeloží samostatně.
-        if context != nil, variants.first?.text.isEmpty ?? true {
-            variants = try await candidates(for: source, language: language, context: nil)
+        // Zacyklené a prázdné varianty pryč; když nezbyde nic, přeloží se replika bez kontextu,
+        // a když ani to ne, zůstane originál (chyba se ukáže jednou).
+        func usable(_ list: [Candidate]) -> [Candidate] {
+            list.filter { !$0.text.isEmpty && !SubtitleText.looksBroken($0.text, source: source) }
+        }
+        let first = try await candidates(for: source, language: language, context: context)
+        var variants = usable(first)
+        if variants.isEmpty, context != nil {
+            let plain = try await candidates(for: source, language: language, context: nil)
+            variants = usable(plain)
+        }
+        guard !variants.isEmpty else {
+            contexts[scene] = nil
+            throw TranslatorError.badOutput
         }
         let text = Formality.choose(variants.map { $0.text }, scores: variants.map { $0.score },
                                     scene: scenes[scene, default: 0])
@@ -312,6 +322,8 @@ actor OfflineTranslator {
         guard let encoder, let decoder, let tokenizer else { throw TranslatorError.notInstalled }
         let languageToken = targets[language] ?? targets["cs"]
         var ids = tokenizer.encode(source, prefix: languageToken, maxLength: srcLength)
+        // Překlad nejvýš 3× delší než zdroj (+8), ať se zacyklení nenatáhne do maximální délky.
+        let maxNew = ids.count * 3 + 8
         var forced: [Int] = []
         if let context {
             let joined = tokenizer.encode(context.source + " " + source, prefix: languageToken, maxLength: Int.max)
@@ -336,10 +348,11 @@ actor OfflineTranslator {
         if usesCache {
             guard let crossK = encoded.featureValue(for: "cross_k")?.multiArrayValue,
                   let crossV = encoded.featureValue(for: "cross_v")?.multiArrayValue else { throw TranslatorError.badOutput }
-            beams = try await beamSearchCached(decoder: decoder, crossK: crossK, crossV: crossV, mask: mask, prefix: forced)
+            beams = try await beamSearchCached(decoder: decoder, crossK: crossK, crossV: crossV, mask: mask,
+                                               prefix: forced, maxNew: maxNew)
         } else {
             guard let hidden = encoded.featureValue(for: "hidden")?.multiArrayValue else { throw TranslatorError.badOutput }
-            beams = try await beamSearchLegacy(decoder: decoder, hidden: hidden, mask: mask, prefix: forced)
+            beams = try await beamSearchLegacy(decoder: decoder, hidden: hidden, mask: mask, prefix: forced, maxNew: maxNew)
         }
         return beams.map { beam in
             var text = tokenizer.decode(beam.tokens)
@@ -375,7 +388,7 @@ actor OfflineTranslator {
 
     /// Beam search s KV cache (formát 3). Cache paprsků se po každém kroku přeuspořádá podle rodičů.
     private func beamSearchCached(decoder: MLModel, crossK: MLMultiArray, crossV: MLMultiArray,
-                                  mask: MLMultiArray, prefix: [Int]) async throws -> [Beam] {
+                                  mask: MLMultiArray, prefix: [Int], maxNew: Int) async throws -> [Beam] {
         guard let constraint = decoder.modelDescription.inputDescriptionsByName["self_k"]?.multiArrayConstraint,
               constraint.shape.count == 5 else { throw TranslatorError.badOutput }
         let shape = constraint.shape
@@ -416,7 +429,7 @@ actor OfflineTranslator {
         var beams = [Beam(tokens: [], logProb: 0, row: 0)]
         var finished: [Beam] = []
         var done = false
-        for step in forced.count..<limit {
+        for step in forced.count..<min(limit, forced.count + maxNew) {
             for row in 0..<rows {
                 let beam = beams[min(row, beams.count - 1)]
                 let previous = beam.tokens.last ?? forced.last
@@ -435,6 +448,9 @@ actor OfflineTranslator {
                     // Po vynuceném začátku nesmí překlad hned skončit (jako min_new_tokens=1),
                     // jinak model bere předchozí repliku za celý překlad a vrátí prázdný text.
                     if !forced.isEmpty, step == forced.count, token == eos { continue }
+                    // Stejný token potřetí za sebou ne (zacyklení „. . . . .“).
+                    if beam.tokens.count >= 2, beam.tokens[beam.tokens.count - 1] == token,
+                       beam.tokens[beam.tokens.count - 2] == token { continue }
                     let logProb = MultiArray.value(values, [row, j])
                     expansions.append(Beam(tokens: beam.tokens + [token], logProb: beam.logProb + logProb, row: row))
                 }
@@ -467,7 +483,7 @@ actor OfflineTranslator {
 
     /// Beam search starším dekodérem (formát 2): celá sekvence v každém kroku.
     private func beamSearchLegacy(decoder: MLModel, hidden: MLMultiArray, mask: MLMultiArray,
-                                  prefix: [Int]) async throws -> [Beam] {
+                                  prefix: [Int], maxNew: Int) async throws -> [Beam] {
         let batch = self.batch
         let width = beamWidth
         let hiddenCount = hidden.count
@@ -496,7 +512,7 @@ actor OfflineTranslator {
         var beams = [Beam(tokens: [], logProb: 0)]
         var finished: [Beam] = []
         var done = false
-        for step in forced.count..<(decLength - 1) {
+        for step in forced.count..<min(decLength - 1, forced.count + maxNew) {
             index[0] = NSNumber(value: step)
             var expansions: [Beam] = []
             var offset = 0
@@ -516,7 +532,8 @@ actor OfflineTranslator {
                 let vocabSize = logits.shape.last?.intValue ?? logits.count / batch
                 for (row, beam) in chunk.enumerated() {
                     for (token, logProb) in topLogProbs(logits, row: row, vocabSize: vocabSize, k: 2 * width)
-                    where forced.isEmpty || step > forced.count || token != eos {
+                    where (forced.isEmpty || step > forced.count || token != eos)
+                        && !(beam.tokens.count >= 2 && beam.tokens.suffix(2).allSatisfy { $0 == token }) {
                         expansions.append(Beam(tokens: beam.tokens + [token], logProb: beam.logProb + logProb))
                     }
                 }

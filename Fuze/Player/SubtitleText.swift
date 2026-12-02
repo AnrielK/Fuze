@@ -69,6 +69,21 @@ enum SubtitleText {
         return translation.replacingCharacters(in: index...index, with: translation[index].uppercased())
     }
 
+    /// Zacyklený nebo nesmyslný výstup modelu („. . . . .“, opakování, bez písmen, mnohem delší než originál).
+    static func looksBroken(_ translation: String, source: String) -> Bool {
+        if hasLetters(source), !hasLetters(translation) { return true }
+        if translation.count > source.count * 3 + 20 { return true }
+        // Stejné slovo nebo znak čtyřikrát za sebou.
+        var previous = ""
+        var run = 0
+        for word in translation.lowercased().split(separator: " ") {
+            run = word == previous ? run + 1 : 1
+            previous = String(word)
+            if run >= 4 { return true }
+        }
+        return false
+    }
+
     // MARK: Rozdělení na části k překladu
 
     /// Část titulku: buď se překládá, nebo zůstává, jak je (pomlčka dialogu, závorky, jméno mluvčího, ♪).
