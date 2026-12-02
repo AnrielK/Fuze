@@ -193,7 +193,7 @@ with torch.no_grad():
 CACHE_DTYPE = np.float32  # Core ML běh níže přepne na float16
 
 
-def beam_search(run_step, src, width=BEAM, max_steps=DEC_LEN - 1, prefix=()):
+def beam_search(run_step, src, width=BEAM, max_steps=DEC_LEN - 1, prefix=(), block_repeats=False):
     """Stejný algoritmus jako OfflineTranslator.beamSearchCached ve Swiftu.
 
     `run_step(tokens [B], position, self_k, self_v)` -> values, indices [B,K], new_k, new_v [L,B,H,dh]
@@ -223,6 +223,9 @@ def beam_search(run_step, src, width=BEAM, max_steps=DEC_LEN - 1, prefix=()):
                 # Po vynuceném začátku nesmí překlad hned skončit (jako min_new_tokens=1),
                 # jinak model bere předchozí repliku za celý překlad a vrátí prázdný text.
                 if P and t == P and int(indices[r, j]) == EOS:
+                    continue
+                # Stejný token potřetí za sebou ne (zacyklení „. . . . .“).
+                if block_repeats and len(toks) >= 2 and toks[-1] == toks[-2] == int(indices[r, j]):
                     continue
                 expansions.append((toks + [int(indices[r, j])], lp + float(values[r, j]), r))
         expansions.sort(key=lambda e: -e[1])
@@ -488,15 +491,22 @@ context_pairs = [("Hector, Paris, young princes, come.", "Drink with me."),
                  ("I'm sorry, Your Majesty.", "Will you forgive me?"),
                  ("Boys, it's time.", "Get your weapons."),
                  ("Anna, come here.", "Are you ready?"),
-                 ("The doctor said she's fine.", "She can go home tomorrow.")]
+                 ("The doctor said she's fine.", "She can go home tomorrow."),
+                 # Krátké repliky: po vynuceném začátku se dřív zacyklily („. . . .“).
+                 ("Helen, come with me.", "Oh."),
+                 ("I love you.", "No."),
+                 ("Paris!", "..."),
+                 ("Where is he?", "Hmm.")]
 
 
 def with_context(run_factory, prev, cur, lang="cs"):
     prev_src = encode(prev, lang)
-    prev_best = beam_search(run_factory(prev_src), prev_src)[0][0]
+    prev_best = beam_search(run_factory(prev_src), prev_src, block_repeats=True)[0][0]
     src = encode(prev + " " + cur, lang)
-    alone = beam_search(run_factory(encode(cur, lang)), encode(cur, lang))[0][0]
-    ctx = beam_search(run_factory(src), src, prefix=prev_best)
+    alone = beam_search(run_factory(encode(cur, lang)), encode(cur, lang), block_repeats=True)[0][0]
+    # Nejvýš 3× tolik tokenů co zdroj + 8 (jako ve Swiftu), ať se nezacyklí do maximální délky.
+    ctx = beam_search(run_factory(src), src, prefix=prev_best, max_steps=3 * len(encode(cur, lang)) + 8,
+                      block_repeats=True)
     return prev_best, alone, ctx
 
 
@@ -511,7 +521,17 @@ for prev, cur in context_pairs:
     print("EN:", prev, "|", cur)
     print("  předchozí   :", decode(prev_best))
     print("  samostatně  :", decode(alone))
-    print("  s kontextem :", decode(ctx[0][0]), "(HF", "OK)" if ctx[0][0] == ref_tail else f"ROZDÍL: {decode(ref_tail)})")
+    print("  s kontextem :", decode(ctx[0][0]), "| HF:", decode(ref_tail))
+
+# --- Pokus: rod mluvčího a oslovovaného z věty-nápovědy vnucené jako kontext ---
+primes = ["I am a woman.", "I am a man.", "You are a woman.", "You are a man.", "Listen to me, girl.", "Listen to me, boy."]
+primed = ["I was tired.", "I'm not afraid of him.", "I came alone.", "Are you ready?", "You were right.",
+          "Did you come alone?"]
+print("--- Pokus s nápovědou rodu ---")
+for prime in primes:
+    for cur in primed:
+        _, alone, ctx = with_context(torch_runner, prime, cur)
+        print(f"  [{prime}] {cur} -> {decode(ctx[0][0])}   (bez: {decode(alone)})")
 
 # --- Kontrola 4 (macOS): totéž přes Core ML ---
 if sys.platform == "darwin":
