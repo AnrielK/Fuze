@@ -192,7 +192,7 @@ enum PlaybackPreferences {
             switch self {
             case .google: "Google (online)"
             case .deepl: "DeepL (API klíč)"
-            case .offline: "Offline model (angličtina → čeština)"
+            case .offline: "Offline model (z angličtiny)"
             case .onDevice: "V zařízení (Apple)"
             }
         }
@@ -216,7 +216,7 @@ enum OnlineTranslator {
                           engine: PlaybackPreferences.TranslationEngine, context: [String] = []) async throws -> String {
         switch engine {
         case .deepl: try await deepl(text, to: target, context: context)
-        case .offline: try await OfflineTranslator.shared.translate(text, newScene: context.isEmpty)
+        case .offline: try await OfflineTranslator.shared.translate(text, to: target, newScene: context.isEmpty)
         default: try await googleWithContext(text, to: target, context: context)
         }
     }

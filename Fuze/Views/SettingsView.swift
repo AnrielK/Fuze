@@ -321,8 +321,20 @@ struct PlayerSettingsView: View {
                 if translateEngine == P.TranslationEngine.offline.rawValue {
                     OfflineModelRow()
                 }
-                languageLink("Přeložit do", $translateTarget, empty: "Vybrat jazyk")
-                    .disabled(translateEngine == P.TranslationEngine.offline.rawValue)
+                if translateEngine == P.TranslationEngine.offline.rawValue {
+                    // Offline modely umí jen svoje jazyky (malý češtinu, velký i slovenštinu).
+                    let languages = OfflineModelStore.shared.installedVariant?.languages ?? ["cs"]
+                    NavigationLink {
+                        ChoiceList(title: "Přeložit do",
+                                   options: languages.map { ($0, P.language($0)?.name ?? $0) },
+                                   selection: $translateTarget)
+                    } label: {
+                        LabeledContent("Přeložit do", value: P.language(translateTarget)?.name ?? "Vybrat jazyk")
+                    }
+                    .disabled(languages.count < 2)
+                } else {
+                    languageLink("Přeložit do", $translateTarget, empty: "Vybrat jazyk")
+                }
                 if translate && translateTarget.isEmpty {
                     Text("Není vybraný cílový jazyk.").foregroundStyle(.secondary)
                 }
@@ -362,7 +374,7 @@ struct PlayerSettingsView: View {
         case .deepl:
             return common + "\n\nDeepL překládá nejlépe. Předchozí repliky se posílají jako kontext (nepočítá se do limitu), takže lépe drží rod a tykání/vykání. Jeden film má zhruba 50–80 tisíc znaků, limit bezplatného klíče najdeš v Účty → DeepL."
         case .offline:
-            return common + "\n\nOffline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Umí jen angličtinu → češtinu, takže zapni anglické titulky. Z několika variant překladu vybírá tu, která ve scéně drží stejné tykání nebo vykání. Kvalita je slabší než u DeepL."
+            return common + "\n\nOffline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Překládá z angličtiny, takže zapni anglické titulky: malý do češtiny, velký (tc-big) do češtiny i slovenštiny a výrazně kvalitněji, ale je pomalejší. Z několika variant překladu vybírá tu, která ve scéně drží stejné tykání nebo vykání. Kvalita je slabší než u DeepL."
         case .onDevice:
             return common + "\n\nPřeklad v zařízení nic neposílá na internet, ale překladač v iOS zatím neumí češtinu ani slovenštinu. Jazykové balíčky stáhneš v Nastavení → Aplikace → Překladač."
         }
@@ -760,7 +772,7 @@ private struct OfflineModelRow: View {
                 }
                 if let installed = store.installedVariant {
                     LabeledContent("Stažený model",
-                                   value: "\(installed == .standard ? "Standardní" : "Přesnější"), \(ByteCountFormatter.string(fromByteCount: store.sizeOnDisk, countStyle: .file))")
+                                   value: "\(installed.shortName), \(ByteCountFormatter.string(fromByteCount: store.sizeOnDisk, countStyle: .file))")
                     if installed != variant {
                         Button("Stáhnout tuto velikost místo stažené", systemImage: "arrow.down.circle") { download() }
                     } else if store.isOutdated {

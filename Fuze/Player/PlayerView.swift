@@ -81,7 +81,9 @@ struct PlayerView: View {
         }
         .task {
             if player.translating, let target = PlaybackPreferences.translateTarget {
-                let key = TranslationCache.key(video: context.key, engine: PlaybackPreferences.translateEngine, target: target)
+                let engine = PlaybackPreferences.translateEngine
+                let model = engine == .offline ? OfflineModelStore.shared.installedVariant?.rawValue ?? "" : ""
+                let key = TranslationCache.key(video: context.key + model, engine: engine, target: target)
                 translationKey = key
                 translated.merge(TranslationCache.load(key)) { current, _ in current }
             }

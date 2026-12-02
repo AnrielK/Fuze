@@ -12,18 +12,38 @@ final class OfflineModelStore {
 
     /// Velikost modelu: menší (váhy int8) nebo přesnější (fp16).
     enum Variant: String, CaseIterable, Identifiable {
-        case standard, precise
+        case standard, precise, big, bigPrecise
         var id: String { rawValue }
 
         var name: String {
             switch self {
-            case .standard: "Standardní (asi 110 MB)"
-            case .precise: "Přesnější (asi 210 MB)"
+            case .standard: "Malý (asi 110 MB)"
+            case .precise: "Malý přesnější (asi 210 MB)"
+            case .big: "Velký, CZ i SK (asi 330 MB)"
+            case .bigPrecise: "Velký přesnější, CZ i SK (asi 650 MB)"
             }
         }
 
+        /// Krátký název pro zobrazení staženého modelu.
+        var shortName: String {
+            switch self {
+            case .standard: "Malý"
+            case .precise: "Malý přesnější"
+            case .big: "Velký"
+            case .bigPrecise: "Velký přesnější"
+            }
+        }
+
+        /// Velký model umí i slovenštinu.
+        var languages: [String] { self == .big || self == .bigPrecise ? ["cs", "sk"] : ["cs"] }
+
         var url: URL {
-            let tag = self == .standard ? "opus-mt-en-cs-v2" : "opus-mt-en-cs-v2-fp16"
+            let tag = switch self {
+            case .standard: "opus-mt-en-cs-v2"
+            case .precise: "opus-mt-en-cs-v2-fp16"
+            case .big: "opus-mt-tc-big-en-ces-slk-v1"
+            case .bigPrecise: "opus-mt-tc-big-en-ces-slk-v1-fp16"
+            }
             return URL(string: "https://github.com/AnrielK/Fuze/releases/download/\(tag)/model.tar")!
         }
     }
@@ -170,6 +190,10 @@ actor OfflineTranslator {
         let unk: Int
         let srcLength: Int
         let decLength: Int
+        /// Značky cílového jazyka u vícejazyčných modelů („cs“ → id >>ces<<).
+        let targets: [String: Int]?
+        /// Oddělený slovník cílového jazyka (tc-big).
+        let targetVocab: [String: Int]?
     }
 
     /// Prvek pole `[kus, skóre]`.
@@ -194,6 +218,14 @@ actor OfflineTranslator {
     private var unkScore = -100.0
     private var pad = 0, eos = 0, unk = 1, srcLength = 64, decLength = 96
     private var cache: [String: String] = [:]
+    private var targets: [String: Int] = [:]
+    private var target = "cs"
+
+    /// Jazyky, do kterých model umí překládat.
+    func supportedTargets() throws -> [String] {
+        try load()
+        return targets.isEmpty ? ["cs"] : targets.keys.sorted()
+    }
 
     func unload() {
         encoder = nil
@@ -216,7 +248,8 @@ actor OfflineTranslator {
         maxPieceLength = scores.keys.map { $0.unicodeScalars.count }.max() ?? 1
         unkScore = (scores.values.min() ?? 0) - 10
         vocab = tokenizer.vocab
-        inverse = Dictionary(tokenizer.vocab.map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        inverse = Dictionary((tokenizer.targetVocab ?? tokenizer.vocab).map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        targets = tokenizer.targets ?? [:]
         pad = tokenizer.pad
         eos = tokenizer.eos
         unk = tokenizer.unk
@@ -234,8 +267,12 @@ actor OfflineTranslator {
 
     /// Přeloží repliku. Z několika variant (beam search) vybere tu, která drží v dané scéně
     /// stejné oslovení (tykání/vykání) jako předchozí repliky.
-    func translate(_ text: String, newScene: Bool = false) throws -> String {
+    func translate(_ text: String, to language: String = "cs", newScene: Bool = false) throws -> String {
         if newScene { sceneFormality = 0 }
+        if language != target {
+            target = language
+            cache = [:]
+        }
         // Dva řádky titulků bývají jedna věta, překládají se spolu.
         let source = text.split(whereSeparator: \.isNewline).joined(separator: " ")
         if let hit = cache[source] {
@@ -480,7 +517,9 @@ actor OfflineTranslator {
             ids.append(piece.flatMap { vocab[$0] } ?? unk)
             end = start
         }
-        return Array(ids.reversed().prefix(srcLength - 1)) + [eos]
+        // Vícejazyčný model dostane na začátek značku cílového jazyka.
+        let prefix = (targets[target] ?? targets["cs"]).map { [$0] } ?? []
+        return Array((prefix + ids.reversed()).prefix(srcLength - 1)) + [eos]
     }
 
     private func decode(_ ids: [Int]) -> String {
