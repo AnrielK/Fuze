@@ -32,18 +32,25 @@ enum OrientationLock {
 @main
 struct FuzeApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var store = AddonStore()
-    @State private var watch = WatchStore()
+    @State private var store: AddonStore
+    @State private var watch: WatchStore
     @State private var webdav = WebDAVStore()
     @State private var tmdb = TMDBSettings()
-    @State private var widgets = WidgetStore()
-    @State private var watchlist = WatchlistStore()
+    @State private var widgets: WidgetStore
+    @State private var watchlist: WatchlistStore
     @State private var ambient = Ambient()
     @State private var trakt = TraktService()
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        // Data z iCloudu se převezmou dřív, než si je úložiště načtou.
+        CloudSync.pullAtLaunch()
+        _store = State(initialValue: AddonStore())
+        _watch = State(initialValue: WatchStore())
+        _widgets = State(initialValue: WidgetStore())
+        _watchlist = State(initialValue: WatchlistStore())
+        CloudSync.start()
     }
 
     var body: some Scene {

@@ -37,7 +37,14 @@ struct AddonClient {
         return segment.addingPercentEncoding(withAllowedCharacters: allowed) ?? segment
     }
 
-    private static func data(_ string: String, timeout: TimeInterval = 60) async throws -> Data {
+    static let timeoutKey = "addonTimeout"
+    /// Jak dlouho se čeká na odpověď addonu (Nastavení → Doplňky).
+    static var timeout: TimeInterval {
+        let value = UserDefaults.standard.double(forKey: timeoutKey)
+        return value > 0 ? value : 30
+    }
+
+    private static func data(_ string: String, timeout: TimeInterval = AddonClient.timeout) async throws -> Data {
         guard let url = URL(string: string) else { throw AddonError.invalidURL }
         let (data, response) = try await session.data(for: URLRequest(url: url, timeoutInterval: timeout))
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {

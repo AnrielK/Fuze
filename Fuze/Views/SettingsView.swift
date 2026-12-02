@@ -1,77 +1,182 @@
 import SwiftUI
 
+/// Řádek hlavního nastavení: ikona a název jako ve Fusion.
+private struct SettingsRow: View {
+    let title: String
+    let symbol: String
+    var value: String?
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 19, weight: .regular))
+                .frame(width: 28)
+            Text(title)
+            Spacer()
+            if let value { Text(value).foregroundStyle(.secondary) }
+        }
+        .padding(.vertical, 6)
+    }
+}
+
 struct SettingsView: View {
-    @Environment(TMDBSettings.self) private var tmdb
+    @Environment(Ambient.self) private var ambient
+    @Environment(AddonStore.self) private var store
+    @State private var editingWidgets = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    NavigationLink { ICloudSyncView() } label: { SettingsRow(title: "iCloud", symbol: "icloud") }
+                    NavigationLink { AccountsView() } label: {
+                        SettingsRow(title: "Účty", symbol: "person.crop.circle")
+                    }
+                    NavigationLink { MetadataSettingsView() } label: {
+                        SettingsRow(title: "Metadata", symbol: "doc.text.magnifyingglass")
+                    }
+                    Button { editingWidgets = true } label: {
+                        HStack {
+                            SettingsRow(title: "Widgety", symbol: "square.grid.2x2")
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                    NavigationLink { AddonsView() } label: {
+                        SettingsRow(title: "Doplňky", symbol: "puzzlepiece.extension")
+                    }
+                    NavigationLink { ProgressSettingsView() } label: {
+                        SettingsRow(title: "Průběh", symbol: "chart.bar")
+                    }
+                    NavigationLink { PlayerSettingsView() } label: {
+                        SettingsRow(title: "Přehrávač", symbol: "play.circle")
+                    }
+                    NavigationLink { ImageCacheSettingsView() } label: {
+                        SettingsRow(title: "Obrázky", symbol: "photo.on.rectangle")
+                    }
+                    NavigationLink { WebDAVView() } label: {
+                        SettingsRow(title: "Servery WebDAV", symbol: "externaldrive.connected.to.line.below")
+                    }
+                } footer: {
+                    Text("Fuze \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 8)
+                }
+            }
+            .navigationTitle("Nastavení")
+            .fullScreenCover(isPresented: $editingWidgets) {
+                WidgetEditorView()
+                    .presentationBackground { GlassSheetBackground(url: ambient.url) }
+            }
+        }
+    }
+}
+
+/// iCloud: synchronizace mezi zařízeními se stejným Apple ID.
+struct ICloudSyncView: View {
+    @State private var enabled = CloudSync.isEnabled
+    @State private var refresh = 0
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Synchronizovat mezi zařízeními", isOn: $enabled)
+                    .onChange(of: enabled) {
+                        CloudSync.setEnabled(enabled)
+                        refresh += 1
+                    }
+            } footer: {
+                Text("Po zapnutí se nastavení, domovská obrazovka a rozkoukané tituly synchronizují mezi všemi zařízeními se stejným Apple ID. Změny z jiného zařízení se projeví po dalším spuštění. Addony a přihlášení se kvůli tokenům nesynchronizují.")
+            }
+            Section("Aktuální data") {
+                LabeledContent {
+                    Text("\(CloudSync.localCount) položek")
+                } label: {
+                    Label("Toto zařízení", systemImage: "iphone")
+                }
+                LabeledContent {
+                    Text(CloudSync.remoteCount.map { "\($0) položek" } ?? "–")
+                } label: {
+                    Label("iCloud", systemImage: "icloud.fill")
+                }
+                if let last = CloudSync.lastSync {
+                    LabeledContent("Poslední synchronizace", value: last.formatted(.relative(presentation: .named)))
+                }
+            }
+            .id(refresh)
+            if !CloudSync.isAvailable {
+                Section {
+                    Text("iCloud není dostupný. Zkontroluj přihlášení k iCloudu. U aplikace instalované mimo App Store musí podpis obsahovat oprávnění iCloud, jinak se data neuloží.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle("iCloud")
+    }
+}
+
+/// Připojené účty a služby.
+struct AccountsView: View {
     @Environment(TraktService.self) private var trakt
-    @AppStorage(MPVPlayer.hdrKey) private var hdr = true
-    @AppStorage(MPVCore.bufferKey) private var bufferMB = 96
+    @Environment(TMDBSettings.self) private var tmdb
+
+    var body: some View {
+        Form {
+            Section {
+                NavigationLink { TraktSettingsView() } label: {
+                    LabeledContent("Trakt", value: trakt.isConnected ? (trakt.username ?? "Připojeno") : "Nepřipojeno")
+                }
+                NavigationLink { MetadataSettingsView() } label: {
+                    LabeledContent("TMDB", value: tmdb.credential.isEmpty ? "Nepřipojeno" : "Připojeno")
+                }
+            } footer: {
+                Text("Správa připojených účtů a API služeb.")
+            }
+        }
+        .navigationTitle("Účty")
+    }
+}
+
+/// Metadata z TMDB: popisy, obrázky, obsazení a názvy dílů.
+struct MetadataSettingsView: View {
+    @Environment(TMDBSettings.self) private var tmdb
     @State private var input = ""
     @State private var message: String?
     @State private var busy = false
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    NavigationLink { AddonsView() } label: { Label("Addony", systemImage: "puzzlepiece.extension") }
-                    NavigationLink { WebDAVView() } label: {
-                        Label("Servery WebDAV", systemImage: "externaldrive.connected.to.line.below")
-                    }
-                    NavigationLink { ImageCacheSettingsView() } label: {
-                        Label("Mezipaměť obrázků", systemImage: "photo.stack")
-                    }
-                    NavigationLink { TraktSettingsView() } label: {
-                        LabeledContent {
-                            Text(trakt.isConnected ? (trakt.username ?? "Připojeno") : "Nepřipojeno")
-                        } label: {
-                            Label("Trakt", systemImage: "arrow.triangle.2.circlepath")
-                        }
+        Form {
+            Section {
+                LabeledContent("Stav", value: tmdb.credential.isEmpty ? "Nepřipojeno" : "Připojeno")
+                if tmdb.credential.isEmpty {
+                    SecureField("API klíč nebo přístupový token", text: $input)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button(busy ? "Ověřuji…" : "Ověřit a uložit") { Task { await save() } }
+                        .disabled(busy || input.isEmpty)
+                } else {
+                    Button("Odebrat klíč", role: .destructive) {
+                        tmdb.remove()
+                        message = nil
                     }
                 }
-                Section {
-                    Toggle(isOn: $hdr) { Label("HDR passthrough", systemImage: "sun.max") }
-                    Picker(selection: $bufferMB) {
-                        ForEach(MPVCore.bufferOptions, id: \.self) { mb in
-                            Text(mb >= 1024 ? "\(mb / 1024) GB" : "\(mb) MB").tag(mb)
-                        }
-                    } label: {
-                        Label("Vyrovnávací paměť", systemImage: "memorychip")
-                    }
-                    LabeledContent("Obraz v obraze",
-                                   value: PiPController.isSupported ? "Tlačítko v přehrávači" : "Nepodporováno")
-                } header: {
-                    Text("Přehrávač")
-                } footer: {
-                    Text(UIScreen.main.potentialEDRHeadroom > 1
-                         ? "HDR10 a HLG se pošlou na displej v plném rozsahu jasu. Po vypnutí se HDR převede do SDR. Vyrovnávací paměť se plní dopředu i během pauzy, třetina zůstává pro skok zpátky a přepnutí do obrazu v obraze. Změny platí od dalšího spuštění videa."
-                         : "Tento displej HDR neumí, HDR video se převede do SDR.")
-                }
-                Section {
-                    if tmdb.credential.isEmpty {
-                        SecureField("API klíč nebo přístupový token", text: $input)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Button(busy ? "Ověřuji…" : "Ověřit a uložit") { Task { await save() } }
-                            .disabled(busy || input.isEmpty)
-                    } else {
-                        Label("Připojeno", systemImage: "checkmark.circle.fill")
-                        Button("Odebrat klíč", role: .destructive) {
-                            tmdb.remove()
-                            message = nil
-                        }
-                    }
-                    if let message { Text(message).font(.caption).foregroundStyle(.red) }
-                } header: {
-                    Text("TMDB metadata")
-                } footer: {
-                    Text("Klíč získáš zdarma na themoviedb.org v nastavení účtu v sekci API. Doplní popisy, obrázky, obsazení a názvy dílů.\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.")
-                }
-                Section {
-                    LabeledContent("Verze", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-                }
+                if let message { Text(message).font(.caption).foregroundStyle(.red) }
+            } header: {
+                Text("TMDB")
+            } footer: {
+                Text("Klíč získáš zdarma na themoviedb.org v nastavení účtu v sekci API. Doplní popisy, obrázky, obsazení a názvy dílů. Ukládá se do Keychainu.")
             }
-            .navigationTitle("Nastavení")
+            Section {
+                Link("Navštívit themoviedb.org", destination: URL(string: "https://www.themoviedb.org/settings/api")!)
+                    .foregroundStyle(.primary)
+            } footer: {
+                Text("This product uses the TMDB API but is not endorsed or certified by TMDB.")
+            }
         }
+        .navigationTitle("Metadata")
     }
 
     private func save() async {
@@ -85,6 +190,86 @@ struct SettingsView: View {
             message = error.localizedDescription
         }
     }
+}
+
+/// Rozkoukané a zhlédnuté.
+struct ProgressSettingsView: View {
+    @Environment(WatchStore.self) private var watch
+    @Environment(AddonStore.self) private var store
+    @Environment(TraktService.self) private var trakt
+    @AppStorage(ContinueSource.key) private var source = ContinueSource.local.rawValue
+    @State private var confirmClear = false
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Pokračovat ve sledování", selection: $source) {
+                    Text("Lokálně").tag(ContinueSource.local.rawValue)
+                    Text("Z Traktu").tag(ContinueSource.trakt.rawValue)
+                }
+                .disabled(!trakt.isConnected && source == ContinueSource.local.rawValue)
+                if trakt.isConnected {
+                    Button("Synchronizovat s Traktem", systemImage: "arrow.triangle.2.circlepath") {
+                        Task { await trakt.sync(watch: watch, store: store, force: true) }
+                    }
+                    .disabled(trakt.syncing)
+                }
+            } footer: {
+                Text(trakt.isConnected
+                     ? "Odkud se berou rozkoukané tituly na domovské obrazovce."
+                     : "Rozkoukané z Traktu jdou zapnout po připojení účtu v Účty → Trakt.")
+            }
+            Section {
+                LabeledContent("Rozkoukané", value: "\(watch.entries.count)")
+                LabeledContent("Zhlédnuté", value: "\(watch.watched.count)")
+                Button("Vymazat místní historii", role: .destructive) { confirmClear = true }
+                    .disabled(watch.entries.isEmpty)
+            } footer: {
+                Text("Pozice se ukládá každých pár sekund. Od 90 % se titul označí jako zhlédnutý.")
+            }
+        }
+        .navigationTitle("Průběh")
+        .confirmationDialog("Vymazat rozkoukané tituly v tomto zařízení?", isPresented: $confirmClear,
+                            titleVisibility: .visible) {
+            Button("Vymazat", role: .destructive) { watch.removeAll() }
+        }
+    }
+}
+
+/// Přehrávač: HDR, vyrovnávací paměť, obraz v obraze.
+struct PlayerSettingsView: View {
+    @AppStorage(MPVPlayer.hdrKey) private var hdr = true
+    @AppStorage(MPVCore.bufferKey) private var bufferMB = 96
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("HDR passthrough", isOn: $hdr)
+            } footer: {
+                Text(UIScreen.main.potentialEDRHeadroom > 1
+                     ? "HDR10 a HLG se pošlou na displej v plném rozsahu jasu. Po vypnutí se HDR převede do SDR."
+                     : "Tento displej HDR neumí, HDR video se převede do SDR.")
+            }
+            Section {
+                NavigationLink {
+                    ChoiceList(title: "Vyrovnávací paměť",
+                               options: MPVCore.bufferOptions.map { ($0, Self.size($0)) },
+                               selection: $bufferMB)
+                } label: {
+                    LabeledContent("Vyrovnávací paměť", value: Self.size(bufferMB))
+                }
+            } footer: {
+                Text("Načítá se dopředu i během pauzy, dokud se paměť nezaplní. Třetina zůstává pro skok zpátky a rychlé přepnutí do obrazu v obraze. Změna platí od dalšího spuštění videa.")
+            }
+            Section {
+                LabeledContent("Obraz v obraze",
+                               value: PiPController.isSupported ? "Tlačítko v přehrávači" : "Nepodporováno")
+            }
+        }
+        .navigationTitle("Přehrávač")
+    }
+
+    private static func size(_ mb: Int) -> String { mb >= 1024 ? "\(mb / 1024) GB" : "\(mb) MB" }
 }
 
 /// Nastavení kvality a mezipaměti obrázků.
@@ -167,7 +352,7 @@ struct ImageCacheSettingsView: View {
 }
 
 /// Seznam voleb s fajfkou u vybrané.
-private struct ChoiceList<Value: Hashable>: View {
+struct ChoiceList<Value: Hashable>: View {
     let title: String
     let options: [(Value, String)]
     @Binding var selection: Value
@@ -226,6 +411,7 @@ struct TraktSettingsView: View {
                 .autocorrectionDisabled()
             } else if !trakt.isConnected {
                 Section {
+                    LabeledContent("Stav", value: "Nepřipojeno")
                     if let code {
                         VStack(spacing: 10) {
                             Text("Na stránce zadej kód").font(.subheadline).foregroundStyle(.secondary)
@@ -242,10 +428,10 @@ struct TraktSettingsView: View {
                         }
                         Button("Zrušit", role: .cancel) { cancel() }
                     } else {
-                        Button("Připojit účet Trakt", systemImage: "person.badge.key") { connect() }
+                        Button("Připojit k Traktu") { connect() }
                     }
                 } footer: {
-                    Text("Kód se při otevření stránky zkopíruje do schránky. Po potvrzení se účet připojí sám.")
+                    Text("Připoj účet Trakt pro Pokračovat ve sledování z Traktu a scrobbling. Kód se při otevření stránky zkopíruje do schránky a po potvrzení se účet připojí sám.")
                 }
                 if !trakt.usesBuiltInClient {
                     Section {
@@ -254,7 +440,7 @@ struct TraktSettingsView: View {
                 }
             } else {
                 Section {
-                    LabeledContent("Účet", value: trakt.username ?? "Připojeno")
+                    LabeledContent("Stav", value: trakt.username.map { "Připojeno jako \($0)" } ?? "Připojeno")
                     LabeledContent("Poslední synchronizace") {
                         if trakt.syncing {
                             ProgressView()
@@ -283,6 +469,12 @@ struct TraktSettingsView: View {
             }
             if let message {
                 Section { Text(message).font(.caption).foregroundStyle(.red) }
+            }
+            Section {
+                Link("Navštívit trakt.tv", destination: URL(string: "https://trakt.tv")!)
+                    .foregroundStyle(.primary)
+            } footer: {
+                Text("Zjisti víc o Traktu a o tom, co nabízí.")
             }
         }
         .navigationTitle("Trakt")

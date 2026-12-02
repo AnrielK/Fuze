@@ -16,13 +16,26 @@ final class AddonStore {
     private static let log = Logger(subsystem: "com.anrielk.fuze", category: "addons")
 
     private(set) var urls: [String] = AddonStore.loadURLs()
-    private(set) var addons: [Addon] = []
+    /// Všechny nainstalované addony včetně vypnutých (pro nastavení).
+    private(set) var installed: [Addon] = []
+    /// Vypnuté addony se nikde nepoužívají, ale zůstávají nainstalované.
+    private(set) var disabled = Set(UserDefaults.standard.stringArray(forKey: AddonStore.disabledKey) ?? [])
+    private static let disabledKey = "disabledAddons"
+    /// Zapnuté addony; používá je celá aplikace.
+    var addons: [Addon] { installed.filter { !disabled.contains($0.base) } }
+
+    func isEnabled(_ base: String) -> Bool { !disabled.contains(base) }
+
+    func setEnabled(_ base: String, _ enabled: Bool) {
+        if enabled { disabled.remove(base) } else { disabled.insert(base) }
+        UserDefaults.standard.set(Array(disabled), forKey: Self.disabledKey)
+    }
     private(set) var failures: [String: String] = [:]
     private(set) var isLoading = false
 
     /// Uložené manifesty zpřístupní addony hned po spuštění, i když server teprve startuje.
     init() {
-        addons = urls.compactMap { base in
+        installed = urls.compactMap { base in
             guard let data = try? Data(contentsOf: Self.cacheFile(base)),
                   let manifest = try? JSONDecoder().decode(Manifest.self, from: data) else { return nil }
             return Addon(base: base, manifest: manifest)
@@ -41,15 +54,17 @@ final class AddonStore {
         try? data.write(to: Self.cacheFile(base))
         if !urls.contains(base) { urls.append(base) }
         save()
-        addons.removeAll { $0.base == base }
-        addons.append(Addon(base: base, manifest: manifest))
+        installed.removeAll { $0.base == base }
+        installed.append(Addon(base: base, manifest: manifest))
         sort()
         failures[base] = nil
     }
 
     func remove(_ base: String) {
         urls.removeAll { $0 == base }
-        addons.removeAll { $0.base == base }
+        installed.removeAll { $0.base == base }
+        disabled.remove(base)
+        UserDefaults.standard.set(Array(disabled), forKey: Self.disabledKey)
         failures[base] = nil
         try? FileManager.default.removeItem(at: Self.cacheFile(base))
         save()
@@ -64,7 +79,7 @@ final class AddonStore {
                 group.addTask { await self.load(base) }
             }
         }
-        Self.log.notice("reload end addons=\(self.addons.count, privacy: .public) failures=\(self.failures.count, privacy: .public)")
+        Self.log.notice("reload end addons=\(self.installed.count, privacy: .public) failures=\(self.failures.count, privacy: .public)")
     }
 
     private func load(_ base: String) async {
@@ -73,8 +88,8 @@ final class AddonStore {
             // Addon mohl být mezitím odebrán.
             guard urls.contains(base) else { return }
             try? data.write(to: Self.cacheFile(base))
-            addons.removeAll { $0.base == base }
-            addons.append(Addon(base: base, manifest: manifest))
+            installed.removeAll { $0.base == base }
+            installed.append(Addon(base: base, manifest: manifest))
             failures[base] = nil
             sort()
         } catch {
@@ -123,7 +138,7 @@ final class AddonStore {
     }
 
     private func sort() {
-        addons.sort { (urls.firstIndex(of: $0.base) ?? 0) < (urls.firstIndex(of: $1.base) ?? 0) }
+        installed.sort { (urls.firstIndex(of: $0.base) ?? 0) < (urls.firstIndex(of: $1.base) ?? 0) }
     }
 
     /// UserDefaults slouží jen k převodu ze starší verze a jako záloha, kdyby Keychain selhal
