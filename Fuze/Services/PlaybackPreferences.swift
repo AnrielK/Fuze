@@ -184,13 +184,14 @@ enum PlaybackPreferences {
 
     /// Čím se titulky překládají. Překladač v iOS zatím neumí češtinu ani slovenštinu.
     enum TranslationEngine: String, CaseIterable, Identifiable {
-        case google, deepl, onDevice
+        case google, deepl, offline, onDevice
         var id: String { rawValue }
 
         var name: String {
             switch self {
             case .google: "Google (online)"
             case .deepl: "DeepL (API klíč)"
+            case .offline: "Offline model (angličtina → čeština)"
             case .onDevice: "V zařízení (Apple)"
             }
         }
@@ -213,6 +214,7 @@ enum OnlineTranslator {
                           engine: PlaybackPreferences.TranslationEngine) async throws -> String {
         switch engine {
         case .deepl: try await deepl(text, to: target)
+        case .offline: try await OfflineTranslator.shared.translate(text)
         default: try await google(text, to: target)
         }
     }

@@ -24,6 +24,7 @@
 		0D63D29B524DB853E6081821 /* CloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A8594CA11DE185DA91A230D /* CloudSync.swift */; };
 		0E4E473ABE4FFAF074F0D283 /* PlaybackPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05A3934E986780D932607B04 /* PlaybackPreferences.swift */; };
 		B3A73DF032ABE08E1421B17E /* Profiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 548CCCEA8DE8F86D934D1FB3 /* Profiles.swift */; };
+		66E5FA6C4D01B9EA325DAC1D /* OfflineTranslator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EE84B59912190670935CE6D /* OfflineTranslator.swift */; };
 		A037423954BCC09382FF726F /* WatchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3B3CA8354FCC05AC890EC78 /* WatchStore.swift */; };
 		AD55238F1BBA56014E29D619 /* WebDAVViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C6534AE1D59F452F9778BD1 /* WebDAVViews.swift */; };
 		AE2A33198C8919279E9E61FC /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCFB7B4DB04E613DE9015174 /* Keychain.swift */; };
@@ -76,6 +77,7 @@
 		1A8594CA11DE185DA91A230D /* CloudSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSync.swift; sourceTree = "<group>"; };
 		05A3934E986780D932607B04 /* PlaybackPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackPreferences.swift; sourceTree = "<group>"; };
 		548CCCEA8DE8F86D934D1FB3 /* Profiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Profiles.swift; sourceTree = "<group>"; };
+		9EE84B59912190670935CE6D /* OfflineTranslator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineTranslator.swift; sourceTree = "<group>"; };
 		E3B3CA8354FCC05AC890EC78 /* WatchStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchStore.swift; sourceTree = "<group>"; };
 		F75DFD8C3DDA1262439150A0 /* WidgetViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetViews.swift; sourceTree = "<group>"; };
 		FA0FD4499FB5406A26D300DE /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
@@ -193,6 +195,7 @@
 				FCFB7B4DB04E613DE9015174 /* Keychain.swift */,
 				1A824AEA269CD25A237B07B2 /* TMDB.swift */,
 				E3B3CA8354FCC05AC890EC78 /* WatchStore.swift */,
+				9EE84B59912190670935CE6D /* OfflineTranslator.swift */,
 				548CCCEA8DE8F86D934D1FB3 /* Profiles.swift */,
 				05A3934E986780D932607B04 /* PlaybackPreferences.swift */,
 				1A8594CA11DE185DA91A230D /* CloudSync.swift */,
@@ -288,6 +291,7 @@
 				08CC7120A12070D0ECEE73BA /* VideoSurface.swift in Sources */,
 				E9CB9BC21CFA0EADDD2DAEAB /* PictureInPicture.swift in Sources */,
 				A037423954BCC09382FF726F /* WatchStore.swift in Sources */,
+				66E5FA6C4D01B9EA325DAC1D /* OfflineTranslator.swift in Sources */,
 				B3A73DF032ABE08E1421B17E /* Profiles.swift in Sources */,
 				0E4E473ABE4FFAF074F0D283 /* PlaybackPreferences.swift in Sources */,
 				0D63D29B524DB853E6081821 /* CloudSync.swift in Sources */,

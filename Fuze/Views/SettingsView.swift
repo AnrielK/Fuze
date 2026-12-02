@@ -323,7 +323,11 @@ struct PlayerSettingsView: View {
                             }
                         }
                 }
+                if translateEngine == P.TranslationEngine.offline.rawValue {
+                    OfflineModelRow()
+                }
                 languageLink("Přeložit do", $translateTarget, empty: "Vybrat jazyk")
+                    .disabled(translateEngine == P.TranslationEngine.offline.rawValue)
                 if translate && translateTarget.isEmpty {
                     Text("Není vybraný cílový jazyk.").foregroundStyle(.secondary)
                 }
@@ -363,6 +367,8 @@ struct PlayerSettingsView: View {
             return common + " Google nepotřebuje klíč, text titulků se posílá na servery Googlu. Jde o neoficiální rozhraní, které může přestat fungovat."
         case .deepl:
             return common + " DeepL překládá kvalitněji. Klíč zdarma (500 000 znaků měsíčně) získáš na deepl.com/pro-api, uloží se do Keychainu."
+        case .offline:
+            return common + " Offline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Umí jen angličtinu → češtinu, takže zapni anglické titulky. Kvalita je slabší než u DeepL."
         case .onDevice:
             return common + " Překlad v zařízení nic neposílá na internet, ale překladač v iOS zatím neumí češtinu ani slovenštinu. Jazykové balíčky stáhneš v Nastavení → Aplikace → Překladač."
         }
@@ -739,5 +745,35 @@ struct TraktSettingsView: View {
         waiting?.cancel()
         waiting = nil
         code = nil
+    }
+}
+
+/// Stažení a smazání offline překladového modelu.
+private struct OfflineModelRow: View {
+    @State private var store = OfflineModelStore.shared
+    @AppStorage(PlaybackPreferences.translateTargetKey) private var translateTarget = ""
+
+    var body: some View {
+        Group {
+            if let progress = store.progress {
+                LabeledContent("Stahuji model") {
+                    ProgressView(value: progress).frame(width: 120)
+                }
+            } else if store.isInstalled {
+                LabeledContent("Model", value: ByteCountFormatter.string(fromByteCount: store.sizeOnDisk, countStyle: .file))
+                Button("Smazat model", role: .destructive) { Task { await store.remove() } }
+            } else {
+                Button("Stáhnout model (asi 100 MB)", systemImage: "arrow.down.circle") {
+                    Task {
+                        await store.download()
+                        translateTarget = "cs"
+                    }
+                }
+            }
+            if let error = store.error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+        }
+        .onAppear { if translateTarget.isEmpty { translateTarget = "cs" } }
     }
 }
