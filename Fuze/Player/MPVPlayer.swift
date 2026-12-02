@@ -112,8 +112,11 @@ final class MPVPlayer {
         case .subtitle(let text, let start, let end):
             guard !text.isEmpty else { break }
             let lookahead = Self.translationLookahead
-            let begin = (start ?? time) + lookahead
-            let finish = max((end ?? begin - lookahead + 4) + lookahead, begin + 0.5)
+            // Začátek podle okamžiku, kdy mpv řádek ukázal; z časů mpv se bere jen délka,
+            // ta nezávisí na tom, jestli v nich je posun `sub-delay` započtený.
+            let begin = time + lookahead
+            let length = start.flatMap { s in end.map { $0 - s } } ?? 4
+            let finish = begin + min(max(length, 0.5), 15)
             subtitleLines.removeAll { $0.end < time - 1 || $0.start >= begin }
             subtitleLines.append(TimedLine(text: text, start: begin, end: finish))
         case .restarted:
