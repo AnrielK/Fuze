@@ -193,17 +193,27 @@ with torch.no_grad():
 CACHE_DTYPE = np.float32  # Core ML běh níže přepne na float16
 
 
-def beam_search(run_step, src, width=BEAM, max_steps=DEC_LEN - 1):
+def beam_search(run_step, src, width=BEAM, max_steps=DEC_LEN - 1, prefix=()):
     """Stejný algoritmus jako OfflineTranslator.beamSearchCached ve Swiftu.
 
     `run_step(tokens [B], position, self_k, self_v)` -> values, indices [B,K], new_k, new_v [L,B,H,dh]
+    `prefix`: vynucený začátek překladu (překlad předchozí repliky); vrací se jen pokračování.
     """
+    prefix = list(prefix)
+    P = len(prefix)
     sk, sv = (np.zeros((L, BEAM, H, DEC_LEN, DH), dtype=CACHE_DTYPE) for _ in range(2))
-    beams = [([], 0.0, 0)]  # tokeny, log-prob, řádek v cache
+    # Předvyplnění cache vynuceným začátkem; všechny řádky stejně, výstupy se zahodí.
+    for t in range(P):
+        token = PAD if t == 0 else prefix[t - 1]
+        _, _, nk, nv = run_step(np.full(BEAM, token, dtype=np.int32), t, sk, sv)
+        sk[:, :, :, t], sv[:, :, :, t] = nk, nv
+    beams = [([], 0.0, 0)]  # vygenerované tokeny, log-prob, řádek v cache
     finished = []
     done = False
-    for t in range(max_steps):
-        rows = [PAD if t == 0 else b[0][-1] for b in beams]
+    for t in range(P, P + max_steps):
+        if t >= DEC_LEN - 1:
+            break
+        rows = [PAD if t == 0 else (prefix + b[0])[-1] for b in beams]
         rows += [rows[-1]] * (BEAM - len(rows))
         # Cache řádku r patří paprsku r (po přeuspořádání níže).
         values, indices, nk, nv = run_step(np.array(rows, dtype=np.int32), t, sk, sv)
@@ -233,7 +243,7 @@ def beam_search(run_step, src, width=BEAM, max_steps=DEC_LEN - 1):
         beams = [(toks, lp, i) for i, (toks, lp, _) in enumerate(survivors)]
         if len(finished) >= width:
             worst = sorted([lp / max(len(tk), 1) for tk, lp in finished], reverse=True)[width - 1]
-            best_open = beams[0][1] / (t + 1) if beams else -np.inf
+            best_open = beams[0][1] / (t - P + 1) if beams else -np.inf
             if best_open <= worst:
                 done = True
                 break
@@ -284,6 +294,21 @@ for src in beam_sources:
     print("beam", "OK" if ok else "ROZDÍL", len(ref_tokens), len(mine), ref_tokens[-8:], mine[-8:])
     if SELFTEST and not ok:
         raise SystemExit("beam search se liší od transformers")
+
+# Vynucený začátek překladu (navázání na předchozí repliku) = generate() s decoder_input_ids.
+for src in beam_sources[:2]:
+    ids, msk = encode_torch(src)
+    forced = [11, 23, 57] if SELFTEST else tok("Hello.").input_ids[:-1]
+    n_new = 20 if SELFTEST else DEC_LEN - 1 - len(forced)
+    ref = model.generate(input_ids=ids.long(), attention_mask=msk.long(), decoder_input_ids=torch.tensor([[PAD] + forced]),
+                         num_beams=BEAM, length_penalty=1.0, early_stopping=False, max_new_tokens=n_new,
+                         do_sample=False, bad_words_ids=[[PAD]])
+    ref_tokens = [t for t in ref[0].tolist()[1 + len(forced):] if t != EOS and t != PAD]
+    mine = beam_search(torch_runner(src), src, max_steps=n_new, prefix=forced)[0][0]
+    ok = mine == ref_tokens or (len(mine) == n_new and mine[:-1] == ref_tokens[: n_new - 1])
+    print("beam s prefixem", "OK" if ok else "ROZDÍL", len(ref_tokens), len(mine))
+    if SELFTEST and not ok:
+        raise SystemExit("beam search s vynuceným začátkem se liší od transformers")
 
 # --- Převod do Core ML ---
 with torch.no_grad():
@@ -449,6 +474,38 @@ for lang in langs:
         print("  HF beam   :", tok.decode(ref[0], skip_special_tokens=True))
         print("  torch beam:", decode(cands[0][0]))
 
+# --- Kontrola 5: navázání na předchozí repliku ---
+# Zdroj = předchozí + aktuální replika, začátek překladu je vynucený překladem předchozí repliky.
+# Model pak drží číslo, rod a oslovení (Hectore, Parisi, … pojďte. → Napijte se se mnou.).
+context_pairs = [("Hector, Paris, young princes, come.", "Drink with me."),
+                 ("Mom, Dad, sit down, please.", "I have something to tell you."),
+                 ("Excuse me, sir, is this your car?", "You can't park here."),
+                 ("Mary was there, too.", "She was tired."),
+                 ("I'm sorry, Your Majesty.", "Will you forgive me?")]
+
+
+def with_context(run_factory, prev, cur, lang="cs"):
+    prev_src = encode(prev, lang)
+    prev_best = beam_search(run_factory(prev_src), prev_src)[0][0]
+    src = encode(prev + " " + cur, lang)
+    alone = beam_search(run_factory(encode(cur, lang)), encode(cur, lang))[0][0]
+    ctx = beam_search(run_factory(src), src, prefix=prev_best)
+    return prev_best, alone, ctx
+
+
+for prev, cur in context_pairs:
+    prev_best, alone, ctx = with_context(torch_runner, prev, cur)
+    src = encode(prev + " " + cur)
+    ids, msk = encode_torch(src)
+    ref = model.generate(input_ids=ids.long(), attention_mask=msk.long(),
+                         decoder_input_ids=torch.tensor([[PAD] + prev_best]), num_beams=BEAM,
+                         max_new_tokens=DEC_LEN - 1 - len(prev_best), bad_words_ids=[[PAD]])
+    ref_tail = [t for t in ref[0].tolist()[1 + len(prev_best):] if t not in (EOS, PAD)]
+    print("EN:", prev, "|", cur)
+    print("  předchozí   :", decode(prev_best))
+    print("  samostatně  :", decode(alone))
+    print("  s kontextem :", decode(ctx[0][0]), "(HF", "OK)" if ctx[0][0] == ref_tail else f"ROZDÍL: {decode(ref_tail)})")
+
 # --- Kontrola 4 (macOS): totéž přes Core ML ---
 if sys.platform == "darwin":
     enc_rt = ct.models.MLModel(f"{OUT}/Encoder.mlpackage")
@@ -480,3 +537,10 @@ if sys.platform == "darwin":
             print("  HF beam :", tok.decode(ref[0], skip_special_tokens=True))
             for toks, lp in cands[:3]:
                 print(f"  CoreML {lp / max(len(toks), 1):.3f}: {decode(toks)}")
+
+    print("--- Core ML s kontextem ---")
+    for prev, cur in context_pairs:
+        prev_best, alone, ctx = with_context(coreml_runner, prev, cur)
+        print("EN:", prev, "|", cur)
+        print("  samostatně  :", decode(alone))
+        print("  s kontextem :", decode(ctx[0][0]))
