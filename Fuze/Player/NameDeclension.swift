@@ -161,7 +161,8 @@ enum NameDeclension {
     private struct Placeholder {
         let name: String
         let gender: Gender
-        /// Tvary v překladu a pád, který znamenají.
+        /// Tvary v překladu a pád, který znamenají (včetně variant, které model občas použije:
+        /// „Řekni Igoru“, „Dal jsem meč Nine“).
         let forms: [(String, Case)]
         /// Kmen, za kterým následuje koncovka přivlastnění („Boris|ův“, „Ann|in“).
         let possessiveStem: String
@@ -177,7 +178,7 @@ enum NameDeclension {
             ("Borisem", .instrumental)], possessiveStem: "Boris", possessiveSuffixes: masculinePossessive),
         Placeholder(name: "Igor", gender: .male, forms: [
             ("Igor", .nominative), ("Igora", .genitive), ("Igorovi", .dative), ("Igore", .vocative),
-            ("Igorem", .instrumental)], possessiveStem: "Igor", possessiveSuffixes: masculinePossessive),
+            ("Igorem", .instrumental), ("Igoru", .dative)], possessiveStem: "Igor", possessiveSuffixes: masculinePossessive),
         Placeholder(name: "Oleg", gender: .male, forms: [
             ("Oleg", .nominative), ("Olega", .genitive), ("Olegovi", .dative), ("Olegu", .vocative),
             ("Olegem", .instrumental)], possessiveStem: "Oleg", possessiveSuffixes: masculinePossessive),
@@ -186,10 +187,10 @@ enum NameDeclension {
             ("Anno", .vocative), ("Annou", .instrumental)], possessiveStem: "Ann", possessiveSuffixes: femininePossessive),
         Placeholder(name: "Nina", gender: .female, forms: [
             ("Nina", .nominative), ("Niny", .genitive), ("Nině", .dative), ("Ninu", .accusative),
-            ("Nino", .vocative), ("Ninou", .instrumental)], possessiveStem: "Nin", possessiveSuffixes: femininePossessive),
+            ("Nino", .vocative), ("Ninou", .instrumental), ("Nine", .dative)], possessiveStem: "Nin", possessiveSuffixes: femininePossessive),
         Placeholder(name: "Dana", gender: .female, forms: [
             ("Dana", .nominative), ("Dany", .genitive), ("Daně", .dative), ("Danu", .accusative),
-            ("Dano", .vocative), ("Danou", .instrumental)], possessiveStem: "Dan", possessiveSuffixes: femininePossessive),
+            ("Dano", .vocative), ("Danou", .instrumental), ("Dane", .dative)], possessiveStem: "Dan", possessiveSuffixes: femininePossessive),
     ]
 
     /// Jména, která jsou zároveň běžná anglická slova; na začátku věty se nenahrazují („Will you…“).
