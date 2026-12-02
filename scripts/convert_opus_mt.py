@@ -584,6 +584,18 @@ for prime, prev, cur in [("I am a woman.", "Helen, come with me.", "I'm ready.")
     print(f"  [{prime}] {prev} | {cur} -> před: {with_prime(torch_runner, prime, prev, cur)}"
           f" | za: {with_prime_after(torch_runner, prime, prev, cur)}")
 
+# --- Pokus: skloňování jmen ---
+print("--- Skloňování jmen ---")
+frames = ["{} is here.", "I haven't seen {}.", "I gave the sword to {}.", "{}, wait for me!",
+          "We talked about {}.", "I went there with {}.", "This is {}'s house.", "Without {} we are lost."]
+for name in ["Tom", "Achilles", "Agamemnon", "Hector", "Paris", "Odysseus", "Anna", "Helen", "Briseis",
+             "Andromache", "Jack", "Mike", "Harry", "Bruno", "Kate", "Rachel", "Julia"]:
+    row = []
+    for frame in frames:
+        src = encode(frame.format(name))
+        row.append(decode(beam_search(torch_runner(src), src, block_repeats=True)[0][0]))
+    print(f"  {name}: " + " | ".join(row))
+
 # --- Kontrola 4 (macOS): totéž přes Core ML ---
 if sys.platform == "darwin":
     enc_rt = ct.models.MLModel(f"{OUT}/Encoder.mlpackage")
