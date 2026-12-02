@@ -78,8 +78,23 @@ struct PlayerView: View {
                 try? await Task.sleep(for: .milliseconds(80))
             }
         }
+        // Online překlad (Google nebo DeepL), řádek po řádku.
         .task {
-            if player.translating, let target = PlaybackPreferences.translateTarget {
+            guard player.translating, PlaybackPreferences.translateEngine != .onDevice,
+                  let target = PlaybackPreferences.translateTarget else { return }
+            let engine = PlaybackPreferences.translateEngine
+            while !Task.isCancelled {
+                let text = player.subtitleText
+                if !text.isEmpty, translated[text] == nil {
+                    let result = try? await OnlineTranslator.translate(text, to: target, engine: engine)
+                    translated[text] = result ?? text
+                }
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+        }
+        .task {
+            if player.translating, PlaybackPreferences.translateEngine == .onDevice,
+               let target = PlaybackPreferences.translateTarget {
                 translation = TranslationSession.Configuration(source: nil, target: Locale.Language(identifier: target))
             }
             player.load(url: playback.url, headers: playback.headers, start: watch.position(for: context))

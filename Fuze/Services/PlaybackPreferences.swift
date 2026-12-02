@@ -19,11 +19,12 @@ enum PlaybackPreferences {
     static let subtitleBoldKey = "subtitleBold"
     static let translateKey = "subtitleTranslate"
     static let translateTargetKey = "subtitleTranslateTarget"
+    static let translateEngineKey = "subtitleTranslateEngine"
 
     static let keys = [
         autoplayNextKey, nextSecondsKey, defaultPlayerKey, audioKey, audioFallbackKey, subtitleKey,
         subtitleFallbackKey, subtitleSizeKey, subtitleColorKey, subtitleBackgroundKey, subtitlePositionKey,
-        subtitleBoldKey, translateKey, translateTargetKey,
+        subtitleBoldKey, translateKey, translateTargetKey, translateEngineKey,
     ]
 
     private static var defaults: UserDefaults { .standard }
@@ -179,5 +180,81 @@ enum PlaybackPreferences {
     static var translateTarget: String? {
         let value = defaults.string(forKey: translateTargetKey)
         return value?.isEmpty == false ? value : nil
+    }
+
+    /// Čím se titulky překládají. Překladač v iOS zatím neumí češtinu ani slovenštinu.
+    enum TranslationEngine: String, CaseIterable, Identifiable {
+        case google, deepl, onDevice
+        var id: String { rawValue }
+
+        var name: String {
+            switch self {
+            case .google: "Google (online)"
+            case .deepl: "DeepL (API klíč)"
+            case .onDevice: "V zařízení (Apple)"
+            }
+        }
+    }
+
+    static var translateEngine: TranslationEngine {
+        TranslationEngine(rawValue: defaults.string(forKey: translateEngineKey) ?? "") ?? .google
+    }
+}
+
+/// Online překlad titulků (Google bez klíče nebo DeepL s vlastním klíčem).
+enum OnlineTranslator {
+    static let deeplKeychainKey = "deeplKey"
+
+    static var deeplKey: String? {
+        Keychain.read(deeplKeychainKey).flatMap { String(data: $0, encoding: .utf8) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    static func translate(_ text: String, to target: String,
+                          engine: PlaybackPreferences.TranslationEngine) async throws -> String {
+        switch engine {
+        case .deepl: try await deepl(text, to: target)
+        default: try await google(text, to: target)
+        }
+    }
+
+    /// Veřejné rozhraní webového Překladače Google (bez klíče, neoficiální).
+    private static func google(_ text: String, to target: String) async throws -> String {
+        var components = URLComponents(string: "https://translate.googleapis.com/translate_a/single")!
+        components.queryItems = [
+            URLQueryItem(name: "client", value: "gtx"), URLQueryItem(name: "sl", value: "auto"),
+            URLQueryItem(name: "tl", value: target), URLQueryItem(name: "dt", value: "t"),
+            URLQueryItem(name: "q", value: text),
+        ]
+        var request = URLRequest(url: components.url!, timeoutInterval: 10)
+        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let root = try JSONSerialization.jsonObject(with: data) as? [Any],
+              let parts = root.first as? [Any] else { throw URLError(.badServerResponse) }
+        let result = parts.compactMap { ($0 as? [Any])?.first as? String }.joined()
+        guard !result.isEmpty else { throw URLError(.cannotParseResponse) }
+        return result
+    }
+
+    private static func deepl(_ text: String, to target: String) async throws -> String {
+        guard let key = deeplKey else { throw URLError(.userAuthenticationRequired) }
+        // Klíče bezplatného účtu končí na „:fx“ a mají vlastní adresu.
+        let host = key.hasSuffix(":fx") ? "api-free.deepl.com" : "api.deepl.com"
+        var request = URLRequest(url: URL(string: "https://\(host)/v2/translate")!, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("DeepL-Auth-Key \(key)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "text": [text], "target_lang": target.uppercased(), "preserve_formatting": true,
+        ])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        struct Reply: Decodable {
+            struct Item: Decodable { let text: String }
+            let translations: [Item]
+        }
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let first = try JSONDecoder().decode(Reply.self, from: data).translations.first
+        else { throw URLError(.badServerResponse) }
+        return first.text
     }
 }

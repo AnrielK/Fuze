@@ -257,6 +257,8 @@ struct PlayerSettingsView: View {
     @AppStorage(P.subtitleFallbackKey) private var subtitleFallback = ""
     @AppStorage(P.translateKey) private var translate = false
     @AppStorage(P.translateTargetKey) private var translateTarget = ""
+    @AppStorage(P.translateEngineKey) private var translateEngine = P.TranslationEngine.google.rawValue
+    @State private var deeplKey = OnlineTranslator.deeplKey ?? ""
 
     var body: some View {
         Form {
@@ -302,6 +304,25 @@ struct PlayerSettingsView: View {
 
             Section {
                 Toggle("Překládat titulky", isOn: $translate)
+                NavigationLink {
+                    ChoiceList(title: "Překladač", options: P.TranslationEngine.allCases.map { ($0.rawValue, $0.name) },
+                               selection: $translateEngine)
+                } label: {
+                    LabeledContent("Překladač", value: P.TranslationEngine(rawValue: translateEngine)?.name ?? "")
+                }
+                if translateEngine == P.TranslationEngine.deepl.rawValue {
+                    SecureField("DeepL API klíč", text: $deeplKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onChange(of: deeplKey) {
+                            let trimmed = deeplKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if trimmed.isEmpty {
+                                Keychain.delete(OnlineTranslator.deeplKeychainKey)
+                            } else {
+                                _ = Keychain.write(Data(trimmed.utf8), for: OnlineTranslator.deeplKeychainKey)
+                            }
+                        }
+                }
                 languageLink("Přeložit do", $translateTarget, empty: "Vybrat jazyk")
                 if translate && translateTarget.isEmpty {
                     Text("Není vybraný cílový jazyk.").foregroundStyle(.secondary)
@@ -309,7 +330,7 @@ struct PlayerSettingsView: View {
             } header: {
                 Text("Překlad titulků")
             } footer: {
-                Text("Titulky se překládají průběžně přímo v zařízení (Apple Translation), nic se neposílá na internet. Jazyk titulků se pozná sám. Při prvním použití systém nabídne stažení jazykových balíčků, najdeš je i v Nastavení → Aplikace → Překladač → Stažené jazyky.")
+                Text(translationFooter)
             }
 
             Section {
@@ -333,6 +354,18 @@ struct PlayerSettingsView: View {
             }
         }
         .navigationTitle("Přehrávač")
+    }
+
+    private var translationFooter: String {
+        let common = "Titulky se překládají průběžně řádek po řádku, jazyk titulků se pozná sám. Funguje u textových titulků (SRT, ASS), ne u obrázkových (PGS)."
+        switch P.TranslationEngine(rawValue: translateEngine) ?? .google {
+        case .google:
+            return common + " Google nepotřebuje klíč, text titulků se posílá na servery Googlu. Jde o neoficiální rozhraní, které může přestat fungovat."
+        case .deepl:
+            return common + " DeepL překládá kvalitněji. Klíč zdarma (500 000 znaků měsíčně) získáš na deepl.com/pro-api, uloží se do Keychainu."
+        case .onDevice:
+            return common + " Překlad v zařízení nic neposílá na internet, ale překladač v iOS zatím neumí češtinu ani slovenštinu. Jazykové balíčky stáhneš v Nastavení → Aplikace → Překladač."
+        }
     }
 
     private func languageLink(_ title: String, _ binding: Binding<String>, empty: String = "Bez preference") -> some View {
