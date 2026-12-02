@@ -192,7 +192,7 @@ final class PiPController: NSObject {
         waitingForMetal = false
         Task {
             // Krátká rezerva, než se první snímek opravdu objeví na displeji.
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.sleep(for: .milliseconds(150))
             guard !isActive else { return }
             layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
             layer.isHidden = true
@@ -326,7 +326,7 @@ final class PiPController: NSObject {
             self.waitingForMetal = true
             self.setInlineHidden?(false)
             self.player?.setOutput(software: false)
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: .seconds(3))
             self.outputRestored()
         }
     }

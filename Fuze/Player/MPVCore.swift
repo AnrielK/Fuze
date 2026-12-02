@@ -95,6 +95,7 @@ final class MPVCore {
         mpv_observe_property(mpv, 0, "duration", MPV_FORMAT_DOUBLE)
         mpv_observe_property(mpv, 0, "pause", MPV_FORMAT_FLAG)
         mpv_observe_property(mpv, 0, "paused-for-cache", MPV_FORMAT_FLAG)
+        mpv_observe_property(mpv, 0, "vo-configured", MPV_FORMAT_FLAG)
         mpv_observe_property(mpv, 0, "track-list", MPV_FORMAT_NONE)
         mpv_observe_property(mpv, 0, "aid", MPV_FORMAT_NONE)
         mpv_observe_property(mpv, 0, "sid", MPV_FORMAT_NONE)
@@ -177,7 +178,12 @@ final class MPVCore {
                     send(name == "duration" ? .duration(number) : .time(number))
                 } else if property.format == MPV_FORMAT_FLAG, let value = property.data {
                     let flag = value.assumingMemoryBound(to: Int32.self).pointee != 0
-                    send(name == "pause" ? .paused(flag) : .buffering(flag))
+                    if name == "vo-configured" {
+                        // Výstup má první snímek (třeba po návratu z obrazu v obraze).
+                        if flag { send(.restarted) }
+                    } else {
+                        send(name == "pause" ? .paused(flag) : .buffering(flag))
+                    }
                 }
             default:
                 break
