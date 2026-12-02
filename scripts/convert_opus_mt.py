@@ -199,3 +199,73 @@ if sys.platform == "darwin":
         print("EN:", s)
         print("  HF    :", tok.decode(ref[0], skip_special_tokens=True))
         print("  CoreML:", decode(out[1:]))
+
+# --- Kontrola beam search (stejný algoritmus jako ve Swiftu) proti transformers ---
+if sys.platform == "darwin" and os.environ.get("OPUS_BEAM_CHECK") == "1":
+    W = 4
+
+    def log_softmax(x):
+        x = x.astype(np.float64)
+        m = np.max(x)
+        return x - (m + np.log(np.sum(np.exp(x - m))))
+
+    def beam(s):
+        src = encode(s)
+        ids = np.full((1, SRC_LEN), PAD, dtype=np.int32)
+        msk = np.zeros((1, SRC_LEN), dtype=np.int32)
+        ids[0, : len(src)] = src
+        msk[0, : len(src)] = 1
+        hid = enc_rt.predict({"input_ids": ids, "attention_mask": msk})["hidden"]
+        hid_b = np.repeat(hid, BEAM, axis=0)
+        msk_b = np.repeat(msk, BEAM, axis=0)
+        beams = [([], 0.0)]
+        finished = []
+        for step in range(DEC_LEN - 1):
+            exp = []
+            for off in range(0, len(beams), BEAM):
+                chunk = beams[off: off + BEAM]
+                d = np.full((BEAM, DEC_LEN), PAD, dtype=np.int32)
+                for r in range(BEAM):
+                    toks = chunk[min(r, len(chunk) - 1)][0]
+                    d[r, 1: 1 + len(toks)] = toks
+                lg = dec_rt.predict({"decoder_input_ids": d, "encoder_hidden_states": hid_b,
+                                     "encoder_attention_mask": msk_b,
+                                     "index": np.array([step], dtype=np.int32)})["logits"]
+                for r, (toks, lp) in enumerate(chunk):
+                    row = lg[r].copy()
+                    row[PAD] = -np.inf
+                    ls = log_softmax(row)
+                    for t in np.argsort(-row)[:W]:
+                        exp.append((toks + [int(t)], lp + float(ls[t])))
+            exp.sort(key=lambda b: -b[1])
+            beams = []
+            for toks, lp in exp:
+                if toks[-1] == EOS:
+                    finished.append((toks[:-1], lp))
+                else:
+                    beams.append((toks, lp))
+                if len(beams) == W:
+                    break
+            if len(finished) >= W:
+                worst = sorted([lp / max(len(t), 1) for t, lp in finished], reverse=True)[W - 1]
+                best_open = beams[0][1] / (step + 1) if beams else -np.inf
+                if best_open <= worst:
+                    break
+            if not beams:
+                break
+        if not finished:
+            finished = beams
+        finished.sort(key=lambda b: -(b[1] / max(len(b[0]), 1)))
+        return [(decode(t), lp / max(len(t), 1)) for t, lp in finished]
+
+    dialog = ["Are you coming with us tonight?", "I told you, I can't. My mother is sick.",
+              "You never have time for me.", "That's not true and you know it.",
+              "Sir, may I see your ticket, please?", "I'm sorry, I must have left it at home.",
+              "Don't move! Put the gun down.", "Where were you on the night of December 24th?"]
+    for s in dialog:
+        cands = beam(s)
+        ref = model.generate(**tok([s], return_tensors="pt"), num_beams=4, max_new_tokens=DEC_LEN)
+        print("EN:", s)
+        print("  HF beam :", tok.decode(ref[0], skip_special_tokens=True))
+        for text, score in cands[:4]:
+            print(f"  CoreML {score:.3f}: {text}")

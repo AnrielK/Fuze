@@ -16,6 +16,10 @@ on:
       beam:
         description: Počet paprsků dekodéru najednou
         default: "4"
+      publish:
+        description: Nahrát do vydání
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -35,6 +39,7 @@ jobs:
           OPUS_MODEL: ${{ inputs.model }}
           OPUS_PRECISION: ${{ inputs.precision }}
           OPUS_BEAM: ${{ inputs.beam }}
+          OPUS_BEAM_CHECK: "1"
         run: python scripts/convert_opus_mt.py
       - name: Compile and pack
         run: |
@@ -45,6 +50,7 @@ jobs:
           cd ..
           ls -la model.tar
       - name: Publish
+        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
