@@ -360,7 +360,7 @@ struct PlayerSettingsView: View {
         case .google:
             return common + "\n\nGoogle nepotřebuje klíč. Spolu s replikou se posílají dvě předchozí jako kontext. Text titulků jde na servery Googlu a jde o neoficiální rozhraní, které může přestat fungovat."
         case .deepl:
-            return common + "\n\nDeepL překládá nejlépe. Předchozí repliky se posílají jako kontext (nepočítá se do limitu), takže lépe drží rod a tykání/vykání. Bezplatný klíč stačí na 500 000 znaků měsíčně, zhruba 6–10 filmů."
+            return common + "\n\nDeepL překládá nejlépe. Předchozí repliky se posílají jako kontext (nepočítá se do limitu), takže lépe drží rod a tykání/vykání. Jeden film má zhruba 50–80 tisíc znaků, limit bezplatného klíče najdeš v Účty → DeepL."
         case .offline:
             return common + "\n\nOffline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Umí jen angličtinu → češtinu, takže zapni anglické titulky. Z několika variant překladu vybírá tu, která ve scéně drží stejné tykání nebo vykání. Kvalita je slabší než u DeepL."
         case .onDevice:
@@ -830,7 +830,7 @@ struct DeepLSettingsView: View {
                 }
                 if let message { Text(message).font(.caption).foregroundStyle(.red) }
             } footer: {
-                Text("Klíč se před uložením ověří u DeepL a uloží se do Keychainu. Bezplatný účet má 500 000 znaků měsíčně, předchozí repliky posílané jako kontext se nepočítají.")
+                Text("Klíč se před uložením ověří u DeepL a uloží se do Keychainu. Bezplatný účet má měsíční limit znaků, jeho aktuální výši ukazuje řádek Využito. Předchozí repliky posílané jako kontext se do limitu nepočítají.")
             }
             Section {
                 Link("Získat klíč zdarma na deepl.com", destination: URL(string: "https://www.deepl.com/pro-api")!)
