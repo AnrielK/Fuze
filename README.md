@@ -34,7 +34,8 @@ Balíček formátu 3 má dekodér s KV cache a výběr nejlepších tokenů př�
 
 ### Vydání modelů
 Workflow **Offline translation model** (ruční spuštění) převede model a nahraje ho do vydání
-spolu s `model.tar.sha256`, podle kterého aplikace stažený soubor ověří:
+spolu s `model.tar.sha256`, podle kterého aplikace stažený soubor ověří. Model i přesnost se
+vybírají ze seznamu; když necháš značku prázdnou, doplní se podle tabulky:
 
 | Varianta v aplikaci | model | tag | precision |
 |---|---|---|---|

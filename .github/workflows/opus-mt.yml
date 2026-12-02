@@ -5,11 +5,15 @@ on:
   workflow_dispatch:
     inputs:
       model:
-        description: Model z Hugging Face
+        description: Model z Hugging Face (malý = jen čeština, tc-big = čeština i slovenština)
+        type: choice
+        options:
+          - Helsinki-NLP/opus-mt-en-cs
+          - Helsinki-NLP/opus-mt-tc-big-en-ces_slk
         default: Helsinki-NLP/opus-mt-en-cs
       tag:
-        description: Značka vydání
-        default: opus-mt-en-cs-v3
+        description: Značka vydání (prázdné = podle modelu a přesnosti, jak ji hledá aplikace)
+        default: ""
       precision:
         description: Přesnost vah (int8 = menší, fp16 = přesnější, palette6 = 6bitová paleta)
         type: choice
@@ -57,8 +61,22 @@ jobs:
         if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
+          MODEL: ${{ inputs.model }}
+          PRECISION: ${{ inputs.precision }}
+          TAG: ${{ inputs.tag }}
         run: |
-          TAG="${{ inputs.tag }}"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Offline překlad: ${{ inputs.model }}" \
-            --notes "Model ${{ inputs.model }} (Helsinki-NLP OPUS-MT, CC BY 4.0) převedený do Core ML pro offline překlad titulků." --prerelease
+          if [ -z "$TAG" ]; then
+            # Stejné značky jako OfflineModelStore.Variant.url(version: 3).
+            case "$MODEL" in
+              *tc-big*) TAG="opus-mt-tc-big-en-ces-slk-v3" ;;
+              *) TAG="opus-mt-en-cs-v3" ;;
+            esac
+            case "$PRECISION" in
+              fp16) TAG="$TAG-fp16" ;;
+              palette6) TAG="$TAG-p6" ;;
+            esac
+          fi
+          echo "Vydání: $TAG"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Offline překlad: $MODEL ($PRECISION)" \
+            --notes "Model $MODEL (Helsinki-NLP OPUS-MT, CC BY 4.0) převedený do Core ML pro offline překlad titulků, váhy $PRECISION." --prerelease
           gh release upload "$TAG" model.tar model.tar.sha256 --clobber
