@@ -161,8 +161,13 @@ actor OfflineTranslator {
         try load()
         // Zacyklené a prázdné varianty pryč; když nezbyde nic, přeloží se replika bez kontextu,
         // a když ani to ne, zůstane originál (chyba se ukáže jednou).
+        // Model s kontextem někdy jen zopakuje předchozí repliku („Hmm.“ → „- Kde je? - Kde je?“).
+        let previousText = context.flatMap { tokenizer?.decode($0.tokens) } ?? ""
         func usable(_ list: [Candidate]) -> [Candidate] {
-            list.filter { !$0.text.isEmpty && !SubtitleText.looksBroken($0.text, source: source) }
+            list.filter {
+                !$0.text.isEmpty && !SubtitleText.looksBroken($0.text, source: source)
+                    && (previousText.count < 4 || !$0.text.contains(previousText))
+            }
         }
         let first = try await candidates(for: source, language: language, context: context)
         var variants = usable(first)
@@ -325,7 +330,8 @@ actor OfflineTranslator {
         // Překlad nejvýš 3× delší než zdroj (+8), ať se zacyklení nenatáhne do maximální délky.
         let maxNew = ids.count * 3 + 8
         var forced: [Int] = []
-        if let context {
+        // Krátká citoslovce („Oh.“, „No.“, „Hmm.“) kontext nepotřebují a model se na nich zacyklí.
+        if let context, source.split(separator: " ").count >= 3 {
             let joined = tokenizer.encode(context.source + " " + source, prefix: languageToken, maxLength: Int.max)
             // Kontext jen když se celý vejde do zdroje a zbude dost místa na překlad.
             if joined.count <= srcLength, context.tokens.count + 40 < decLength {

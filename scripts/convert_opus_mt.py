@@ -504,6 +504,9 @@ def with_context(run_factory, prev, cur, lang="cs"):
     prev_best = beam_search(run_factory(prev_src), prev_src, block_repeats=True)[0][0]
     src = encode(prev + " " + cur, lang)
     alone = beam_search(run_factory(encode(cur, lang)), encode(cur, lang), block_repeats=True)[0][0]
+    # Krátká citoslovce bez kontextu (jako ve Swiftu).
+    if len(cur.split()) < 3:
+        return prev_best, alone, [(alone, 0.0)]
     # Nejvýš 3× tolik tokenů co zdroj + 8 (jako ve Swiftu), ať se nezacyklí do maximální délky.
     ctx = beam_search(run_factory(src), src, prefix=prev_best, max_steps=3 * len(encode(cur, lang)) + 8,
                       block_repeats=True)
