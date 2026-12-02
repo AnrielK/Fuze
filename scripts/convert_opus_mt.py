@@ -548,14 +548,41 @@ def with_prime(run_factory, prime, prev, cur, lang="cs"):
     return decode(best(prime + " " + prev + " " + cur, prime_tokens + prev_tokens))
 
 
+def with_prime_after(run_factory, prime, prev, cur, lang="cs"):
+    """Pořadí předchozí replika → nápověda → aktuální věta."""
+    def best(text, forced=()):
+        src = encode(text, lang)
+        return beam_search(run_factory(src), src, prefix=list(forced), block_repeats=True,
+                           max_steps=3 * len(encode(text.split(". ")[-1], lang)) + 8)[0][0]
+    prev_tokens = best(prev)
+    prime_tokens = best(prev + " " + prime, prev_tokens)
+    return decode(best(prev + " " + prime + " " + cur, prev_tokens + prime_tokens))
+
+
+print("--- Krátké repliky samostatně ---")
+for short in ["Yes.", "No.", "Oh.", "Hmm.", "OK.", "Yes!", "Thanks.", "What?"]:
+    src = encode(short)
+    ids, msk = encode_torch(src)
+    ref = model.generate(input_ids=ids.long(), attention_mask=msk.long(), num_beams=BEAM, max_new_tokens=20)
+    ours = beam_search(torch_runner(src), src, block_repeats=True)
+    ours_plain = beam_search(torch_runner(src), src)
+    print(f"  {short} -> HF: {tok.decode(ref[0], skip_special_tokens=True)} | my: "
+          + " / ".join(f"{decode(t)} ({lp / max(len(t), 1):.2f})" for t, lp in ours[:3])
+          + f" | bez blokace: {decode(ours_plain[0][0])}")
+
 print("--- Nápověda + předchozí replika ---")
 for prime, prev, cur in [("I am a woman.", "Helen, come with me.", "I'm ready."),
                          ("I am a woman.", "Where were you?", "I came alone, I swear."),
                          ("I am a man.", "Where were you?", "I came alone, I swear."),
                          ("You are a woman.", "I'm a soldier.", "Are you ready to go?"),
                          ("I am a woman. You are a man.", "Sit down.", "I was so worried about you."),
-                         ("I am a man. You are a woman.", "Sit down.", "I was so worried about you.")]:
-    print(f"  [{prime}] {prev} | {cur} -> {with_prime(torch_runner, prime, prev, cur)}")
+                         ("I am a man. You are a woman.", "Sit down.", "I was so worried about you."),
+                         ("I am a man.", "Sit down.", "I was so worried about you."),
+                         ("I am a woman.", "What happened?", "I was tired and I fell asleep."),
+                         ("I am a man.", "What happened?", "I was tired and I fell asleep."),
+                         ("You are a man.", "Here you are.", "Were you there alone?")]:
+    print(f"  [{prime}] {prev} | {cur} -> před: {with_prime(torch_runner, prime, prev, cur)}"
+          f" | za: {with_prime_after(torch_runner, prime, prev, cur)}")
 
 # --- Kontrola 4 (macOS): totéž přes Core ML ---
 if sys.platform == "darwin":
