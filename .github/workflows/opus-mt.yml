@@ -13,6 +13,9 @@ on:
       precision:
         description: Přesnost vah (int8 = menší, fp16 = přesnější)
         default: int8
+      beam:
+        description: Počet paprsků dekodéru najednou
+        default: "4"
 
 permissions:
   contents: write
@@ -31,6 +34,7 @@ jobs:
         env:
           OPUS_MODEL: ${{ inputs.model }}
           OPUS_PRECISION: ${{ inputs.precision }}
+          OPUS_BEAM: ${{ inputs.beam }}
         run: python scripts/convert_opus_mt.py
       - name: Compile and pack
         run: |

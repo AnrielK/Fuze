@@ -23,6 +23,8 @@ from transformers import MarianMTModel, MarianTokenizer
 NAME = os.environ.get("OPUS_MODEL", "Helsinki-NLP/opus-mt-en-cs")
 SRC_LEN = 64
 DEC_LEN = 96
+# Dekodér zpracuje naráz tolik paprsků (beam search); kodér běží jednou a jeho výstup se zopakuje.
+BEAM = int(os.environ.get("OPUS_BEAM", "1"))
 OUT = "out"
 os.makedirs(OUT, exist_ok=True)
 
@@ -71,9 +73,9 @@ with torch.no_grad():
     traced_enc = torch.jit.trace(enc, (ids, mask))
     hidden = enc(ids, mask)
     dec = Decoder(model).eval()
-    dids = torch.full((1, DEC_LEN), PAD, dtype=torch.long)
+    dids = torch.full((BEAM, DEC_LEN), PAD, dtype=torch.long)
     index = torch.tensor([0], dtype=torch.long)
-    traced_dec = torch.jit.trace(dec, (dids, hidden, mask, index))
+    traced_dec = torch.jit.trace(dec, (dids, hidden.repeat(BEAM, 1, 1), mask.repeat(BEAM, 1), index))
 
 target = ct.target.iOS17
 enc_ml = ct.convert(traced_enc, convert_to="mlprogram", minimum_deployment_target=target,
@@ -81,10 +83,10 @@ enc_ml = ct.convert(traced_enc, convert_to="mlprogram", minimum_deployment_targe
                             ct.TensorType(name="attention_mask", shape=(1, SRC_LEN), dtype=np.int32)],
                     outputs=[ct.TensorType(name="hidden", dtype=np.float32)])
 dec_ml = ct.convert(traced_dec, convert_to="mlprogram", minimum_deployment_target=target,
-                    inputs=[ct.TensorType(name="decoder_input_ids", shape=(1, DEC_LEN), dtype=np.int32),
-                            ct.TensorType(name="encoder_hidden_states", shape=(1, SRC_LEN, cfg.d_model),
+                    inputs=[ct.TensorType(name="decoder_input_ids", shape=(BEAM, DEC_LEN), dtype=np.int32),
+                            ct.TensorType(name="encoder_hidden_states", shape=(BEAM, SRC_LEN, cfg.d_model),
                                           dtype=np.float32),
-                            ct.TensorType(name="encoder_attention_mask", shape=(1, SRC_LEN), dtype=np.int32),
+                            ct.TensorType(name="encoder_attention_mask", shape=(BEAM, SRC_LEN), dtype=np.int32),
                             ct.TensorType(name="index", shape=(1,), dtype=np.int32)],
                     outputs=[ct.TensorType(name="logits", dtype=np.float32)])
 # int8 = poloviční velikost, fp16 = přesnější (váhy jen v poloviční přesnosti).
@@ -104,7 +106,7 @@ for i in range(sp.get_piece_size()):
 vocab = tok.get_vocab()
 with open(f"{OUT}/tokenizer.json", "w", encoding="utf-8") as f:
     json.dump({"pieces": pieces, "vocab": vocab, "pad": PAD, "eos": EOS, "unk": UNK,
-               "srcLength": SRC_LEN, "decLength": DEC_LEN, "model": NAME}, f, ensure_ascii=False)
+               "srcLength": SRC_LEN, "decLength": DEC_LEN, "beam": BEAM, "model": NAME}, f, ensure_ascii=False)
 print("pieces", len(pieces), "vocab", len(vocab))
 
 # --- Kontrola: stejný algoritmus jako ve Swiftu ---
@@ -179,12 +181,14 @@ if sys.platform == "darwin":
         ids[0, : len(src)] = src
         msk[0, : len(src)] = 1
         hid = enc_rt.predict({"input_ids": ids, "attention_mask": msk})["hidden"]
+        hid_b = np.repeat(hid, BEAM, axis=0)
+        msk_b = np.repeat(msk, BEAM, axis=0)
         out = [PAD]
         for t in range(DEC_LEN - 1):
-            d = np.full((1, DEC_LEN), PAD, dtype=np.int32)
-            d[0, : len(out)] = out
-            logits = dec_rt.predict({"decoder_input_ids": d, "encoder_hidden_states": hid,
-                                     "encoder_attention_mask": msk,
+            d = np.full((BEAM, DEC_LEN), PAD, dtype=np.int32)
+            d[:, : len(out)] = out
+            logits = dec_rt.predict({"decoder_input_ids": d, "encoder_hidden_states": hid_b,
+                                     "encoder_attention_mask": msk_b,
                                      "index": np.array([len(out) - 1], dtype=np.int32)})["logits"][0]
             logits[PAD] = -np.inf
             nxt = int(np.argmax(logits))
