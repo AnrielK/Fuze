@@ -25,19 +25,55 @@ final class MetalLayer: CAMetalLayer {
     }
 }
 
+/// Metal vrstva je **podvrstva**, ne vrstva view: mpv do ní sahá ze svého vlákna a jde ji vyměnit
+/// za novou (po návratu z PiP se na starou výstup znovu nenahodí).
 final class MetalView: UIView {
-    override class var layerClass: AnyClass { MetalLayer.self }
+    private(set) var metalLayer = MetalLayer()
     var onReady: ((CAMetalLayer) -> Void)?
     var onResize: (() -> Void)?
     private var lastSize = CGSize.zero
     private var resizeTask: Task<Void, Never>?
 
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        configure(metalLayer)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func configure(_ metal: CAMetalLayer) {
+        metal.isOpaque = true
+        metal.backgroundColor = UIColor.black.cgColor
+        layer.addSublayer(metal)
+        applyGeometry(to: metal)
+    }
+
+    private func applyGeometry(to metal: CAMetalLayer) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        metal.frame = bounds
+        metal.contentsScale = window?.screen.nativeScale ?? traitCollection.displayScale
+        if bounds.width > 1, bounds.height > 1 {
+            metal.drawableSize = CGSize(width: bounds.width * metal.contentsScale,
+                                        height: bounds.height * metal.contentsScale)
+        }
+        CATransaction.commit()
+    }
+
+    /// Vymění vrstvu za novou se stejnou velikostí.
+    func freshLayer() -> CAMetalLayer {
+        metalLayer.removeFromSuperlayer()
+        metalLayer = MetalLayer()
+        configure(metalLayer)
+        lastSize = metalLayer.drawableSize
+        return metalLayer
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard let metal = layer as? CAMetalLayer, bounds.width > 1, bounds.height > 1 else { return }
-        metal.contentsScale = window?.screen.nativeScale ?? traitCollection.displayScale
-        metal.drawableSize = CGSize(width: bounds.width * metal.contentsScale,
-                                    height: bounds.height * metal.contentsScale)
+        guard bounds.width > 1, bounds.height > 1 else { return }
+        let metal = metalLayer
+        applyGeometry(to: metal)
         let size = metal.drawableSize
         if let ready = onReady {
             onReady = nil
@@ -51,7 +87,7 @@ final class MetalView: UIView {
                 try? await Task.sleep(for: .milliseconds(120))
                 // Na pozadí iOS mění rozměry kvůli snímkům obrazovky; tam se obraz nezapíná.
                 guard !Task.isCancelled, let self, UIApplication.shared.applicationState != .background else { return }
-                metal.drawableSize = self.lastSize
+                self.metalLayer.drawableSize = self.lastSize
                 self.onResize?()
             }
         }
@@ -97,6 +133,7 @@ struct VideoSurface: UIViewRepresentable {
         let view = PlayerContainerView(pipLayer: player.pip.layer)
         view.metal.onReady = { player.attach($0) }
         view.metal.onResize = { player.reconfigureVideo() }
+        player.layerFactory = { [weak view] in view?.metal.freshLayer() ?? MetalLayer() }
         view.onWindow = { player.pip.prepare() }
         view.onLayout = { player.pip.layoutLayer() }
         player.pip.setInlineHidden = { [weak view] hidden in view?.metal.isHidden = hidden }

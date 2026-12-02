@@ -43,10 +43,19 @@ final class MPVCore {
           onEvent: @escaping @MainActor (PlayerEvent) -> Void) {
         guard let mpv = mpv_create() else { return nil }
 
+        // Vyrovnávací paměť jako v iOS-SCC: velký buffer dopředu i kus dozadu, omezený jen velikostí.
+        // Po přepnutí výstupu (PiP) nebo skoku zpátky se pak čte z paměti, ne ze sítě.
+        let ahead = Self.bufferMB
         var options = [
             "video-rotate": "no",
             "ytdl": "no",
             "subs-fallback": "yes",
+            "cache": "yes",
+            "cache-secs": "36000",
+            "demuxer-max-bytes": "\(ahead)MiB",
+            "demuxer-max-back-bytes": "\(max(8, ahead / 3))MiB",
+            "demuxer-readahead-secs": "20",
+            "network-timeout": "20",
         ]
         let keepAlive: AnyObject
         switch output {
@@ -126,6 +135,25 @@ final class MPVCore {
 
     func set(_ name: String, _ value: String) {
         command(["set", name, value])
+    }
+
+    /// Okamžitá hodnota vlastnosti (volá se jen občas z hlavního vlákna).
+    func string(_ name: String) -> String? {
+        guard let handle, let value = mpv_get_property_string(handle, name) else { return nil }
+        defer { mpv_free(value) }
+        return String(cString: value)
+    }
+
+    /// Nová vrstva pro Metal výstup; projeví se při dalším založení výstupu.
+    func setLayer(_ layer: CAMetalLayer) {
+        command(["set", "wid", String(Int(bitPattern: Unmanaged.passUnretained(layer).toOpaque()))])
+    }
+
+    static let bufferKey = "playerBufferMB"
+    static let bufferOptions = [64, 96, 256, 512, 1024]
+    static var bufferMB: Int {
+        let value = UserDefaults.standard.integer(forKey: bufferKey)
+        return value > 0 ? value : 96
     }
 
     var supportsSoftwareOutput: Bool { renderer != nil }

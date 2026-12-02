@@ -99,15 +99,42 @@ final class MPVPlayer {
     func stopPiP() { pip.stop() }
 
     /// Přepnutí výstupu za běhu; dekodér i stream zůstanou, takže se nic znovu nenačítá.
+    /// Továrna na novou Metal vrstvu (po pozadí se na starou výstup znovu nenahodí).
+    @ObservationIgnored var layerFactory: (() -> CAMetalLayer)?
+    @ObservationIgnored private var outputGeneration = 0
+
+    /// Stejně jako v iOS-SCC: výstup se mění za chodu, soubor zůstane otevřený a data v paměti.
     func setOutput(software: Bool) {
+        guard let core else { return }
+        outputGeneration += 1
         if software {
-            core?.set("vo", "libmpv")
+            // Dekodér kopíruje snímky z VideoToolboxu do paměti a mpv je hned zmenší na 960 px,
+            // aby je procesor nepřepočítával ve 4K.
+            core.set("hwdec", "videotoolbox-copy")
+            core.set("vf", "scale=w=960:h=-2")
+            core.set("sw-fast", "yes")
+            core.set("vo", "libmpv")
         } else {
-            // Stejně jako po návratu z pozadí: obrazová stopa se vypne, přepne se výstup
-            // a stopa se zapne znovu, aby Metal dostal čerstvý řetězec a obraz nezamrzl.
-            core?.set("vid", "no")
-            core?.set("vo", "gpu-next")
-            core?.set("vid", "auto")
+            if let fresh = layerFactory?() {
+                layer = fresh
+                core.setLayer(fresh)
+            }
+            core.set("vf", "")
+            core.set("hwdec", "videotoolbox")
+            core.set("vo", "gpu-next")
+            verifyMetalOutput(generation: outputGeneration)
+        }
+    }
+
+    /// Když se Metal do chvíle nerozjede, obnoví se obrazová stopa (pomalejší, ale spolehlivé).
+    private func verifyMetalOutput(generation: Int) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(2500))
+            guard let self, let core = self.core, self.outputGeneration == generation, !self.pip.isActive else { return }
+            let running = core.string("current-vo") == "gpu-next" && core.string("vo-configured") == "yes"
+            if running || self.isPaused { return }
+            self.setVideoEnabled(false)
+            self.setVideoEnabled(true)
         }
     }
 

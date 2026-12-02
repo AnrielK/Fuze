@@ -4,6 +4,7 @@ struct SettingsView: View {
     @Environment(TMDBSettings.self) private var tmdb
     @Environment(TraktService.self) private var trakt
     @AppStorage(MPVPlayer.hdrKey) private var hdr = true
+    @AppStorage(MPVCore.bufferKey) private var bufferMB = 96
     @State private var input = ""
     @State private var message: String?
     @State private var busy = false
@@ -29,13 +30,20 @@ struct SettingsView: View {
                 }
                 Section {
                     Toggle(isOn: $hdr) { Label("HDR passthrough", systemImage: "sun.max") }
+                    Picker(selection: $bufferMB) {
+                        ForEach(MPVCore.bufferOptions, id: \.self) { mb in
+                            Text(mb >= 1024 ? "\(mb / 1024) GB" : "\(mb) MB").tag(mb)
+                        }
+                    } label: {
+                        Label("Vyrovnávací paměť", systemImage: "memorychip")
+                    }
                     LabeledContent("Obraz v obraze",
                                    value: PiPController.isSupported ? "Tlačítko v přehrávači" : "Nepodporováno")
                 } header: {
                     Text("Přehrávač")
                 } footer: {
                     Text(UIScreen.main.potentialEDRHeadroom > 1
-                         ? "HDR10 a HLG se pošlou na displej v plném rozsahu jasu. Po vypnutí se HDR převede do SDR. Změna platí od dalšího spuštění videa."
+                         ? "HDR10 a HLG se pošlou na displej v plném rozsahu jasu. Po vypnutí se HDR převede do SDR. Vyrovnávací paměť se plní dopředu i během pauzy, třetina zůstává pro skok zpátky a přepnutí do obrazu v obraze. Změny platí od dalšího spuštění videa."
                          : "Tento displej HDR neumí, HDR video se převede do SDR.")
                 }
                 Section {
