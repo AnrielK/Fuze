@@ -1,6 +1,8 @@
 import AVKit
 import CoreMedia
+import CoreImage
 import CoreVideo
+import UIKit
 import Libmpv
 
 /// Softwarové kreslení libmpv do `AVSampleBufferDisplayLayer`, se kterou umí pracovat systémové PiP.
@@ -16,6 +18,21 @@ final class SampleBufferRenderer: @unchecked Sendable {
     private var poolSize = (width: 0, height: 0)
     private var format: CMVideoFormatDescription?
     private var rendered = 0
+    private var last: CVPixelBuffer?
+    private static let imageContext = CIContext()
+
+    /// Poslední snímek z PiP jako obrázek; drží se na displeji, dokud Metal nenaběhne.
+    func lastFrameImage() -> UIImage? {
+        lock.lock()
+        let buffer = last
+        lock.unlock()
+        guard let buffer,
+              let image = Self.imageContext.createCGImage(CIImage(cvPixelBuffer: buffer),
+                                                          from: CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(buffer),
+                                                                       height: CVPixelBufferGetHeight(buffer)))
+        else { return nil }
+        return UIImage(cgImage: image)
+    }
     private var enabled = false
 
     /// Mimo PiP se do vrstvy nic neposílá, aby nad obrazem nezůstal starý snímek.
@@ -158,6 +175,7 @@ final class SampleBufferRenderer: @unchecked Sendable {
         renderer.enqueue(sample)
         lock.lock()
         rendered += 1
+        last = buffer
         lock.unlock()
     }
 }
@@ -184,6 +202,10 @@ final class PiPController: NSObject {
     @ObservationIgnored private var videoAspect: CGFloat = 16 / 9
     /// Skryje obraz v přehrávači, aby pod PiP nezůstal zamrzlý poslední snímek.
     @ObservationIgnored var setInlineHidden: ((Bool) -> Void)?
+    /// Neprůhledný kryt nad vrstvou PiP: zakryje systémový nápis „video hraje v PiP“.
+    /// `nil` = černý kryt, obrázek = poslední snímek, `hideCover` kryt schová.
+    @ObservationIgnored var showCover: ((UIImage?) -> Void)?
+    @ObservationIgnored var hideCover: (() -> Void)?
     @ObservationIgnored private var waitingForMetal = false
 
     /// Metal má zase obraz, náhled z PiP se může schovat.
@@ -196,6 +218,7 @@ final class PiPController: NSObject {
             guard !isActive else { return }
             layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
             layer.isHidden = true
+            hideCover?()
         }
     }
 
@@ -323,6 +346,7 @@ final class PiPController: NSObject {
             guard let self, !self.isActive else { return }
             // Poslední snímek z PiP zůstane vidět, dokud Metal nevykreslí nový obraz.
             self.renderer.setEnabled(false)
+            if let image = self.renderer.lastFrameImage() { self.showCover?(image) }
             self.waitingForMetal = true
             self.setInlineHidden?(false)
             self.player?.setOutput(software: false)
@@ -338,14 +362,21 @@ extension PiPController: AVPictureInPictureControllerDelegate {
     }
 
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        MainActor.assumeIsolated { isStarting = false }
+        MainActor.assumeIsolated {
+            isStarting = false
+            showCover?(nil)
+        }
     }
 
     nonisolated func pictureInPictureController(
         _ pictureInPictureController: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
-        MainActor.assumeIsolated { restoring = true }
+        MainActor.assumeIsolated {
+            restoring = true
+            // Ještě před animací zpět: místo nápisu systému bude vidět aktuální snímek.
+            showCover?(renderer.lastFrameImage())
+        }
         completionHandler(true)
     }
 

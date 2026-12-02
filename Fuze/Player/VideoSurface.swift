@@ -97,6 +97,7 @@ final class MetalView: UIView {
 /// Pod Metal vrstvou je schovaná vrstva pro obraz v obraze, systém ji potřebuje mít v okně.
 final class PlayerContainerView: UIView {
     let metal = MetalView()
+    let cover = UIImageView()
     private let pipLayer: CALayer
     var onWindow: (() -> Void)?
     var onLayout: (() -> Void)?
@@ -109,6 +110,10 @@ final class PlayerContainerView: UIView {
         addSubview(metal)
         // Nad obrazem mpv: bez snímků je průhledná, při spouštění PiP v ní běží náhled.
         layer.addSublayer(pipLayer)
+        cover.backgroundColor = .black
+        cover.contentMode = .scaleAspectFit
+        cover.isHidden = true
+        addSubview(cover)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -116,6 +121,7 @@ final class PlayerContainerView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         metal.frame = bounds
+        cover.frame = bounds
         // Rám vrstvy pro PiP určuje PiPController podle poměru stran videa.
         if let onLayout { onLayout() } else { pipLayer.frame = bounds }
     }
@@ -137,6 +143,15 @@ struct VideoSurface: UIViewRepresentable {
         view.onWindow = { player.pip.prepare() }
         view.onLayout = { player.pip.layoutLayer() }
         player.pip.setInlineHidden = { [weak view] hidden in view?.metal.isHidden = hidden }
+        player.pip.showCover = { [weak view] image in
+            guard let view else { return }
+            if let image { view.cover.image = image } else if view.cover.isHidden { view.cover.image = nil }
+            view.cover.isHidden = false
+        }
+        player.pip.hideCover = { [weak view] in
+            view?.cover.isHidden = true
+            view?.cover.image = nil
+        }
         return view
     }
 
