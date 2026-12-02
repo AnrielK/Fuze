@@ -251,6 +251,26 @@ enum OnlineTranslator {
         return result
     }
 
+    /// Spotřeba znaků z účtu DeepL (ověří i klíč).
+    static func deeplUsage() async throws -> (used: Int, limit: Int) {
+        guard let key = deeplKey else { throw URLError(.userAuthenticationRequired) }
+        let host = key.hasSuffix(":fx") ? "api-free.deepl.com" : "api.deepl.com"
+        var request = URLRequest(url: URL(string: "https://\(host)/v2/usage")!, timeoutInterval: 10)
+        request.setValue("DeepL-Auth-Key \(key)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            throw NSError(domain: "DeepL", code: status, userInfo: [NSLocalizedDescriptionKey:
+                status == 403 ? "Neplatný klíč DeepL." : "DeepL odpověděl chybou \(status)."])
+        }
+        struct Usage: Decodable {
+            let character_count: Int
+            let character_limit: Int
+        }
+        let usage = try JSONDecoder().decode(Usage.self, from: data)
+        return (usage.character_count, usage.character_limit)
+    }
+
     private static func deepl(_ text: String, to target: String, context: [String]) async throws -> String {
         guard let key = deeplKey else { throw URLError(.userAuthenticationRequired) }
         // Klíče bezplatného účtu končí na „:fx“ a mají vlastní adresu.

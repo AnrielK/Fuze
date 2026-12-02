@@ -311,6 +311,7 @@ struct PlayerSettingsView: View {
                     LabeledContent("Překladač", value: P.TranslationEngine(rawValue: translateEngine)?.name ?? "")
                 }
                 if translateEngine == P.TranslationEngine.deepl.rawValue {
+                    DeepLUsageRow(key: deeplKey)
                     SecureField("DeepL API klíč", text: $deeplKey)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -790,6 +791,35 @@ private struct OfflineModelRow: View {
         Task {
             await store.download(variant)
             translateTarget = "cs"
+        }
+    }
+}
+
+/// Ověření klíče DeepL a spotřeba znaků za měsíc.
+private struct DeepLUsageRow: View {
+    let key: String
+    @State private var usage: (used: Int, limit: Int)?
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if let usage {
+                LabeledContent("Využito tento měsíc") {
+                    Text("\(usage.used.formatted()) z \(usage.limit.formatted()) znaků")
+                }
+                ProgressView(value: Double(usage.used), total: Double(max(usage.limit, 1)))
+            } else if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            } else if !key.isEmpty {
+                LabeledContent("Využito tento měsíc") { ProgressView() }
+            }
+        }
+        .task(id: key) {
+            usage = nil
+            error = nil
+            guard !key.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            do { usage = try await OnlineTranslator.deeplUsage() } catch { self.error = error.localizedDescription }
         }
     }
 }
