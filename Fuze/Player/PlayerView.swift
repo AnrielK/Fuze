@@ -1,4 +1,5 @@
 import SwiftUI
+import Translation
 
 struct PlayerView: View {
     @Environment(\.dismiss) private var dismiss
@@ -20,6 +21,8 @@ struct PlayerView: View {
     @State private var next: Playback?
     @State private var nextResolved = false
     @State private var appliedRemoteProgress = false
+    @State private var translation: TranslationSession.Configuration?
+    @State private var translated: [String: String] = [:]
 
     var body: some View {
         ZStack {
@@ -42,12 +45,18 @@ struct PlayerView: View {
                 ProgressView().controlSize(.large).allowsHitTesting(false)
             }
 
+            if player.translating, !player.subtitleText.isEmpty {
+                TranslatedSubtitle(text: translated[player.subtitleText] ?? player.subtitleText,
+                                   raised: visible)
+                    .allowsHitTesting(false)
+            }
+
             // Ovládání se jen zprůhlední, aby se při skrytí nezavřela otevřená nabídka.
             controls
                 .opacity(visible ? 1 : 0)
                 .allowsHitTesting(visible)
 
-            if let next {
+            if let next, showNextButton {
                 Button("Další díl", systemImage: "forward.end.fill") { onNext(next) }
                     .buttonStyle(.glassProminent)
                     .padding(.trailing)
@@ -57,7 +66,22 @@ struct PlayerView: View {
         }
         .statusBarHidden(!visible)
         .persistentSystemOverlays(visible ? .automatic : .hidden)
+        // Překlad titulků na zařízení (Apple Translation); jazyk titulků se pozná sám.
+        .translationTask(translation) { session in
+            while !Task.isCancelled {
+                let text = player.subtitleText
+                if !text.isEmpty, translated[text] == nil {
+                    // Když překlad selže, zůstane původní text a znovu se nezkouší.
+                    let result = try? await session.translate(text)
+                    translated[text] = result?.targetText ?? text
+                }
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+        }
         .task {
+            if player.translating, let target = PlaybackPreferences.translateTarget {
+                translation = TranslationSession.Configuration(source: nil, target: Locale.Language(identifier: target))
+            }
             player.load(url: playback.url, headers: playback.headers, start: watch.position(for: context))
             subtitles = playback.subtitles
             // Adresa vlastního souboru se addonům neposílá.
@@ -81,10 +105,10 @@ struct PlayerView: View {
             scrobble(playing ? .start : .pause)
         }
         // Další díl se hledá až ke konci, aby byl odkaz čerstvý.
-        .task(id: nearEnd) {
+        .task(id: fetchNext) {
             next = nil
             nextResolved = false
-            guard nearEnd else { return }
+            guard fetchNext else { return }
             let found = await addons.nextPlayback(after: playback)
             if Task.isCancelled { return }
             next = found
@@ -98,7 +122,7 @@ struct PlayerView: View {
         }
         .onChange(of: player.hasEnded && nextResolved) { _, finished in
             guard finished else { return }
-            if let next { onNext(next) } else { dismiss() }
+            if let next, PlaybackPreferences.autoplayNext { onNext(next) } else { dismiss() }
         }
         .onChange(of: scenePhase) {
             switch scenePhase {
@@ -129,6 +153,18 @@ struct PlayerView: View {
 
     private var progress: Double {
         player.duration > 0 ? player.currentTime / player.duration * 100 : 0
+    }
+
+    private var remaining: Double { player.duration - player.currentTime }
+
+    /// Další díl se hledá s předstihem, aby byl odkaz připravený.
+    private var fetchNext: Bool {
+        player.hasEnded || (player.duration > 60 && remaining <= Double(max(PlaybackPreferences.nextSeconds + 30, 90)))
+    }
+
+    /// Tlačítko se ukáže podle Nastavení → Přehrávač → Zobrazit další díl.
+    private var showNextButton: Bool {
+        player.hasEnded || (player.duration > 60 && remaining <= Double(PlaybackPreferences.nextSeconds))
     }
 
     private var nearEnd: Bool {
@@ -277,5 +313,29 @@ private struct TrackMenus: View {
         Button(action: action) {
             if selected { Label(title, systemImage: "checkmark") } else { Text(title) }
         }
+    }
+}
+
+/// Přeložené titulky kreslené aplikací (vlastní titulky mpv jsou při překladu schované).
+private struct TranslatedSubtitle: View {
+    let text: String
+    let raised: Bool
+
+    var body: some View {
+        let background = PlaybackPreferences.subtitleBackground
+        Text(text)
+            .font(.system(size: 20 * PlaybackPreferences.subtitleSize,
+                          weight: PlaybackPreferences.subtitleBold ? .semibold : .regular))
+            .foregroundStyle(PlaybackPreferences.color(PlaybackPreferences.subtitleColor))
+            .multilineTextAlignment(.center)
+            .shadow(color: .black, radius: background ? 0 : 2)
+            .shadow(color: .black.opacity(0.8), radius: background ? 0 : 4)
+            .padding(.horizontal, background ? 10 : 0)
+            .padding(.vertical, background ? 4 : 0)
+            .background(background ? Color.black.opacity(0.6) : .clear, in: .rect(cornerRadius: 6))
+            .padding(.horizontal, 40)
+            .padding(.bottom, raised ? 90 : 24 + CGFloat(100 - PlaybackPreferences.subtitlePosition) * 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .animation(.easeOut(duration: 0.2), value: raised)
     }
 }

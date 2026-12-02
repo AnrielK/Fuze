@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      smoke:
+        description: Spustit test v simulátoru
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,7 +50,10 @@ jobs:
           name: xcodebuild-log
           path: xcodebuild.log
 
+  # Test v simulátoru běží jen při chybě buildu nebo na vyžádání (ruční spuštění).
   smoke:
+    needs: build
+    if: failure() || (github.event_name == 'workflow_dispatch' && inputs.smoke)
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4

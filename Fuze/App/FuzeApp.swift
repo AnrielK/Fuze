@@ -32,47 +32,61 @@ enum OrientationLock {
 @main
 struct FuzeApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var store: AddonStore
-    @State private var watch: WatchStore
+    @State private var profiles: ProfileStore
     @State private var webdav = WebDAVStore()
     @State private var tmdb = TMDBSettings()
-    @State private var widgets: WidgetStore
-    @State private var watchlist: WatchlistStore
     @State private var ambient = Ambient()
-    @State private var trakt = TraktService()
-    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         // Data z iCloudu se převezmou dřív, než si je úložiště načtou.
         CloudSync.pullAtLaunch()
-        _store = State(initialValue: AddonStore())
-        _watch = State(initialValue: WatchStore())
-        _widgets = State(initialValue: WidgetStore())
-        _watchlist = State(initialValue: WatchlistStore())
+        _profiles = State(initialValue: ProfileStore.shared)
         CloudSync.start()
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(store)
-                .environment(watch)
-                .environment(webdav)
-                .environment(tmdb)
-                .environment(widgets)
-                .environment(watchlist)
-                .environment(ambient)
-                .environment(trakt)
-                .preferredColorScheme(.dark)
-                .task {
-                    watch.onManualChange = { [trakt] context, watched in trakt.setWatched(watched, context) }
-                    await store.reload()
-                    await trakt.sync(watch: watch, store: store)
+            ZStack {
+                // Po přepnutí profilu se obsah i jeho úložiště vytvoří znovu.
+                ProfileScope()
+                    .id(profiles.currentID)
+                if profiles.needsSelection {
+                    ProfilePickerView().transition(.opacity)
                 }
-                .onChange(of: scenePhase) {
-                    if scenePhase == .active { Task { await trakt.sync(watch: watch, store: store) } }
-                }
+            }
+            .environment(profiles)
+            .environment(webdav)
+            .environment(tmdb)
+            .environment(ambient)
+            .preferredColorScheme(.dark)
         }
+    }
+}
+
+/// Úložiště jednoho profilu.
+private struct ProfileScope: View {
+    @State private var store = AddonStore()
+    @State private var watch = WatchStore()
+    @State private var widgets = WidgetStore()
+    @State private var watchlist = WatchlistStore()
+    @State private var trakt = TraktService()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        RootView()
+            .environment(store)
+            .environment(watch)
+            .environment(widgets)
+            .environment(watchlist)
+            .environment(trakt)
+            .task {
+                watch.onManualChange = { [trakt] context, watched in trakt.setWatched(watched, context) }
+                await store.reload()
+                await trakt.sync(watch: watch, store: store)
+            }
+            .onChange(of: scenePhase) {
+                if scenePhase == .active { Task { await trakt.sync(watch: watch, store: store) } }
+            }
     }
 }

@@ -66,7 +66,10 @@ struct StreamsView: View {
     }
 
     private func open(_ source: Source) {
-        if source.stream.url != nil {
+        // Výchozí přehrávač z Nastavení → Přehrávač.
+        if let raw = source.stream.url, let external = PlaybackPreferences.defaultPlayer.url(for: raw) {
+            openURL(external)
+        } else if source.stream.url != nil {
             playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
         } else if let url = source.stream.externalUrl.flatMap(URL.init(string:)) {
             openURL(url)
@@ -78,11 +81,18 @@ struct StreamsView: View {
     private func externalPlayers(_ stream: StreamItem) -> some View {
         if let raw = stream.url,
            let encoded = raw.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
-            if let url = URL(string: "infuse://x-callback-url/play?url=\(encoded)") {
-                Button("Otevřít v Infuse") { openURL(url) }
+            _ = encoded
+            if PlaybackPreferences.defaultPlayer != .fuze {
+                Button("Přehrát ve Fuze") {
+                    if let source = sources.first(where: { $0.stream.url == raw }) {
+                        playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
+                    }
+                }
             }
-            if let url = URL(string: "vlc-x-callback://x-callback-url/stream?url=\(encoded)") {
-                Button("Otevřít ve VLC") { openURL(url) }
+            ForEach(PlaybackPreferences.Player.allCases.filter { $0 != .fuze }) { player in
+                if let url = player.url(for: raw) {
+                    Button("Otevřít v \(player.name)") { openURL(url) }
+                }
             }
         }
     }

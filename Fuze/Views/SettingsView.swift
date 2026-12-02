@@ -21,6 +21,7 @@ private struct SettingsRow: View {
 
 struct SettingsView: View {
     @Environment(Ambient.self) private var ambient
+    @Environment(ProfileStore.self) private var profiles
     @Environment(AddonStore.self) private var store
     @State private var editingWidgets = false
 
@@ -31,6 +32,9 @@ struct SettingsView: View {
                     NavigationLink { ICloudSyncView() } label: { SettingsRow(title: "iCloud", symbol: "icloud") }
                     NavigationLink { AccountsView() } label: {
                         SettingsRow(title: "Účty", symbol: "person.crop.circle")
+                    }
+                    NavigationLink { ProfilesView() } label: {
+                        SettingsRow(title: "Profily", symbol: "person.2", value: profiles.current?.name)
                     }
                     NavigationLink { MetadataSettingsView() } label: {
                         SettingsRow(title: "Metadata", symbol: "doc.text.magnifyingglass")
@@ -52,6 +56,9 @@ struct SettingsView: View {
                     }
                     NavigationLink { PlayerSettingsView() } label: {
                         SettingsRow(title: "Přehrávač", symbol: "play.circle")
+                    }
+                    NavigationLink { SubtitleSettingsView() } label: {
+                        SettingsRow(title: "Titulky", symbol: "captions.bubble")
                     }
                     NavigationLink { ImageCacheSettingsView() } label: {
                         SettingsRow(title: "Obrázky", symbol: "photo.on.rectangle")
@@ -236,21 +243,77 @@ struct ProgressSettingsView: View {
     }
 }
 
-/// Přehrávač: HDR, vyrovnávací paměť, obraz v obraze.
+/// Přehrávač: další díl, výchozí přehrávač, jazyky, překlad titulků, HDR, vyrovnávací paměť.
 struct PlayerSettingsView: View {
+    typealias P = PlaybackPreferences
     @AppStorage(MPVPlayer.hdrKey) private var hdr = true
     @AppStorage(MPVCore.bufferKey) private var bufferMB = 96
+    @AppStorage(P.autoplayNextKey) private var autoplayNext = true
+    @AppStorage(P.nextSecondsKey) private var nextSeconds = 30
+    @AppStorage(P.defaultPlayerKey) private var defaultPlayer = P.Player.fuze.rawValue
+    @AppStorage(P.audioKey) private var audio = ""
+    @AppStorage(P.audioFallbackKey) private var audioFallback = ""
+    @AppStorage(P.subtitleKey) private var subtitle = ""
+    @AppStorage(P.subtitleFallbackKey) private var subtitleFallback = ""
+    @AppStorage(P.translateKey) private var translate = false
+    @AppStorage(P.translateTargetKey) private var translateTarget = ""
 
     var body: some View {
         Form {
             Section {
-                Toggle("HDR passthrough", isOn: $hdr)
+                Toggle("Automaticky přehrát další díl", isOn: $autoplayNext)
+                NavigationLink {
+                    ChoiceList(title: "Zobrazit další díl", options: P.nextSecondsOptions.map { ($0, Self.remaining($0)) },
+                               selection: $nextSeconds)
+                } label: {
+                    LabeledContent("Zobrazit další díl", value: Self.remaining(nextSeconds))
+                }
+            } header: {
+                Text("Další díl")
             } footer: {
-                Text(UIScreen.main.potentialEDRHeadroom > 1
-                     ? "HDR10 a HLG se pošlou na displej v plném rozsahu jasu. Po vypnutí se HDR převede do SDR."
-                     : "Tento displej HDR neumí, HDR video se převede do SDR.")
+                Text("Další díl se přehraje ze stejného zdroje a ve stejné kvalitě, pokud to jde. Nastavíš, jak dlouho před koncem se ukáže tlačítko Další díl.")
             }
+
             Section {
+                NavigationLink {
+                    ChoiceList(title: "Výchozí přehrávač", options: P.Player.allCases.map { ($0.rawValue, $0.name) },
+                               selection: $defaultPlayer)
+                } label: {
+                    LabeledContent("Výchozí přehrávač", value: P.Player(rawValue: defaultPlayer)?.name ?? "")
+                }
+            } header: {
+                Text("Přehrávání")
+            } footer: {
+                Text(defaultPlayer == P.Player.fuze.rawValue
+                     ? "Přehrává se ve vlastním přehrávači Fuze. Jiný přehrávač nabídne i podržení zdroje."
+                     : "Zdroj se po klepnutí předá vybrané aplikaci, která musí být nainstalovaná. Rozkoukané a Trakt se pak neukládají. Přehrávač Fuze nabídne podržení zdroje.")
+            }
+
+            Section {
+                languageLink("Preferovaný zvuk", $audio)
+                languageLink("Záložní zvuk", $audioFallback).disabled(audio.isEmpty)
+                languageLink("Preferované titulky", $subtitle)
+                languageLink("Záložní titulky", $subtitleFallback).disabled(subtitle.isEmpty)
+            } header: {
+                Text("Výchozí zvuk a titulky")
+            } footer: {
+                Text("Vybere se zvuková stopa a titulky v preferovaném jazyce, když chybí, tak v záložním, a pak podle jazyků zařízení. Změna platí od dalšího spuštění videa.")
+            }
+
+            Section {
+                Toggle("Překládat titulky", isOn: $translate)
+                languageLink("Přeložit do", $translateTarget, empty: "Vybrat jazyk")
+                if translate && translateTarget.isEmpty {
+                    Text("Není vybraný cílový jazyk.").foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Překlad titulků")
+            } footer: {
+                Text("Titulky se překládají průběžně přímo v zařízení (Apple Translation), nic se neposílá na internet. Jazyk titulků se pozná sám. Při prvním použití systém nabídne stažení jazykových balíčků, najdeš je i v Nastavení → Aplikace → Překladač → Stažené jazyky.")
+            }
+
+            Section {
+                Toggle("HDR passthrough", isOn: $hdr)
                 NavigationLink {
                     ChoiceList(title: "Vyrovnávací paměť",
                                options: MPVCore.bufferOptions.map { ($0, Self.size($0)) },
@@ -258,18 +321,158 @@ struct PlayerSettingsView: View {
                 } label: {
                     LabeledContent("Vyrovnávací paměť", value: Self.size(bufferMB))
                 }
-            } footer: {
-                Text("Načítá se dopředu i během pauzy, dokud se paměť nezaplní. Třetina zůstává pro skok zpátky a rychlé přepnutí do obrazu v obraze. Změna platí od dalšího spuštění videa.")
-            }
-            Section {
                 LabeledContent("Obraz v obraze",
                                value: PiPController.isSupported ? "Tlačítko v přehrávači" : "Nepodporováno")
+            } header: {
+                Text("Obraz")
+            } footer: {
+                Text((UIScreen.main.potentialEDRHeadroom > 1
+                      ? "HDR10 a HLG se pošlou na displej v plném rozsahu jasu, po vypnutí se převedou do SDR. "
+                      : "Tento displej HDR neumí, HDR video se převede do SDR. ")
+                     + "Vyrovnávací paměť se plní dopředu i během pauzy, třetina zůstává pro skok zpátky a obraz v obraze.")
             }
         }
         .navigationTitle("Přehrávač")
     }
 
+    private func languageLink(_ title: String, _ binding: Binding<String>, empty: String = "Bez preference") -> some View {
+        NavigationLink {
+            ChoiceList(title: title, options: [("", empty)] + P.languages.map { ($0.code, $0.name) }, selection: binding)
+        } label: {
+            LabeledContent(title, value: P.language(binding.wrappedValue)?.name ?? empty)
+        }
+    }
+
     private static func size(_ mb: Int) -> String { mb >= 1024 ? "\(mb / 1024) GB" : "\(mb) MB" }
+
+    private static func remaining(_ seconds: Int) -> String { "\(seconds) s před koncem" }
+}
+
+/// Vzhled titulků.
+struct SubtitleSettingsView: View {
+    typealias P = PlaybackPreferences
+    @AppStorage(P.subtitleSizeKey) private var size = 1.0
+    @AppStorage(P.subtitleColorKey) private var color = "#FFFFFF"
+    @AppStorage(P.subtitleBackgroundKey) private var background = false
+    @AppStorage(P.subtitleBoldKey) private var bold = true
+    @AppStorage(P.subtitlePositionKey) private var position = 100
+
+    var body: some View {
+        Form {
+            Section {
+                ZStack(alignment: .bottom) {
+                    LinearGradient(colors: [.gray.opacity(0.5), .black], startPoint: .top, endPoint: .bottom)
+                    Text("Ukázka titulků\nNa druhém řádku")
+                        .font(.system(size: 17 * size, weight: bold ? .semibold : .regular))
+                        .foregroundStyle(P.color(color))
+                        .multilineTextAlignment(.center)
+                        .shadow(color: .black, radius: background ? 0 : 2)
+                        .padding(.horizontal, background ? 8 : 0)
+                        .padding(.vertical, background ? 3 : 0)
+                        .background(background ? Color.black.opacity(0.6) : .clear, in: .rect(cornerRadius: 5))
+                        .padding(.bottom, 10 + CGFloat(100 - position) * 3)
+                }
+                .frame(height: 170)
+                .clipShape(.rect(cornerRadius: 12))
+                .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+            }
+            Section {
+                Picker("Velikost", selection: $size) {
+                    ForEach(P.sizeOptions, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                Picker("Barva", selection: $color) {
+                    ForEach(P.colorOptions, id: \.0) { option in
+                        Text(option.1).tag(option.0)
+                    }
+                }
+                Picker("Umístění", selection: $position) {
+                    ForEach(P.positionOptions, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                Toggle("Tučné písmo", isOn: $bold)
+                Toggle("Tmavé pozadí", isOn: $background)
+            } footer: {
+                Text("Vzhled platí pro všechny titulky včetně stylovaných (ASS) i pro přeložené. Změna platí od dalšího spuštění videa.")
+            }
+            Section {
+                NavigationLink { PlayerSettingsView() } label: {
+                    Text("Jazyk a překlad titulků")
+                }
+            }
+        }
+        .navigationTitle("Titulky")
+    }
+}
+
+/// Profily: každý má vlastní nastavení, widgety, addony a účet Trakt.
+struct ProfilesView: View {
+    @Environment(ProfileStore.self) private var profiles
+    @State private var adding = false
+    @State private var newName = ""
+    @State private var renaming: Profile?
+    @State private var renameText = ""
+
+    var body: some View {
+        @Bindable var profiles = profiles
+        Form {
+            Section {
+                ForEach(profiles.profiles) { profile in
+                    Button { profiles.select(profile.id) } label: {
+                        HStack(spacing: 14) {
+                            ProfileAvatar(profile: profile, size: 34)
+                            Text(profile.name).foregroundStyle(.primary)
+                            Spacer()
+                            if profile.id == profiles.currentID {
+                                Image(systemName: "checkmark").fontWeight(.semibold)
+                            }
+                        }
+                    }
+                    .contextMenu {
+                        Button("Přejmenovat", systemImage: "pencil") {
+                            renameText = profile.name
+                            renaming = profile
+                        }
+                        if profile.id != profiles.currentID {
+                            Button("Smazat", systemImage: "trash", role: .destructive) { profiles.delete(profile.id) }
+                        }
+                    }
+                }
+                .onMove { profiles.move(from: $0, to: $1) }
+            } footer: {
+                Text("Každý profil má vlastní nastavení, widgety, addony, rozkoukané a účet Trakt. Podržením profilu otevřeš další volby. Po přepnutí se aplikace načte znovu.")
+            }
+            Section {
+                Button {
+                    newName = ""
+                    adding = true
+                } label: {
+                    Label("Přidat profil", systemImage: "plus")
+                }
+                .foregroundStyle(.primary)
+            }
+            Section {
+                Toggle("Vybrat profil při spuštění", isOn: $profiles.selectAtLaunch)
+            } header: {
+                Text("Spuštění")
+            } footer: {
+                Text("Když je vypnuté, aplikace se otevře rovnou v naposledy použitém profilu. Platí jen pro toto zařízení.")
+            }
+        }
+        .navigationTitle("Profily")
+        .alert("Nový profil", isPresented: $adding) {
+            TextField("Jméno", text: $newName)
+            Button("Zrušit", role: .cancel) {}
+            Button("Vytvořit") { profiles.add(name: newName) }
+        } message: {
+            Text("Nový profil začíná s čistým nastavením, widgety a addony.")
+        }
+        .alert("Přejmenovat profil", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Jméno", text: $renameText)
+            Button("Zrušit", role: .cancel) {}
+            Button("Uložit") {
+                if let renaming { profiles.rename(renaming.id, to: renameText) }
+            }
+        }
+    }
 }
 
 /// Nastavení kvality a mezipaměti obrázků.

@@ -17,7 +17,7 @@ enum CloudSync {
         "homeWidgets", "watchlist", "watchEntries", "watchedKeys", "continueSource",
         "hdrPassthrough", "playerBufferMB", "imageQuality", "imageCacheMB", "imageCacheDays",
         "addonTimeout", "disabledAddons",
-    ]
+    ] + PlaybackPreferences.keys
 
     private static var observers: [NSObjectProtocol] = []
     private static var pending: Task<Void, Never>?

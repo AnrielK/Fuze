@@ -48,13 +48,24 @@ final class MPVPlayer {
         startIfReady()
     }
 
+    /// Jazyky, vzhled titulků; při překladu se vlastní titulky mpv schovají.
+    private var playerOptions: [String: String] {
+        var options = PlaybackPreferences.mpvOptions
+        if translating { options["sub-visibility"] = "no" }
+        return options
+    }
+
+    /// Titulky se překládají na zařízení a kreslí v aplikaci.
+    let translating = PlaybackPreferences.translate && PlaybackPreferences.translateTarget != nil
+    /// Aktuální text titulků (jen při překladu).
+    private(set) var subtitleText = ""
+
     private func startIfReady() {
         guard core == nil, !isStopped, let layer, let pending else { return }
-        let languages = Locale.preferredLanguages.compactMap { Locale(identifier: $0).language.languageCode?.identifier }
         pip.player = self
         core = MPVCore(output: .metal(layer, hdr: Self.hdrEnabled, pip: PiPController.isSupported ? pip.renderer : nil),
                        url: pending.url, headers: pending.headers,
-                       start: pending.start, languages: languages) { [weak self] in self?.handle($0) }
+                       start: pending.start, languages: [], extra: playerOptions) { [weak self] in self?.handle($0) }
         if core == nil { error = "Přehrávač se nepodařilo spustit." }
     }
 
@@ -76,6 +87,8 @@ final class MPVPlayer {
         case .loaded: isLoaded = true
         case .ended: hasEnded = true
         case .failed(let message): error = message
+        case .subtitle(let text):
+            subtitleText = text
         case .restarted:
             pip.outputRestored()
         case .video(let width, let height, let gamma):

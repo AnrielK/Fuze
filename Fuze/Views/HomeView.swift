@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct HomeView: View {
+    @Environment(ProfileStore.self) private var profiles
     @Environment(AddonStore.self) private var store
     @Environment(WidgetStore.self) private var widgets
     @Environment(Ambient.self) private var ambient
@@ -33,6 +34,15 @@ struct HomeView: View {
             .overlay(alignment: .topTrailing) {
                 Menu {
                     Button("Upravit domovskou obrazovku", systemImage: "square.grid.2x2") { editing = true }
+                    if profiles.profiles.count > 1 {
+                        Section("Profily") {
+                            ForEach(profiles.profiles) { profile in
+                                Button(profile.name, systemImage: profile.id == profiles.currentID ? "checkmark" : "person") {
+                                    profiles.select(profile.id)
+                                }
+                            }
+                        }
+                    }
                 } label: {
                     Image(systemName: "person.crop.circle")
                         .font(.title2)

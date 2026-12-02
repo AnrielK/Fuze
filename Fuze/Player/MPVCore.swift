@@ -22,6 +22,8 @@ enum PlayerEvent {
     case video(width: Int, height: Int, gamma: String)
     /// Po přeskoku nebo obnově obrazu je k dispozici nový snímek.
     case restarted
+    /// Text aktuálních titulků.
+    case subtitle(String)
 }
 
 /// Kam mpv kreslí: Metal (běžné přehrávání, HDR) nebo do paměti pro obraz v obraze.
@@ -111,6 +113,7 @@ final class MPVCore {
         mpv_observe_property(mpv, 0, "video-params/gamma", MPV_FORMAT_NONE)
         mpv_observe_property(mpv, 0, "dwidth", MPV_FORMAT_NONE)
         mpv_observe_property(mpv, 0, "dheight", MPV_FORMAT_NONE)
+        if extra["sub-visibility"] == "no" { mpv_observe_property(mpv, 0, "sub-text", MPV_FORMAT_NONE) }
 
         // Vrstva musí žít, dokud běží mpv, proto ji vlákno drží.
         Thread.detachNewThread {
@@ -197,6 +200,8 @@ final class MPVCore {
                 let name = String(cString: property.name)
                 if ["track-list", "aid", "sid"].contains(name) {
                     send(.tracks(tracks(mpv)))
+                } else if name == "sub-text" {
+                    send(.subtitle(string(mpv, "sub-text") ?? ""))
                 } else if ["video-params/gamma", "dwidth", "dheight"].contains(name) {
                     send(.video(width: string(mpv, "dwidth").flatMap(Int.init) ?? 0,
                                 height: string(mpv, "dheight").flatMap(Int.init) ?? 0,
