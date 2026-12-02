@@ -290,11 +290,15 @@ actor OfflineTranslator {
     /// Nejlepší varianta, která neodporuje oslovení ve scéně, pokud není o moc horší.
     private func choose(_ texts: [String], scores: [Double]) -> String {
         guard let best = texts.first else { return "" }
-        let wanted = sceneFormality > 0 ? 1 : (sceneFormality < 0 ? -1 : 0)
+        // Oslovení musí být ve scéně jasné (aspoň dvě repliky), jinak se nic nemění.
+        let wanted = sceneFormality >= 2 ? 1 : (sceneFormality <= -2 ? -1 : 0)
         guard wanted != 0, Formality.of(best) == -wanted else { return best }
-        for (text, score) in zip(texts, scores).dropFirst() where scores[0] - score < 0.6 {
-            let formality = Formality.of(text)
-            if formality == wanted { return text }
+        let bestWords = best.split(separator: " ").count
+        for (text, score) in zip(texts, scores).dropFirst() {
+            // Jen skoro stejně dobrá varianta, která nic nevynechá (jinak by třeba
+            // „Nehýbejte se!“ nahradilo celé „Nehýbej se, polož tu zbraň.“).
+            guard scores[0] - score < 0.25, text.split(separator: " ").count >= bestWords - 1 else { continue }
+            if Formality.of(text) == wanted { return text }
         }
         return best
     }
