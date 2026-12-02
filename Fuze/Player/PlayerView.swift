@@ -45,9 +45,8 @@ struct PlayerView: View {
                 ProgressView().controlSize(.large).allowsHitTesting(false)
             }
 
-            if player.translating, !player.subtitleText.isEmpty {
-                TranslatedSubtitle(text: translated[player.subtitleText] ?? player.subtitleText,
-                                   raised: visible)
+            if player.translating, let line = player.currentLine {
+                TranslatedSubtitle(text: translated[line.text] ?? line.text, raised: visible)
                     .allowsHitTesting(false)
             }
 
@@ -69,13 +68,14 @@ struct PlayerView: View {
         // Překlad titulků na zařízení (Apple Translation); jazyk titulků se pozná sám.
         .translationTask(translation) { session in
             while !Task.isCancelled {
-                let text = player.subtitleText
-                if !text.isEmpty, translated[text] == nil {
+                // Překládají se i řádky, které teprve přijdou.
+                if let text = player.subtitleLines.map(\.text).first(where: { translated[$0] == nil }) {
                     // Když překlad selže, zůstane původní text a znovu se nezkouší.
                     let result = try? await session.translate(text)
                     translated[text] = result?.targetText ?? text
+                } else {
+                    try? await Task.sleep(for: .milliseconds(80))
                 }
-                try? await Task.sleep(for: .milliseconds(80))
             }
         }
         // Online překlad (Google nebo DeepL), řádek po řádku.
@@ -84,12 +84,13 @@ struct PlayerView: View {
                   let target = PlaybackPreferences.translateTarget else { return }
             let engine = PlaybackPreferences.translateEngine
             while !Task.isCancelled {
-                let text = player.subtitleText
-                if !text.isEmpty, translated[text] == nil {
+                // Překládají se i řádky, které teprve přijdou.
+                if let text = player.subtitleLines.map(\.text).first(where: { translated[$0] == nil }) {
                     let result = try? await OnlineTranslator.translate(text, to: target, engine: engine)
                     translated[text] = result ?? text
+                } else {
+                    try? await Task.sleep(for: .milliseconds(60))
                 }
-                try? await Task.sleep(for: .milliseconds(60))
             }
         }
         .task {

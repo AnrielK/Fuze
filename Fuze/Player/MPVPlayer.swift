@@ -51,14 +51,32 @@ final class MPVPlayer {
     /// Jazyky, vzhled titulků; při překladu se vlastní titulky mpv schovají.
     private var playerOptions: [String: String] {
         var options = PlaybackPreferences.mpvOptions
-        if translating { options["sub-visibility"] = "no" }
+        if translating {
+            options["sub-visibility"] = "no"
+            // mpv dostává titulky o kus dřív, než se mají ukázat, aby byl překlad hotový včas.
+            options["sub-delay"] = String(-Self.translationLookahead)
+        }
         return options
     }
 
     /// Titulky se překládají na zařízení a kreslí v aplikaci.
     let translating = PlaybackPreferences.translate && PlaybackPreferences.translateTarget != nil
-    /// Aktuální text titulků (jen při překladu).
-    private(set) var subtitleText = ""
+    /// Řádek titulků s časem, kdy se má ukázat (jen při překladu).
+    struct TimedLine: Equatable {
+        let text: String
+        let start: Double
+        let end: Double
+    }
+
+    /// O kolik sekund dřív se titulky čtou, aby se stihly přeložit.
+    static let translationLookahead = 5.0
+    /// Nadcházející a aktuální řádky titulků.
+    private(set) var subtitleLines: [TimedLine] = []
+
+    /// Řádek, který se má právě ukázat.
+    var currentLine: TimedLine? {
+        subtitleLines.last { $0.start <= time && time < $0.end }
+    }
 
     private func startIfReady() {
         guard core == nil, !isStopped, let layer, let pending else { return }
@@ -75,7 +93,11 @@ final class MPVPlayer {
         case .time(let value):
             let jumped = abs(value - time) > 2
             time = value
-            if jumped { pip.playbackChanged() }
+            if jumped {
+                pip.playbackChanged()
+                // Po přeskoku řádky z jiného místa neplatí.
+                subtitleLines.removeAll { $0.end < value - 1 || $0.start > value + Self.translationLookahead + 10 }
+            }
         case .duration(let value):
             duration = value
             pip.playbackChanged()
@@ -87,8 +109,13 @@ final class MPVPlayer {
         case .loaded: isLoaded = true
         case .ended: hasEnded = true
         case .failed(let message): error = message
-        case .subtitle(let text):
-            subtitleText = text
+        case .subtitle(let text, let start, let end):
+            guard !text.isEmpty else { break }
+            let lookahead = Self.translationLookahead
+            let begin = (start ?? time) + lookahead
+            let finish = max((end ?? begin - lookahead + 4) + lookahead, begin + 0.5)
+            subtitleLines.removeAll { $0.end < time - 1 || $0.start >= begin }
+            subtitleLines.append(TimedLine(text: text, start: begin, end: finish))
         case .restarted:
             pip.outputRestored()
         case .video(let width, let height, let gamma):

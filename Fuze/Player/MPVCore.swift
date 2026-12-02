@@ -22,8 +22,8 @@ enum PlayerEvent {
     case video(width: Int, height: Int, gamma: String)
     /// Po přeskoku nebo obnově obrazu je k dispozici nový snímek.
     case restarted
-    /// Text aktuálních titulků.
-    case subtitle(String)
+    /// Text aktuálních titulků a jejich začátek a konec (s posunem `sub-delay`).
+    case subtitle(String, start: Double?, end: Double?)
 }
 
 /// Kam mpv kreslí: Metal (běžné přehrávání, HDR) nebo do paměti pro obraz v obraze.
@@ -201,7 +201,9 @@ final class MPVCore {
                 if ["track-list", "aid", "sid"].contains(name) {
                     send(.tracks(tracks(mpv)))
                 } else if name == "sub-text" {
-                    send(.subtitle(string(mpv, "sub-text") ?? ""))
+                    send(.subtitle(string(mpv, "sub-text") ?? "",
+                                   start: string(mpv, "sub-start").flatMap(Double.init),
+                                   end: string(mpv, "sub-end").flatMap(Double.init)))
                 } else if ["video-params/gamma", "dwidth", "dheight"].contains(name) {
                     send(.video(width: string(mpv, "dwidth").flatMap(Int.init) ?? 0,
                                 height: string(mpv, "dheight").flatMap(Int.init) ?? 0,
