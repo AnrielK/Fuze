@@ -19,8 +19,8 @@ final class OfflineModelStore {
             switch self {
             case .standard: "Malý (asi 110 MB)"
             case .precise: "Malý přesnější (asi 210 MB)"
-            case .big: "Velký, CZ i SK (asi 330 MB)"
-            case .bigPrecise: "Velký přesnější, CZ i SK (asi 650 MB)"
+            case .big: "Velký, CZ i SK (asi 300 MB)"
+            case .bigPrecise: "Velký přesnější, CZ i SK (asi 590 MB)"
             }
         }
 
