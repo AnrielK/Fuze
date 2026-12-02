@@ -1,6 +1,6 @@
 // Testy logiky titulků a offline překladu, které nepotřebují UIKit ani Core ML.
 // CI je zkompiluje spolu se soubory aplikace (viz .github/workflows/build.yml):
-//   swiftc -o logic-tests Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleFile.swift Fuze/Player/SpeakerHints.swift \
+//   swiftc -o logic-tests Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleFile.swift Fuze/Player/SpeakerHints.swift Fuze/Player/NameDeclension.swift \
 //     Fuze/Services/TarReader.swift Fuze/Services/SentencePiece.swift Tests/LogicTests/main.swift
 import Foundation
 
@@ -246,6 +246,48 @@ check(both.prime(for: "Were you there alone?"), "You are a man.", "oslovení: ro
 check(both.prime(for: "It's raining."), "", "bez já a ty bez nápovědy")
 check(GenderHint(speaker: nil, addressee: .female).prime(for: "I'm ready."), "", "neznámý mluvčí")
 check(GenderHint().prime(for: "I came alone."), "", "bez nápovědy")
+
+// MARK: Skloňování jmen
+
+typealias Pád = NameDeclension.Case
+func forms(_ name: String, _ gender: Gender) -> [String] {
+    [Pád.genitive, .dative, .vocative, .instrumental, .possessive("ův")].map {
+        NameDeclension.form(of: name, gender: gender, case: gender == .female && $0 == .possessive("ův") ? .possessive("in") : $0)
+    }
+}
+check(forms("Paris", .male), ["Parise", "Parisovi", "Parisi", "Parisem", "Parisův"], "Paris")
+check(forms("Hector", .male), ["Hectora", "Hectorovi", "Hectore", "Hectorem", "Hectorův"], "Hector")
+check(forms("Jack", .male), ["Jacka", "Jackovi", "Jacku", "Jackem", "Jackův"], "Jack")
+check(forms("Odysseus", .male), ["Odyssea", "Odysseovi", "Odyssee", "Odysseem", "Odysseův"], "Odysseus")
+check(forms("Achilles", .male), ["Achilla", "Achillovi", "Achille", "Achillem", "Achillův"], "Achilles")
+check(forms("Charles", .male), ["Charlese", "Charlesovi", "Charlesi", "Charlesem", "Charlesův"], "Charles není řecké")
+check(forms("Bruno", .male), ["Bruna", "Brunovi", "Bruno", "Brunem", "Brunův"], "Bruno")
+check(forms("Harry", .male), ["Harryho", "Harrymu", "Harry", "Harrym", "Harryho"], "Harry")
+check(forms("Mike", .male), ["Mika", "Mikovi", "Miku", "Mikem", "Mikův"], "Mike")
+check(forms("Michael", .male), ["Michaela", "Michaelovi", "Michaeli", "Michaelem", "Michaelův"], "Michael")
+check(forms("Anna", .female), ["Anny", "Anně", "Anno", "Annou", "Annin"], "Anna")
+check(forms("Sára", .female), ["Sáry", "Sáře", "Sáro", "Sárou", "Sářin"], "Sára")
+check(forms("Erika", .female), ["Eriky", "Erice", "Eriko", "Erikou", "Eričin"], "Erika")
+check(forms("Julia", .female), ["Julie", "Julii", "Julie", "Julií", "Juliin"], "Julia")
+check(forms("Briseis", .female), ["Briseis", "Briseis", "Briseis", "Briseis", "Briseisin"], "Briseis se neskloňuje")
+check(forms("Helen", .female), ["Helen", "Helen", "Helen", "Helen", "Helenin"], "Helen")
+
+let troyNames: [String: Gender] = ["paris": .male, "hector": .male, "helen": .female, "briseis": .female, "will": .male]
+let swap = NameDeclension.substitute("Paris, I went there with Hector and Helen.", names: troyNames)
+check(swap.text, "Boris, I went there with Igor and Anna.", "zástupná jména")
+check(NameDeclension.restore("Borisi, šel jsem tam s Igorem a Annou.", swap), "Parisi, šel jsem tam s Hectorem a Helen.",
+      "zpětné dosazení pádů")
+let female = NameDeclension.substitute("Briseis was tired. This is Briseis's room.", names: troyNames)
+check(NameDeclension.restore("Anna byla unavená. Tohle je Annin pokoj.", female), "Briseis byla unavená. Tohle je Briseisin pokoj.",
+      "ženské jméno a přivlastnění")
+check(NameDeclension.restore("Byla unavená.", female) == nil, true, "chybějící zástupné jméno = přeložit bez nahrazení")
+check(NameDeclension.substitute("Will you come?", names: troyNames).isEmpty, true, "běžné slovo na začátku věty")
+check(NameDeclension.substitute("Ask Boris and Paris.", names: troyNames).text, "Ask Boris and Igor.",
+      "zástupné jméno, které už ve větě je, se přeskočí")
+check(NameDeclension.restore("Dal jsem meč Borisovi. Borisův dům.", NameDeclension.substitute("I gave Paris a sword. Paris's house.", names: troyNames)),
+      "Dal jsem meč Parisovi. Parisův dům.", "3. pád a přivlastnění")
+check(CastGenders(characters: [("Helen of Troy", .female), ("Paris", .male)]).givenNames, ["helen": .female, "paris": .male],
+      "křestní jména bez míst")
 
 print(failures == 0 ? "✓ všech \(passed) testů prošlo" : "✗ \(failures) selhalo, \(passed) prošlo")
 exit(failures == 0 ? 0 : 1)

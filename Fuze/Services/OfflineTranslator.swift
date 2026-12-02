@@ -46,6 +46,10 @@ actor OfflineTranslator {
     static let genderKey = "offlineGenderHints"
     static var usesGenderHints: Bool { UserDefaults.standard.object(forKey: genderKey) as? Bool ?? true }
 
+    /// Skloňování jmen postav přes zástupná jména (NameDeclension).
+    static let namesKey = "offlineNameDeclension"
+    static var declinesNames: Bool { UserDefaults.standard.object(forKey: namesKey) as? Bool ?? true }
+
     enum TranslatorError: LocalizedError {
         case notInstalled, badOutput
         var errorDescription: String? {
@@ -151,19 +155,23 @@ actor OfflineTranslator {
     /// - `scene`: proud replik se společným oslovením (živý překlad a předpřeklad souboru zvlášť).
     /// - `urgent`: replika se má ukázat hned, předběhne frontu předpřekladu.
     func translate(_ text: String, to language: String = "cs", scene: String = "live",
-                   newScene: Bool = false, urgent: Bool = false, hint: GenderHint = GenderHint()) async throws -> String {
+                   newScene: Bool = false, urgent: Bool = false, hint: GenderHint = GenderHint(),
+                   names: [String: Gender] = [:]) async throws -> String {
         if newScene {
             scenes[scene] = 0
             contexts[scene] = nil
         }
         // Dva řádky titulků bývají jedna věta, překládají se spolu.
-        let source = SubtitleText.flatten(text)
+        let original = SubtitleText.flatten(text)
+        // Jména postav se nahradí zástupnými jmény stejného rodu a po překladu vrátí ve správném pádě.
+        let substitution = NameDeclension.substitute(original, names: Self.declinesNames ? names : [:])
+        let source = substitution.text
         let words = source.split(separator: " ").count
         // Krátká citoslovce („Oh.“, „No.“, „Hmm.“) kontext nepotřebují a model se na nich zacyklí;
         // nápověda rodu má smysl už od dvou slov („I'm ready.“ → „Jsem připravená.“).
         let context = Self.usesContext && words >= 3 ? contexts[scene] : nil
         let prime = Self.usesGenderHints && words >= 2 ? hint.prime(for: source) : ""
-        let key = [language, prime, context?.source ?? "", source].joined(separator: "|")
+        let key = [language, prime, context?.source ?? "", original, source].joined(separator: "|")
         if let hit = cache[key] { return finish(hit, source: source, scene: scene) }
         guard Self.isInstalled else { throw TranslatorError.notInstalled }
         await acquire(urgent: urgent)
@@ -203,10 +211,24 @@ actor OfflineTranslator {
         }
         let text = Formality.choose(variants.map { $0.text }, scores: variants.map { $0.score },
                                     scene: scenes[scene, default: 0])
-        let chosen = Translation(text: text, tokens: variants.first { $0.text == text }?.tokens ?? [])
+        var chosen = Translation(text: text, tokens: variants.first { $0.text == text }?.tokens ?? [])
+        var contextSource = source
+        if !substitution.isEmpty {
+            if let restored = NameDeclension.restore(text, substitution) {
+                // Do zobrazení skutečná jména; kontext pro další repliku zůstává se zástupnými,
+                // ať zdroj a tokeny překladu sedí k sobě.
+                chosen = Translation(text: restored, tokens: chosen.tokens)
+            } else {
+                // Model zástupné jméno vynechal nebo změnil: replika se přeloží s původními jmény.
+                let retry = try await candidates(for: original, language: language, context: prior)
+                guard let best = usable(retry).first else { throw TranslatorError.badOutput }
+                chosen = Translation(text: best.text, tokens: best.tokens)
+                contextSource = original
+            }
+        }
         if cache.count > 5000 { cache.removeAll() }
         cache[key] = chosen
-        return finish(chosen, source: source, scene: scene)
+        return finish(chosen, source: contextSource, scene: scene)
     }
 
     /// Tokeny přeložené věty-nápovědy; přeloží se jednou a pamatují se.

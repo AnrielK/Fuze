@@ -41,17 +41,24 @@ struct GenderHint: Hashable, Sendable {
 /// slovo, které mají postavy obojího rodu, se vynechá.
 struct CastGenders: Sendable {
     private(set) var names: [String: Gender] = [:]
+    /// Jen první slova jmen („Helen of Troy“ → helen): ta se skloňují (NameDeclension),
+    /// ostatní slova bývají místa nebo příjmení („Troy“).
+    private(set) var givenNames: [String: Gender] = [:]
 
     init(characters: [(name: String, gender: Gender)] = []) {
         var found: [String: Gender] = [:]
+        var given: [String: Gender] = [:]
         var ambiguous = Set<String>()
         for (name, gender) in characters {
-            for token in Self.tokens(of: name) {
+            let tokens = Self.tokens(of: name)
+            for token in tokens {
                 if let existing = found[token], existing != gender { ambiguous.insert(token) }
                 found[token] = gender
             }
+            if let first = tokens.first { given[first] = gender }
         }
         names = found.filter { !ambiguous.contains($0.key) }
+        givenNames = given.filter { !ambiguous.contains($0.key) }
     }
 
     var isEmpty: Bool { names.isEmpty }

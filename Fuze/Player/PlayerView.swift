@@ -88,7 +88,8 @@ struct PlayerView: View {
             await translateLoop { text, context, newScene, hint in
                 if engine == .offline {
                     return try await OfflineTranslator.shared.translate(text, to: target, scene: "live",
-                                                                        newScene: newScene, urgent: true, hint: hint)
+                                                                        newScene: newScene, urgent: true, hint: hint,
+                                                                        names: cast.givenNames)
                 }
                 return try await OnlineTranslator.translate(text, to: target, engine: engine, context: context)
             }
@@ -103,7 +104,7 @@ struct PlayerView: View {
                 let store = OfflineModelStore.shared
                 // Překlady s kontextem a bez něj se liší, ukládají se zvlášť.
                 let model = engine == .offline
-                    ? "\(store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")\(OfflineTranslator.usesGenderHints ? "g" : "")" : ""
+                    ? "\(store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")\(OfflineTranslator.usesGenderHints ? "g" : "")\(OfflineTranslator.declinesNames ? "n" : "")" : ""
                 let key = TranslationCache.key(video: context.key + model, engine: engine, target: target)
                 translationKey = key
                 translated.merge(TranslationCache.load(key)) { current, _ in current }
@@ -270,7 +271,7 @@ struct PlayerView: View {
             let results = await SubtitleGrouping.translate(group) { text in
                 defer { newScene = false }
                 return try await OfflineTranslator.shared.translate(text, to: target, scene: "file",
-                                                                    newScene: newScene, hint: hint)
+                                                                    newScene: newScene, hint: hint, names: cast.givenNames)
             }
             lastEnd = group.last?.end ?? lastEnd
             guard let results else {
@@ -288,7 +289,7 @@ struct PlayerView: View {
     /// Postavy a rod herců z TMDB; bez klíče TMDB zůstanou jen oslovení („sir“, „my lady“) a popisky.
     private func loadCast() async {
         guard player.translating, PlaybackPreferences.translateEngine == .offline,
-              OfflineTranslator.usesGenderHints, let client = tmdb.client else { return }
+              OfflineTranslator.usesGenderHints || OfflineTranslator.declinesNames, let client = tmdb.client else { return }
         let item = context.item
         let lookup = TMDBClient.imdbID(in: item.id) ?? item.id
         guard let characters = try? await client.characters(id: lookup, type: item.type, name: item.name, year: item.year),
