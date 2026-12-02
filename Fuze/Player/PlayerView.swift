@@ -67,31 +67,14 @@ struct PlayerView: View {
         .persistentSystemOverlays(visible ? .automatic : .hidden)
         // Překlad titulků na zařízení (Apple Translation); jazyk titulků se pozná sám.
         .translationTask(translation) { session in
-            while !Task.isCancelled {
-                // Překládají se i řádky, které teprve přijdou.
-                if let text = player.subtitleLines.map(\.text).first(where: { translated[$0] == nil }) {
-                    // Když překlad selže, zůstane původní text a znovu se nezkouší.
-                    let result = try? await session.translate(text)
-                    translated[text] = result?.targetText ?? text
-                } else {
-                    try? await Task.sleep(for: .milliseconds(80))
-                }
-            }
+            await translateLoop { try await session.translate($0).targetText }
         }
         // Online překlad (Google nebo DeepL), řádek po řádku.
         .task {
             guard player.translating, PlaybackPreferences.translateEngine != .onDevice,
                   let target = PlaybackPreferences.translateTarget else { return }
             let engine = PlaybackPreferences.translateEngine
-            while !Task.isCancelled {
-                // Překládají se i řádky, které teprve přijdou.
-                if let text = player.subtitleLines.map(\.text).first(where: { translated[$0] == nil }) {
-                    let result = try? await OnlineTranslator.translate(text, to: target, engine: engine)
-                    translated[text] = result ?? text
-                } else {
-                    try? await Task.sleep(for: .milliseconds(60))
-                }
-            }
+            await translateLoop { try await OnlineTranslator.translate($0, to: target, engine: engine) }
         }
         .task {
             if player.translating, PlaybackPreferences.translateEngine == .onDevice,
@@ -169,6 +152,26 @@ struct PlayerView: View {
 
     private var progress: Double {
         player.duration > 0 ? player.currentTime / player.duration * 100 : 0
+    }
+
+    /// Překládá nadcházející řádky. Věta rozdělená do více titulků se přeloží vcelku
+    /// a překlad se pak rozdělí zpátky na jednotlivé titulky.
+    private func translateLoop(_ translate: (String) async throws -> String) async {
+        while !Task.isCancelled {
+            guard let group = SubtitleGrouping.nextGroup(player.subtitleLines, time: player.time,
+                                                       isDone: { translated[$0] != nil }) else {
+                try? await Task.sleep(for: .milliseconds(60))
+                continue
+            }
+            let sources = group.map { SubtitleGrouping.flatten($0.text) }
+            let joined = sources.joined(separator: " ")
+            // Když překlad selže, zůstane původní text a znovu se nezkouší.
+            let result = (try? await translate(joined)) ?? joined
+            let parts = SubtitleGrouping.split(result, like: sources)
+            for (line, part) in zip(group, parts) where translated[line.text] == nil {
+                translated[line.text] = part
+            }
+        }
     }
 
     private var remaining: Double { player.duration - player.currentTime }
@@ -353,5 +356,78 @@ private struct TranslatedSubtitle: View {
             .padding(.bottom, raised ? 90 : 24 + CGFloat(100 - PlaybackPreferences.subtitlePosition) * 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .animation(.easeOut(duration: 0.2), value: raised)
+    }
+}
+
+/// Spojování titulků do vět před překladem a rozdělení překladu zpátky.
+enum SubtitleGrouping {
+    /// Řádek končí větou (tečka, otazník, vykřičník, tři tečky, uvozovky za nimi, hudba).
+    static func endsSentence(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'”’»)]}</i>"))
+        guard let last = trimmed.last else { return true }
+        return ".?!…♪".contains(last)
+    }
+
+    static func flatten(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+    }
+
+    /// Další skupina řádků k překladu, nebo nil, když se má počkat na pokračování věty.
+    static func nextGroup(_ lines: [MPVPlayer.TimedLine], time: Double,
+                          isDone: (String) -> Bool) -> [MPVPlayer.TimedLine]? {
+        let sorted = lines.sorted { $0.start < $1.start }
+        guard let first = sorted.firstIndex(where: { !isDone($0.text) }) else { return nil }
+        var group = [sorted[first]]
+        var index = first
+        while !endsSentence(group.last!.text), group.count < 4, index + 1 < sorted.count,
+              sorted[index + 1].start - group.last!.end < 2 {
+            index += 1
+            group.append(sorted[index])
+        }
+        // Věta zatím nemá konec a další titulek ještě nepřišel: počká se, dokud je čas.
+        if !endsSentence(group.last!.text), index == sorted.count - 1, group.count < 4,
+           group[0].start - time > 2 {
+            return nil
+        }
+        return group
+    }
+
+    /// Rozdělí překlad na tolik částí, kolik bylo titulků, podle délky originálů;
+    /// hranice se posune na čárku nebo jiné interpunkční znaménko, je-li poblíž.
+    static func split(_ translation: String, like sources: [String]) -> [String] {
+        guard sources.count > 1 else { return [translation] }
+        let words = translation.split(separator: " ").map(String.init)
+        guard words.count >= sources.count else {
+            return [translation] + Array(repeating: "", count: sources.count - 1)
+        }
+        let weights = sources.map { Double(max($0.count, 1)) }
+        let total = weights.reduce(0, +)
+        var result: [String] = []
+        var start = 0
+        var cumulative = 0.0
+        for (k, weight) in weights.enumerated() {
+            if k == weights.count - 1 {
+                result.append(words[start...].joined(separator: " "))
+                break
+            }
+            cumulative += weight
+            let remainingParts = weights.count - k - 1
+            var cut = Int((Double(words.count) * cumulative / total).rounded())
+            cut = min(max(cut, start + 1), words.count - remainingParts)
+            // Hledá interpunkci do dvou slov od odhadu.
+            let window = max(start + 1, cut - 2)...min(words.count - remainingParts, cut + 2)
+            if let punctuated = window.filter({ isBreak(words[$0 - 1]) }).min(by: { abs($0 - cut) < abs($1 - cut) }) {
+                cut = punctuated
+            }
+            result.append(words[start..<cut].joined(separator: " "))
+            start = cut
+        }
+        return result
+    }
+
+    private static func isBreak(_ word: String) -> Bool {
+        guard let last = word.last else { return false }
+        return ",;:–—-.?!…".contains(last)
     }
 }

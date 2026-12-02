@@ -69,7 +69,7 @@ final class MPVPlayer {
     }
 
     /// O kolik sekund dřív se titulky čtou, aby se stihly přeložit.
-    static let translationLookahead = 5.0
+    static let translationLookahead = 8.0
     /// Nadcházející a aktuální řádky titulků.
     private(set) var subtitleLines: [TimedLine] = []
 

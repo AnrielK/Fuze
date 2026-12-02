@@ -10,19 +10,45 @@ import Observation
 final class OfflineModelStore {
     static let shared = OfflineModelStore()
 
-    nonisolated static let downloadURL = URL(string: "https://github.com/AnrielK/Fuze/releases/download/opus-mt-en-cs-v1/model.tar")!
+    /// Velikost modelu: menší (váhy int8) nebo přesnější (fp16).
+    enum Variant: String, CaseIterable, Identifiable {
+        case standard, precise
+        var id: String { rawValue }
+
+        var name: String {
+            switch self {
+            case .standard: "Standardní (asi 110 MB)"
+            case .precise: "Přesnější (asi 210 MB)"
+            }
+        }
+
+        var url: URL {
+            let tag = self == .standard ? "opus-mt-en-cs-v1" : "opus-mt-en-cs-v1-fp16"
+            return URL(string: "https://github.com/AnrielK/Fuze/releases/download/\(tag)/model.tar")!
+        }
+    }
+
+    private nonisolated static var variantFile: URL { directory.appending(path: "variant.txt") }
+
+    /// Která verze je stažená.
+    private(set) var installedVariant: Variant? = OfflineModelStore.readVariant()
+
+    private static func readVariant() -> Variant? {
+        guard FileManager.default.fileExists(atPath: directory.appending(path: "tokenizer.json").path) else { return nil }
+        let raw = (try? String(contentsOf: variantFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.flatMap(Variant.init(rawValue:)) ?? .standard
+    }
     nonisolated static var directory: URL {
         URL.applicationSupportDirectory.appending(path: "Models/opus-mt-en-cs", directoryHint: .isDirectory)
     }
 
-    private(set) var isInstalled = FileManager.default.fileExists(
-        atPath: OfflineModelStore.directory.appending(path: "tokenizer.json").path)
+    var isInstalled: Bool { installedVariant != nil }
     private(set) var progress: Double?
     var error: String?
 
     @ObservationIgnored private var observation: NSKeyValueObservation?
 
-    func download() async {
+    func download(_ variant: Variant = .standard) async {
         guard progress == nil else { return }
         progress = 0
         error = nil
@@ -31,7 +57,7 @@ final class OfflineModelStore {
             observation = nil
         }
         do {
-            let (file, response) = try await URLSession.shared.download(from: Self.downloadURL, delegate: ProgressDelegate { [weak self] value in
+            let (file, response) = try await URLSession.shared.download(from: variant.url, delegate: ProgressDelegate { [weak self] value in
                 Task { @MainActor in self?.progress = value }
             })
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
@@ -39,7 +65,8 @@ final class OfflineModelStore {
             try? FileManager.default.removeItem(at: target)
             try await Task.detached { try TarReader.extract(file, to: target) }.value
             try? FileManager.default.removeItem(at: file)
-            isInstalled = true
+            try? variant.rawValue.write(to: Self.variantFile, atomically: true, encoding: .utf8)
+            installedVariant = variant
             await OfflineTranslator.shared.unload()
         } catch {
             self.error = error.localizedDescription
@@ -49,7 +76,7 @@ final class OfflineModelStore {
     func remove() async {
         await OfflineTranslator.shared.unload()
         try? FileManager.default.removeItem(at: Self.directory)
-        isInstalled = false
+        installedVariant = nil
     }
 
     var sizeOnDisk: Int64 {

@@ -751,6 +751,7 @@ struct TraktSettingsView: View {
 /// Stažení a smazání offline překladového modelu.
 private struct OfflineModelRow: View {
     @State private var store = OfflineModelStore.shared
+    @State private var variant = OfflineModelStore.shared.installedVariant ?? .standard
     @AppStorage(PlaybackPreferences.translateTargetKey) private var translateTarget = ""
 
     var body: some View {
@@ -759,15 +760,19 @@ private struct OfflineModelRow: View {
                 LabeledContent("Stahuji model") {
                     ProgressView(value: progress).frame(width: 120)
                 }
-            } else if store.isInstalled {
-                LabeledContent("Model", value: ByteCountFormatter.string(fromByteCount: store.sizeOnDisk, countStyle: .file))
-                Button("Smazat model", role: .destructive) { Task { await store.remove() } }
             } else {
-                Button("Stáhnout model (asi 100 MB)", systemImage: "arrow.down.circle") {
-                    Task {
-                        await store.download()
-                        translateTarget = "cs"
+                Picker("Velikost modelu", selection: $variant) {
+                    ForEach(OfflineModelStore.Variant.allCases) { Text($0.name).tag($0) }
+                }
+                if let installed = store.installedVariant {
+                    LabeledContent("Stažený model",
+                                   value: "\(installed == .standard ? "Standardní" : "Přesnější"), \(ByteCountFormatter.string(fromByteCount: store.sizeOnDisk, countStyle: .file))")
+                    if installed != variant {
+                        Button("Stáhnout tuto velikost místo stažené", systemImage: "arrow.down.circle") { download() }
                     }
+                    Button("Smazat model", role: .destructive) { Task { await store.remove() } }
+                } else {
+                    Button("Stáhnout model", systemImage: "arrow.down.circle") { download() }
                 }
             }
             if let error = store.error {
@@ -775,5 +780,12 @@ private struct OfflineModelRow: View {
             }
         }
         .onAppear { if translateTarget.isEmpty { translateTarget = "cs" } }
+    }
+
+    private func download() {
+        Task {
+            await store.download(variant)
+            translateTarget = "cs"
+        }
     }
 }
