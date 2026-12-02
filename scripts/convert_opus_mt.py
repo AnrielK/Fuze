@@ -1,0 +1,195 @@
+"""Převod Helsinki-NLP/opus-mt-en-cs (MarianMT) do Core ML pro offline překlad titulků ve Fuze.
+
+Výstup (složka out/):
+  Encoder.mlpackage  input_ids, attention_mask [1, 64] -> hidden [1, 64, 512]
+  Decoder.mlpackage  decoder_input_ids [1, 96], encoder_hidden_states, encoder_attention_mask, index [1]
+                     -> logits [1, vocab] pro pozici `index`
+  tokenizer.json     kusy SentencePiece se skóre (zdroj) a slovník kus -> id
+
+Pevné délky obcházejí dynamické masky v transformers; výplň řeší masky a kauzalita dekodéru.
+Na konci se kontroluje, že tokenizace v Pythonu (stejný algoritmus jako ve Swiftu) a hladové
+dekódování přes Core ML dávají totéž co transformers.
+"""
+import json
+import os
+import sys
+import unicodedata
+
+import numpy as np
+import torch
+import coremltools as ct
+from transformers import MarianMTModel, MarianTokenizer
+
+NAME = os.environ.get("OPUS_MODEL", "Helsinki-NLP/opus-mt-en-cs")
+SRC_LEN = 64
+DEC_LEN = 96
+OUT = "out"
+os.makedirs(OUT, exist_ok=True)
+
+tok = MarianTokenizer.from_pretrained(NAME)
+model = MarianMTModel.from_pretrained(NAME, attn_implementation="eager").eval()
+cfg = model.config
+PAD, EOS, UNK = cfg.pad_token_id, cfg.eos_token_id, tok.unk_token_id
+print("pad", PAD, "eos", EOS, "unk", UNK, "vocab", cfg.vocab_size, "d_model", cfg.d_model)
+
+
+class Encoder(torch.nn.Module):
+    def __init__(self, m):
+        super().__init__()
+        self.encoder = m.get_encoder()
+
+    def forward(self, input_ids, attention_mask):
+        return self.encoder(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
+
+
+class Decoder(torch.nn.Module):
+    def __init__(self, m):
+        super().__init__()
+        self.decoder = m.get_decoder()
+        self.lm_head = m.lm_head
+        self.register_buffer("bias", m.final_logits_bias.clone())
+
+    def forward(self, decoder_input_ids, encoder_hidden_states, encoder_attention_mask, index):
+        h = self.decoder(input_ids=decoder_input_ids, encoder_hidden_states=encoder_hidden_states,
+                         encoder_attention_mask=encoder_attention_mask, use_cache=False).last_hidden_state
+        h = h.index_select(1, index).squeeze(1)
+        return self.lm_head(h) + self.bias
+
+
+def quantize(mlmodel):
+    config = ct.optimize.coreml.OptimizationConfig(
+        global_config=ct.optimize.coreml.OpLinearQuantizerConfig(mode="linear_symmetric"))
+    return ct.optimize.coreml.linear_quantize_weights(mlmodel, config=config)
+
+
+with torch.no_grad():
+    ids = torch.full((1, SRC_LEN), PAD, dtype=torch.long)
+    mask = torch.zeros((1, SRC_LEN), dtype=torch.long)
+    ids[0, :3] = torch.tensor([10, 20, EOS])
+    mask[0, :3] = 1
+    enc = Encoder(model).eval()
+    traced_enc = torch.jit.trace(enc, (ids, mask))
+    hidden = enc(ids, mask)
+    dec = Decoder(model).eval()
+    dids = torch.full((1, DEC_LEN), PAD, dtype=torch.long)
+    index = torch.tensor([0], dtype=torch.long)
+    traced_dec = torch.jit.trace(dec, (dids, hidden, mask, index))
+
+target = ct.target.iOS17
+enc_ml = ct.convert(traced_enc, convert_to="mlprogram", minimum_deployment_target=target,
+                    inputs=[ct.TensorType(name="input_ids", shape=(1, SRC_LEN), dtype=np.int32),
+                            ct.TensorType(name="attention_mask", shape=(1, SRC_LEN), dtype=np.int32)],
+                    outputs=[ct.TensorType(name="hidden", dtype=np.float32)])
+dec_ml = ct.convert(traced_dec, convert_to="mlprogram", minimum_deployment_target=target,
+                    inputs=[ct.TensorType(name="decoder_input_ids", shape=(1, DEC_LEN), dtype=np.int32),
+                            ct.TensorType(name="encoder_hidden_states", shape=(1, SRC_LEN, cfg.d_model),
+                                          dtype=np.float32),
+                            ct.TensorType(name="encoder_attention_mask", shape=(1, SRC_LEN), dtype=np.int32),
+                            ct.TensorType(name="index", shape=(1,), dtype=np.int32)],
+                    outputs=[ct.TensorType(name="logits", dtype=np.float32)])
+enc_ml = quantize(enc_ml)
+dec_ml = quantize(dec_ml)
+enc_ml.save(f"{OUT}/Encoder.mlpackage")
+dec_ml.save(f"{OUT}/Decoder.mlpackage")
+
+# Tokenizer: kusy zdrojového SentencePiece (normální typ) se skóre a sdílený slovník.
+sp = tok.spm_source
+pieces = []
+for i in range(sp.get_piece_size()):
+    if sp.is_unknown(i) or sp.is_control(i):
+        continue
+    pieces.append([sp.id_to_piece(i), float(sp.get_score(i))])
+vocab = tok.get_vocab()
+with open(f"{OUT}/tokenizer.json", "w", encoding="utf-8") as f:
+    json.dump({"pieces": pieces, "vocab": vocab, "pad": PAD, "eos": EOS, "unk": UNK,
+               "srcLength": SRC_LEN, "decLength": DEC_LEN, "model": NAME}, f, ensure_ascii=False)
+print("pieces", len(pieces), "vocab", len(vocab))
+
+# --- Kontrola: stejný algoritmus jako ve Swiftu ---
+piece_score = {p: s for p, s in pieces}
+max_len = max(len(p) for p in piece_score)
+unk_score = min(piece_score.values()) - 10.0
+
+
+def normalize(text):
+    text = unicodedata.normalize("NFKC", text)
+    text = " ".join(text.split())
+    return "▁" + text.replace(" ", "▁")
+
+
+def encode(text):
+    chars = normalize(text)
+    n = len(chars)
+    best = [-1e18] * (n + 1)
+    back = [(0, None)] * (n + 1)
+    best[0] = 0.0
+    for end in range(1, n + 1):
+        for length in range(1, min(max_len, end) + 1):
+            start = end - length
+            if best[start] <= -1e17:
+                continue
+            piece = chars[start:end]
+            score = piece_score.get(piece)
+            if score is None:
+                if length != 1:
+                    continue
+                score = unk_score
+                piece = None
+            if best[start] + score > best[end]:
+                best[end] = best[start] + score
+                back[end] = (start, piece)
+    out = []
+    end = n
+    while end > 0:
+        start, piece = back[end]
+        out.append(vocab.get(piece, UNK) if piece is not None else UNK)
+        end = start
+    return list(reversed(out))[: SRC_LEN - 1] + [EOS]
+
+
+def decode(ids):
+    inverse = {v: k for k, v in vocab.items()}
+    text = "".join(inverse.get(i, "") for i in ids if i not in (PAD, EOS, UNK))
+    return text.replace("▁", " ").strip()
+
+
+samples = ["Hello, how are you?", "I'll be back in five minutes.", "Don't move! Put the gun down.",
+           "We need to talk about what happened last night.", "Santa Claus is coming to town.",
+           "It's   a  beautiful day — isn't it?", "I've never seen anything like this before.",
+           "Where were you on the night of December 24th?", "Thank you so much, I really appreciate it.",
+           "Who's there?"]
+mismatch = 0
+for s in samples:
+    ref = tok(s).input_ids
+    mine = encode(s)
+    if ref != mine:
+        mismatch += 1
+        print("TOKEN MISMATCH", s, ref, mine)
+print(f"tokenizace: {len(samples) - mismatch}/{len(samples)} shod")
+
+if sys.platform == "darwin":
+    enc_rt = ct.models.MLModel(f"{OUT}/Encoder.mlpackage")
+    dec_rt = ct.models.MLModel(f"{OUT}/Decoder.mlpackage")
+    for s in samples[:6]:
+        src = encode(s)
+        ids = np.full((1, SRC_LEN), PAD, dtype=np.int32)
+        msk = np.zeros((1, SRC_LEN), dtype=np.int32)
+        ids[0, : len(src)] = src
+        msk[0, : len(src)] = 1
+        hid = enc_rt.predict({"input_ids": ids, "attention_mask": msk})["hidden"]
+        out = [PAD]
+        for t in range(DEC_LEN - 1):
+            d = np.full((1, DEC_LEN), PAD, dtype=np.int32)
+            d[0, : len(out)] = out
+            logits = dec_rt.predict({"decoder_input_ids": d, "encoder_hidden_states": hid,
+                                     "encoder_attention_mask": msk,
+                                     "index": np.array([len(out) - 1], dtype=np.int32)})["logits"][0]
+            logits[PAD] = -np.inf
+            nxt = int(np.argmax(logits))
+            if nxt == EOS:
+                break
+            out.append(nxt)
+        ref = model.generate(**tok([s], return_tensors="pt"), num_beams=1, do_sample=False, max_new_tokens=DEC_LEN)
+        print("EN:", s)
+        print("  HF    :", tok.decode(ref[0], skip_special_tokens=True))
+        print("  CoreML:", decode(out[1:]))
