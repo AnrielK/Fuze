@@ -48,6 +48,7 @@
 		66550781AAB388E8FDD58FC7 /* OfflineModelStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CE640EB41076B15CFB7BD1E /* OfflineModelStore.swift */; };
 		98F39DE7226B976F540D7F76 /* SentencePiece.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33208C4DA31F9BBF77AD045C /* SentencePiece.swift */; };
 		577C1611B61CBDE78C185EF5 /* TarReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4C0152F8204FB1BF5AC5B93 /* TarReader.swift */; };
+		117F6E75B9E967918B43312D /* SpeakerHints.swift in Sources */ = {isa = PBXBuildFile; fileRef = F44128EDE3649CA731EE5281 /* SpeakerHints.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -94,6 +95,7 @@
 		8CE640EB41076B15CFB7BD1E /* OfflineModelStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineModelStore.swift; sourceTree = "<group>"; };
 		33208C4DA31F9BBF77AD045C /* SentencePiece.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentencePiece.swift; sourceTree = "<group>"; };
 		F4C0152F8204FB1BF5AC5B93 /* TarReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TarReader.swift; sourceTree = "<group>"; };
+		F44128EDE3649CA731EE5281 /* SpeakerHints.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeakerHints.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -130,6 +132,7 @@
 			children = (
 				DD2A2DCF13363F651EF25A1C /* MPVCore.swift */,
 				79ED77B181A93899D55ACF4A /* MPVPlayer.swift */,
+				F44128EDE3649CA731EE5281 /* SpeakerHints.swift */,
 				2AF3147E4BB316615C9649BF /* SubtitleFile.swift */,
 				3E5C21E3113B3AFF1D3F2D00 /* SubtitleText.swift */,
 				246F22773910BAB9F7EDD037 /* Playback.swift */,
@@ -293,6 +296,7 @@
 				FDEF06EAFD5327DC7FF1C0CC /* LibraryView.swift in Sources */,
 				E492E86115111B53653FF54E /* MPVCore.swift in Sources */,
 				B0D7A448D31FF6145F4DBECC /* MPVPlayer.swift in Sources */,
+				117F6E75B9E967918B43312D /* SpeakerHints.swift in Sources */,
 				335AE8319007487F374C45A2 /* SubtitleFile.swift in Sources */,
 				DC6899589BAC04A2412B509D /* SubtitleText.swift in Sources */,
 				2E6A62EBA475C43E15B6D0AE /* Playback.swift in Sources */,

@@ -1,6 +1,6 @@
 // Testy logiky titulků a offline překladu, které nepotřebují UIKit ani Core ML.
 // CI je zkompiluje spolu se soubory aplikace (viz .github/workflows/build.yml):
-//   swiftc -o logic-tests Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleFile.swift \
+//   swiftc -o logic-tests Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleFile.swift Fuze/Player/SpeakerHints.swift \
 //     Fuze/Services/TarReader.swift Fuze/Services/SentencePiece.swift Tests/LogicTests/main.swift
 import Foundation
 
@@ -199,6 +199,43 @@ check(Formality.choose(["Pojď sem, ať tě vidím.", "Pojďte sem, ať vás vid
       "Pojď sem, ať tě vidím.", "nejasná scéna nechá nejlepší")
 check(Formality.choose(["Pojď sem, ať tě vidím.", "Pojďte sem, ať vás vidím."], scores: [-0.5, -0.9], scene: 3),
       "Pojď sem, ať tě vidím.", "o moc horší varianta se nevybere")
+
+// MARK: Rod mluvčího a oslovených
+
+check(CastGenders.tokens(of: "Helen of Troy"), ["helen", "troy"], "jméno postavy")
+check(CastGenders.tokens(of: "Jack 'Bud' Smith (voice)"), ["jack", "bud", "smith"], "přezdívka a poznámka")
+check(CastGenders.tokens(of: "King Priam"), ["priam"], "titul se vynechá")
+let ambiguousCast = CastGenders(characters: [("Alex Smith", .male), ("Alex Brown", .female)])
+check(ambiguousCast.gender(of: "alex"), nil, "jméno obou rodů se nepoužije")
+check(ambiguousCast.gender(of: "brown"), .female, "příjmení zůstane")
+
+let troy = CastGenders(characters: [("Helen", .female), ("Paris", .male), ("Hector", .male), ("King Priam", .male)])
+let tracker = SpeakerTracker(cast: troy)
+check(tracker.vocatives(in: "Helen, come with me.").gender, .female, "oslovení jménem")
+check(tracker.vocatives(in: "Come here, Paris!").gender, .male, "oslovení na konci")
+check(tracker.vocatives(in: "Hector, Paris, young princes, come.").gender, nil, "víc oslovených = bez nápovědy")
+check(tracker.vocatives(in: "Excuse me, sir, is this your car?").gender, .male, "sir")
+check(tracker.vocatives(in: "Yes, my lady.").gender, .female, "my lady")
+check(tracker.vocatives(in: "Yes, sir. Thank you, sir.").gender, .male, "opakované oslovení")
+check(tracker.vocatives(in: "Mr. Smith is here.").gender, nil, "Mr. v běžné větě")
+check(tracker.vocatives(in: "Where is Helen?").gender, nil, "jméno, ale ne oslovení")
+check(tracker.label(in: "HELEN: Wait!"), .female, "popisek postavy")
+check(tracker.label(in: "MAN 2: Run!"), .male, "obecný popisek")
+check(tracker.label(in: "Note: this"), nil, "malá písmena nejsou popisek")
+
+var scene = SpeakerTracker(cast: troy)
+let helen = scene.hint(for: [SubtitleCue(text: "Helen, come with me.", start: 0, end: 2)])
+check(helen, GenderHint(speaker: nil, addressee: .female), "oslovená Helen")
+let reply = scene.hint(for: [SubtitleCue(text: "I'm ready.", start: 2.5, end: 3.5)])
+check(reply, GenderHint(speaker: .female, addressee: nil), "odpovídá oslovená")
+let back = scene.hint(for: [SubtitleCue(text: "Then let's go, Paris.", start: 4, end: 5)])
+check(back.addressee, .male, "další oslovení")
+let late = scene.hint(for: [SubtitleCue(text: "I came alone.", start: 30, end: 31)])
+check(late.isEmpty, true, "po pauze bez odhadu")
+let dialog = scene.hint(for: [SubtitleCue(text: "- Hi.\n- Hello.", start: 31.5, end: 33)])
+check(dialog.isEmpty, true, "dialog v jednom titulku bez odhadu")
+check(GenderHint(speaker: .female, addressee: .male).prime, "I am a woman. You are a man.", "věta-nápověda")
+check(GenderHint().prime, "", "bez nápovědy")
 
 print(failures == 0 ? "✓ všech \(passed) testů prošlo" : "✗ \(failures) selhalo, \(passed) prošlo")
 exit(failures == 0 ? 0 : 1)

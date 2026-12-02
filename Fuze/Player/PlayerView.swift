@@ -7,6 +7,7 @@ struct PlayerView: View {
     @Environment(AddonStore.self) private var addons
     @Environment(WatchStore.self) private var watch
     @Environment(TraktService.self) private var trakt
+    @Environment(TMDBSettings.self) private var tmdb
 
     let playback: Playback
     let onNext: (Playback) -> Void
@@ -28,6 +29,8 @@ struct PlayerView: View {
     @State private var pretranslationKeys: Set<String> = []
     @State private var pretranslation: (done: Int, total: Int)?
     @State private var reportedTranslationError = false
+    /// Postavy a jejich rod z TMDB (nápověda rodu pro offline překlad).
+    @State private var cast = CastGenders()
 
     var body: some View {
         ZStack {
@@ -72,7 +75,7 @@ struct PlayerView: View {
         .persistentSystemOverlays(visible ? .automatic : .hidden)
         // Překlad titulků na zařízení (Apple Translation); jazyk titulků se pozná sám.
         .translationTask(translation) { session in
-            await translateLoop { text, _, _ in try await session.translate(text).targetText }
+            await translateLoop { text, _, _, _ in try await session.translate(text).targetText }
         }
         // Google, DeepL nebo offline model, řádek po řádku s předstihem.
         .task {
@@ -80,23 +83,25 @@ struct PlayerView: View {
                   let target = PlaybackPreferences.translateTarget else { return }
             let engine = PlaybackPreferences.translateEngine
             if engine == .offline { await OfflineTranslator.shared.prewarm() }
-            await translateLoop { text, context, newScene in
+            await translateLoop { text, context, newScene, hint in
                 if engine == .offline {
                     return try await OfflineTranslator.shared.translate(text, to: target, scene: "live",
-                                                                        newScene: newScene, urgent: true)
+                                                                        newScene: newScene, urgent: true, hint: hint)
                 }
                 return try await OnlineTranslator.translate(text, to: target, engine: engine, context: context)
             }
         }
         // Offline model přeloží celý soubor externích titulků dopředu, od aktuální pozice.
-        .task(id: pretranslationSource) { await pretranslate() }
+        // Znovu se spustí, až se načtou postavy z TMDB (nápověda rodu).
+        .task(id: "\(pretranslationSource ?? "")|\(cast.isEmpty)") { await pretranslate() }
+        .task { await loadCast() }
         .task {
             if player.translating, let target = PlaybackPreferences.translateTarget {
                 let engine = PlaybackPreferences.translateEngine
                 let store = OfflineModelStore.shared
                 // Překlady s kontextem a bez něj se liší, ukládají se zvlášť.
                 let model = engine == .offline
-                    ? "\(store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")" : ""
+                    ? "\(store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")\(OfflineTranslator.usesGenderHints ? "g" : "")" : ""
                 let key = TranslationCache.key(video: context.key + model, engine: engine, target: target)
                 translationKey = key
                 translated.merge(TranslationCache.load(key)) { current, _ in current }
@@ -184,9 +189,10 @@ struct PlayerView: View {
     /// a překlad se pak rozdělí zpátky na jednotlivé titulky; repliky dialogu, popisy zvuků
     /// a jména mluvčích se překládají zvlášť (`SubtitleText.plan`).
     /// Předchozí repliky se posílají jako kontext (DeepL, Google), aby překlad držel rod a tykání/vykání.
-    private func translateLoop(_ translate: (String, [String], Bool) async throws -> String) async {
+    private func translateLoop(_ translate: (String, [String], Bool, GenderHint) async throws -> String) async {
         var history: [String] = []
         var lastEnd = -Double.infinity
+        var speakers = SpeakerTracker()
         while !Task.isCancelled {
             let now = player.time
             // Řádky ze souboru překládá předpřeklad; tady jen ty, které by jinak nestihl.
@@ -198,12 +204,17 @@ struct PlayerView: View {
                 continue
             }
             // Po delší pauze (střih, přeskok) začíná nová scéna a starý kontext by mátl.
-            if group[0].start - lastEnd > 20 || group[0].start < lastEnd - 1 { history.removeAll() }
+            if group[0].start - lastEnd > 20 || group[0].start < lastEnd - 1 {
+                history.removeAll()
+                speakers.reset()
+            }
             let context = history
             var newScene = history.isEmpty
+            speakers.cast = cast
+            let hint = speakers.hint(for: group)
             let results = await SubtitleGrouping.translate(group) { text in
                 defer { newScene = false }
-                return try await translate(text, context, newScene)
+                return try await translate(text, context, newScene, hint)
             }
             history = Array((history + group.map { SubtitleText.flatten($0.text) }).suffix(3))
             lastEnd = group.last?.end ?? lastEnd
@@ -234,14 +245,18 @@ struct PlayerView: View {
         let total = Set(cues.map(\.text)).count
         await OfflineTranslator.shared.prewarm()
         var lastEnd = -Double.infinity
+        var speakers = SpeakerTracker(cast: cast)
         while !Task.isCancelled {
             pretranslation = (pretranslationKeys.filter { translated[$0] != nil }.count, total)
             guard let group = SubtitleGrouping.nextGroup(cues, time: player.time, isDone: { translated[$0] != nil },
                                                          complete: true, from: player.time - 1) else { break }
             var newScene = group[0].start - lastEnd > 20 || group[0].start < lastEnd - 1
+            if newScene { speakers.reset() }
+            let hint = speakers.hint(for: group)
             let results = await SubtitleGrouping.translate(group) { text in
                 defer { newScene = false }
-                return try await OfflineTranslator.shared.translate(text, to: target, scene: "file", newScene: newScene)
+                return try await OfflineTranslator.shared.translate(text, to: target, scene: "file",
+                                                                    newScene: newScene, hint: hint)
             }
             lastEnd = group.last?.end ?? lastEnd
             guard let results else {
@@ -254,6 +269,17 @@ struct PlayerView: View {
         }
         if !Task.isCancelled { pretranslation = nil }
         if let translationKey { TranslationCache.save(translationKey, translated) }
+    }
+
+    /// Postavy a rod herců z TMDB; bez klíče TMDB zůstanou jen oslovení („sir“, „my lady“) a popisky.
+    private func loadCast() async {
+        guard player.translating, PlaybackPreferences.translateEngine == .offline,
+              OfflineTranslator.usesGenderHints, let client = tmdb.client else { return }
+        let item = context.item
+        let lookup = TMDBClient.imdbID(in: item.id) ?? item.id
+        guard let characters = try? await client.characters(id: lookup, type: item.type, name: item.name, year: item.year),
+              !characters.isEmpty else { return }
+        cast = CastGenders(characters: characters)
     }
 
     /// Chyba překladu se ukáže jednou (třeba chybějící offline model), ne u každé repliky.

@@ -42,6 +42,10 @@ actor OfflineTranslator {
     static let contextKey = "offlineContext"
     static var usesContext: Bool { UserDefaults.standard.object(forKey: contextKey) as? Bool ?? true }
 
+    /// Nápověda rodu mluvčího a oslovovaného (Nastavení → Offline model).
+    static let genderKey = "offlineGenderHints"
+    static var usesGenderHints: Bool { UserDefaults.standard.object(forKey: genderKey) as? Bool ?? true }
+
     enum TranslatorError: LocalizedError {
         case notInstalled, badOutput
         var errorDescription: String? {
@@ -95,6 +99,8 @@ actor OfflineTranslator {
     private var scenes: [String: Int] = [:]
     /// Předchozí replika každého proudu: zdroj a tokeny jejího překladu.
     private var contexts: [String: Context] = [:]
+    /// Přeložené věty-nápovědy rodu („I am a woman.“ → tokeny „Jsem žena.“).
+    private var primes: [String: [Int]] = [:]
 
     private struct Translation {
         let text: String
@@ -126,6 +132,7 @@ actor OfflineTranslator {
         tokenizer = nil
         loadedUnits = nil
         cache = [:]
+        primes = [:]
     }
 
     /// Načte model a jednou ho spustí, aby první replika ve filmu nečekala na načtení a kompilaci.
@@ -144,34 +151,49 @@ actor OfflineTranslator {
     /// - `scene`: proud replik se společným oslovením (živý překlad a předpřeklad souboru zvlášť).
     /// - `urgent`: replika se má ukázat hned, předběhne frontu předpřekladu.
     func translate(_ text: String, to language: String = "cs", scene: String = "live",
-                   newScene: Bool = false, urgent: Bool = false) async throws -> String {
+                   newScene: Bool = false, urgent: Bool = false, hint: GenderHint = GenderHint()) async throws -> String {
         if newScene {
             scenes[scene] = 0
             contexts[scene] = nil
         }
         // Dva řádky titulků bývají jedna věta, překládají se spolu.
         let source = SubtitleText.flatten(text)
-        let context = Self.usesContext ? contexts[scene] : nil
-        let key = [language, context?.source ?? "", source].joined(separator: "|")
+        let words = source.split(separator: " ").count
+        // Krátká citoslovce („Oh.“, „No.“, „Hmm.“) kontext nepotřebují a model se na nich zacyklí;
+        // nápověda rodu má smysl už od dvou slov („I'm ready.“ → „Jsem připravená.“).
+        let context = Self.usesContext && words >= 3 ? contexts[scene] : nil
+        let prime = Self.usesGenderHints && words >= 2 && SubtitleText.hasLetters(source) ? hint.prime : ""
+        let key = [language, prime, context?.source ?? "", source].joined(separator: "|")
         if let hit = cache[key] { return finish(hit, source: source, scene: scene) }
         guard Self.isInstalled else { throw TranslatorError.notInstalled }
         await acquire(urgent: urgent)
         defer { release() }
         if let hit = cache[key] { return finish(hit, source: source, scene: scene) }
         try load()
-        // Zacyklené a prázdné varianty pryč; když nezbyde nic, přeloží se replika bez kontextu,
-        // a když ani to ne, zůstane originál (chyba se ukáže jednou).
+        // Vynucený začátek: nápověda rodu, pak předchozí replika.
+        var prior: Context?
+        if !prime.isEmpty, let tokens = try await primeTokens(prime, language: language) {
+            prior = Context(source: prime, tokens: tokens)
+        }
+        if let context {
+            prior = prior.map { Context(source: $0.source + " " + context.source, tokens: $0.tokens + context.tokens) }
+                ?? context
+        }
         // Model s kontextem někdy jen zopakuje předchozí repliku („Hmm.“ → „- Kde je? - Kde je?“).
         let previousText = context.flatMap { tokenizer?.decode($0.tokens) } ?? ""
+        // Stejně tak nesmí v překladu zůstat nápověda („Jsem žena.“).
+        let primeText = prime.isEmpty ? "" : primes[language + "|" + prime].flatMap { tokenizer?.decode($0) } ?? ""
         func usable(_ list: [Candidate]) -> [Candidate] {
-            list.filter {
-                !$0.text.isEmpty && !SubtitleText.looksBroken($0.text, source: source)
-                    && (previousText.count < 4 || !$0.text.contains(previousText))
+            list.filter { candidate in
+                !candidate.text.isEmpty && !SubtitleText.looksBroken(candidate.text, source: source)
+                    && [previousText, primeText].allSatisfy { $0.count < 4 || !candidate.text.contains($0) }
             }
         }
-        let first = try await candidates(for: source, language: language, context: context)
+        // Zacyklené a prázdné varianty pryč; když nezbyde nic, přeloží se replika bez kontextu,
+        // a když ani to ne, zůstane originál (chyba se ukáže jednou).
+        let first = try await candidates(for: source, language: language, context: prior)
         var variants = usable(first)
-        if variants.isEmpty, context != nil {
+        if variants.isEmpty, prior != nil {
             let plain = try await candidates(for: source, language: language, context: nil)
             variants = usable(plain)
         }
@@ -185,6 +207,16 @@ actor OfflineTranslator {
         if cache.count > 5000 { cache.removeAll() }
         cache[key] = chosen
         return finish(chosen, source: source, scene: scene)
+    }
+
+    /// Tokeny přeložené věty-nápovědy; přeloží se jednou a pamatují se.
+    private func primeTokens(_ prime: String, language: String) async throws -> [Int]? {
+        let key = language + "|" + prime
+        if let tokens = primes[key] { return tokens }
+        guard let best = try await candidates(for: prime, language: language, context: nil).first,
+              !best.tokens.isEmpty else { return nil }
+        primes[key] = best.tokens
+        return best.tokens
     }
 
     /// Zapamatuje si oslovení a repliku jako kontext pro další.
@@ -330,8 +362,7 @@ actor OfflineTranslator {
         // Překlad nejvýš 3× delší než zdroj (+8), ať se zacyklení nenatáhne do maximální délky.
         let maxNew = ids.count * 3 + 8
         var forced: [Int] = []
-        // Krátká citoslovce („Oh.“, „No.“, „Hmm.“) kontext nepotřebují a model se na nich zacyklí.
-        if let context, source.split(separator: " ").count >= 3 {
+        if let context {
             let joined = tokenizer.encode(context.source + " " + source, prefix: languageToken, maxLength: Int.max)
             // Kontext jen když se celý vejde do zdroje a zbude dost místa na překlad.
             if joined.count <= srcLength, context.tokens.count + 40 < decLength {

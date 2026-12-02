@@ -54,7 +54,7 @@ Logika titulků (normalizace, plán překladu, skládání vět, parser SRT/VTT/
 se testují bez Xcode projektu:
 
 ```bash
-xcrun swiftc -o logic-tests Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleFile.swift \
+xcrun swiftc -o logic-tests Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleFile.swift Fuze/Player/SpeakerHints.swift \
   Fuze/Services/TarReader.swift Fuze/Services/SentencePiece.swift Tests/LogicTests/main.swift && ./logic-tests
 ```
 
