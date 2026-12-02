@@ -362,10 +362,9 @@ extension PiPController: AVPictureInPictureControllerDelegate {
     }
 
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        MainActor.assumeIsolated {
-            isStarting = false
-            showCover?(nil)
-        }
+        // Během PiP zůstane vidět systémový zástupný obrázek; kryt s posledním snímkem
+        // přijde až při návratu, aby nepoblikával.
+        MainActor.assumeIsolated { isStarting = false }
     }
 
     nonisolated func pictureInPictureController(
