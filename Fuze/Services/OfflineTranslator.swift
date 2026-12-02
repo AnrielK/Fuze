@@ -10,8 +10,8 @@ import Observation
 final class OfflineModelStore {
     static let shared = OfflineModelStore()
 
-    static let downloadURL = URL(string: "https://github.com/AnrielK/Fuze/releases/download/opus-mt-en-cs-v1/model.tar")!
-    static var directory: URL {
+    nonisolated static let downloadURL = URL(string: "https://github.com/AnrielK/Fuze/releases/download/opus-mt-en-cs-v1/model.tar")!
+    nonisolated static var directory: URL {
         URL.applicationSupportDirectory.appending(path: "Models/opus-mt-en-cs", directoryHint: .isDirectory)
     }
 
