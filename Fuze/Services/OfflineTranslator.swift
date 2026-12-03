@@ -114,6 +114,8 @@ actor OfflineTranslator {
     private struct Context {
         let source: String
         let tokens: [Int]
+        /// Kdo repliku řekl (je-li jisté); jiný mluvčí = kontext by přenesl jeho rod.
+        var speaker: Gender? = nil
     }
 
     private struct Candidate {
@@ -175,14 +177,21 @@ actor OfflineTranslator {
         let words = source.split(separator: " ").count
         // Krátká citoslovce („Oh.“, „No.“, „Hmm.“) kontext nepotřebují a model se na nich zacyklí;
         // nápověda rodu má smysl už od dvou slov („I'm ready.“ → „Jsem připravená.“).
-        let context = Self.usesContext && words >= 3 ? contexts[scene] : nil
+        var context = Self.usesContext && words >= 3 ? contexts[scene] : nil
+        // Předchozí repliku řekl někdo jiného rodu: model by pokračoval v jeho tvarech
+        // („Tento týden jsem udělala…“ → „Chceš, abych šla?“ i když mluví muž).
+        if hint.speakerCertain, let speaker = hint.speaker, let previous = context?.speaker, previous != speaker {
+            context = nil
+        }
         let prime = Self.usesGenderHints && words >= 2 ? hint.prime(for: source) : ""
-        let key = [language, prime, context?.source ?? "", original, source].joined(separator: "|")
-        if let hit = cache[key] { return finish(hit, source: source, scene: scene) }
+        let agreement = "\(hint.speakerCertain ? hint.speaker?.rawValue ?? "" : "")/\(hint.addresseeCertain ? hint.addressee?.rawValue ?? "" : "")"
+        let key = [language, prime, agreement, context?.source ?? "", original, source].joined(separator: "|")
+        let heard = hint.speakerCertain ? hint.speaker : nil
+        if let hit = cache[key] { return finish(hit, source: source, scene: scene, speaker: heard) }
         guard Self.isInstalled else { throw TranslatorError.notInstalled }
         await acquire(urgent: urgent)
         defer { release() }
-        if let hit = cache[key] { return finish(hit, source: source, scene: scene) }
+        if let hit = cache[key] { return finish(hit, source: source, scene: scene, speaker: heard) }
         try load()
         // Vynucený začátek: nápověda rodu, pak předchozí replika.
         var prior: Context?
@@ -232,9 +241,15 @@ actor OfflineTranslator {
                 contextSource = original
             }
         }
+        // Jistý rod mluvčího nebo oslovovaného opraví tvary, které model nápovědě nepřizpůsobil.
+        let fixed = GenderAgreement.apply(chosen.text, speaker: hint.speakerCertain ? hint.speaker : nil,
+                                          addressee: hint.addresseeCertain ? hint.addressee : nil,
+                                          protected: Set(names.keys))
+        chosen = Translation(text: fixed, tokens: chosen.tokens)
         if cache.count > 5000 { cache.removeAll() }
         cache[key] = chosen
-        return finish(chosen, source: contextSource, scene: scene)
+        return finish(chosen, source: contextSource, scene: scene,
+                      speaker: hint.speakerCertain ? hint.speaker : nil)
     }
 
     /// Tokeny přeložené věty-nápovědy; přeloží se jednou a pamatují se.
@@ -248,9 +263,10 @@ actor OfflineTranslator {
     }
 
     /// Zapamatuje si oslovení a repliku jako kontext pro další.
-    private func finish(_ translation: Translation, source: String, scene: String) -> String {
+    private func finish(_ translation: Translation, source: String, scene: String, speaker: Gender? = nil) -> String {
         remember(translation.text, scene: scene)
-        contexts[scene] = translation.tokens.isEmpty ? nil : Context(source: source, tokens: translation.tokens)
+        contexts[scene] = translation.tokens.isEmpty ? nil
+            : Context(source: source, tokens: translation.tokens, speaker: speaker)
         return translation.text
     }
 

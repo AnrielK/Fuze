@@ -14,6 +14,10 @@ enum Gender: String, Sendable, Hashable {
 struct GenderHint: Hashable, Sendable {
     var speaker: Gender?
     var addressee: Gender?
+    /// Rod je jistý (popisek, hlas, oslovení), ne jen odhad z návaznosti replik; jen jistý rod
+    /// smí přepsat tvary v hotovém překladu (GenderAgreement).
+    var speakerCertain = false
+    var addresseeCertain = false
 
     var isEmpty: Bool { speaker == nil && addressee == nil }
 
@@ -95,6 +99,8 @@ struct SpeakerTracker {
         let speaker: Gender?
         let addressee: Gender?
         let addresseeName: String?
+        let speakerCertain: Bool
+        let addresseeCertain: Bool
     }
     private var previous: Previous?
 
@@ -146,16 +152,27 @@ struct SpeakerTracker {
             speaker = previous.addressee
             speakerSource = .reply
         }
+        let speakerCertain = speakerSource == .label || speakerSource == .voice
         var addressee = vocative.gender
+        var addresseeCertain = addressee != nil
         addresseeSource = addressee != nil ? .vocative : nil
-        if addressee == nil, isReply, vocative.names.isEmpty, let previous, previous.speaker != nil {
-            // Rozhovor dvou: odpovídá se tomu, kdo mluvil předtím.
-            addressee = previous.speaker
-            addresseeSource = .reply
+        if addressee == nil, isReply, vocative.names.isEmpty, let previous, let previousSpeaker = previous.speaker {
+            if let speaker, speaker == previousSpeaker, speakerCertain, previous.speakerCertain {
+                // Mluví dál stejný člověk: oslovuje pořád stejného.
+                addressee = previous.addressee
+                addresseeCertain = previous.addresseeCertain
+            } else {
+                // Rozhovor dvou: odpovídá se tomu, kdo mluvil předtím.
+                addressee = previousSpeaker
+                addresseeCertain = previous.speakerCertain && speakerCertain && speaker != previousSpeaker
+            }
+            addresseeSource = addressee != nil ? .reply : nil
         }
         previous = Previous(end: last.end, speaker: speaker, addressee: addressee,
-                            addresseeName: vocative.names.count == 1 ? vocative.names.first : nil)
-        return GenderHint(speaker: speaker, addressee: addressee)
+                            addresseeName: vocative.names.count == 1 ? vocative.names.first : nil,
+                            speakerCertain: speakerCertain, addresseeCertain: addresseeCertain)
+        return GenderHint(speaker: speaker, addressee: addressee, speakerCertain: speakerCertain,
+                          addresseeCertain: addresseeCertain)
     }
 
     // MARK: Rozpoznání

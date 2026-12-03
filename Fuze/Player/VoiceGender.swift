@@ -170,8 +170,10 @@ final class VoiceAnalyzer: @unchecked Sendable {
     }
 
     func analyze(from start: Double, to end: Double) async -> Result {
-        let from = max(0, start)
-        let to = min(end, from + 8)
+        // Krátké repliky („Yes.“) mívají časy titulku těsně kolem slova; trochu se rozšíří.
+        let short = end - start < 1.2
+        let from = max(0, start - (short ? 0.25 : 0))
+        let to = min(end + (short ? 0.25 : 0), from + 8)
         guard to - from >= 0.6 else { return Result(status: .tooShort) }
         let read = await reader.samples(from: from, to: to)
         guard let samples = read.samples else { return Result(status: .noAudio(read.error ?? "neznámá chyba")) }
@@ -179,11 +181,14 @@ final class VoiceAnalyzer: @unchecked Sendable {
         let energy = samples.reduce(0) { $0 + $1 * $1 } / Float(max(samples.count, 1))
         guard energy > 1e-7 else { return Result(status: .silence) }
         // Hudbu a hluk by model hlasu s jistotou označil za muže; nejdřív se ověří, že jde o řeč.
-        guard SpeechDetector.isSpeech(samples) else { return Result(status: .noSpeech) }
+        // Krátký úsek detektor řeči neumí posoudit (pod ním hudba přehluší slovo), tam se místo
+        // něj chce vyšší jistota modelu hlasu.
+        if !short, !SpeechDetector.isSpeech(samples) { return Result(status: .noSpeech) }
         guard let result = await VoiceClassifier.shared.classify(samples) else {
             return Result(status: .modelError(await VoiceClassifier.shared.lastError ?? "neznámá chyba"))
         }
-        return Result(status: result.confidence >= Self.minimumConfidence ? .recognized : .uncertain,
+        let needed = short ? 0.92 : Self.minimumConfidence
+        return Result(status: result.confidence >= needed ? .recognized : .uncertain,
                       gender: result.gender, confidence: result.confidence)
     }
 }

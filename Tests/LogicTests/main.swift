@@ -1,6 +1,6 @@
 // Testy logiky titulků a offline překladu, které nepotřebují UIKit ani Core ML.
 // CI je zkompiluje spolu se soubory aplikace (viz .github/workflows/build.yml):
-//   swiftc -o logic-tests Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleFile.swift Fuze/Player/SpeakerHints.swift Fuze/Player/NameDeclension.swift \
+//   swiftc -o logic-tests Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleFile.swift Fuze/Player/SpeakerHints.swift Fuze/Player/NameDeclension.swift Fuze/Player/GenderAgreement.swift \
 //     Fuze/Services/TarReader.swift Fuze/Services/SentencePiece.swift Tests/LogicTests/main.swift
 import Foundation
 
@@ -231,9 +231,11 @@ check(tracker.label(in: "Note: this"), nil, "malá písmena nejsou popisek")
 
 var scene = SpeakerTracker(cast: troy)
 let helen = scene.hint(for: [SubtitleCue(text: "Helen, come with me.", start: 0, end: 2)])
-check(helen, GenderHint(speaker: nil, addressee: .female), "oslovená Helen")
+check([helen.speaker, helen.addressee], [nil, .female], "oslovená Helen")
+check(helen.addresseeCertain, true, "oslovení je jisté")
 let reply = scene.hint(for: [SubtitleCue(text: "I'm ready.", start: 2.5, end: 3.5)])
-check(reply, GenderHint(speaker: .female, addressee: nil), "odpovídá oslovená")
+check([reply.speaker, reply.addressee], [.female, nil], "odpovídá oslovená")
+check(reply.speakerCertain, false, "odpověď je jen odhad")
 check(scene.speakerSource, .reply, "zdroj odhadu: odpověď")
 var heardScene = SpeakerTracker(cast: troy)
 _ = heardScene.hint(for: [SubtitleCue(text: "I came alone.", start: 0, end: 1)], voice: .female)
@@ -292,6 +294,33 @@ check(NameDeclension.restore("Dal jsem meč Borisovi. Borisův dům.", NameDecle
       "Dal jsem meč Parisovi. Parisův dům.", "3. pád a přivlastnění")
 check(CastGenders(characters: [("Helen of Troy", .female), ("Paris", .male)]).givenNames, ["helen": .female, "paris": .male],
       "křestní jména bez míst")
+
+// MARK: Oprava rodu
+
+func agree(_ text: String, _ speaker: Gender?, _ addressee: Gender?) -> String {
+    GenderAgreement.apply(text, speaker: speaker, addressee: addressee, protected: ["paris"])
+}
+check(agree("Šel jsem, jedl a plaval jsem v moři...", .female, nil), "Šla jsem, jedla a plavala jsem v moři...", "příčestí mluvčí ženy")
+check(agree("Chceš, abych šla?", .male, nil), "Chceš, abych šel?", "abych + mužský rod")
+check(agree("Tento týden jsem udělal spoustu chyb.", .female, nil), "Tento týden jsem udělala spoustu chyb.", "udělala")
+check(agree("Neměla bys tu být.", .female, .male), "Neměl bys tu být.", "oslovený muž")
+check(agree("Myslel jsem, že jsi odešel.", .female, .female), "Myslela jsem, že jsi odešla.", "dvě věty, dva rody")
+check(agree("Řekl jsem mu, že on přišel.", .female, nil), "Řekla jsem mu, že on přišel.", "třetí osoba se nemění")
+check(agree("Jsem unavený a rád tě vidím.", .female, nil), "Jsem unavená a ráda tě vidím.", "přídavné jméno a rád")
+check(agree("Jsi připravená?", nil, .male), "Jsi připravený?", "oslovený muž, přídavné jméno")
+check(agree("Mám rád velký dům, jsem doma.", .female, nil), "Mám ráda velký dům, jsem doma.", "přívlastek se nemění")
+check(agree("Byl jsem v hotelu a šel jsem dál.", .female, nil), "Byla jsem v hotelu a šla jsem dál.", "dál není příčestí")
+check(agree("Byla to síla, kterou jsem měla.", .male, nil), "Byla to síla, kterou jsem měl.", "síla zůstane, věta bez jsem taky")
+check(agree("Viděl jsem Paris.", .female, nil), "Viděla jsem Paris.", "jméno se nemění")
+check(agree("Šel jsem domů.", nil, .female), "Šel jsem domů.", "bez rodu mluvčího beze změny")
+
+var duo = SpeakerTracker(cast: troy)
+_ = duo.hint(for: [SubtitleCue(text: "Where are you going?", start: 0, end: 1)], voice: .male)
+let helenFirst = duo.hint(for: [SubtitleCue(text: "Away.", start: 1.5, end: 2)], voice: .female)
+check([helenFirst.addressee], [.male], "odpověď muži")
+check(helenFirst.addresseeCertain, true, "obojí z hlasu = jisté")
+let helenAgain = duo.hint(for: [SubtitleCue(text: "Far away.", start: 2.5, end: 3)], voice: .female)
+check([helenAgain.addressee], [.male], "stejná mluvčí oslovuje stále muže")
 
 print(failures == 0 ? "✓ všech \(passed) testů prošlo" : "✗ \(failures) selhalo, \(passed) prošlo")
 exit(failures == 0 ? 0 : 1)
