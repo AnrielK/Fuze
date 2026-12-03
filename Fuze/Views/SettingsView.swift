@@ -416,6 +416,8 @@ struct SubtitleSettingsView: View {
     @AppStorage(P.subtitleBackgroundKey) private var background = false
     @AppStorage(P.subtitleBoldKey) private var bold = true
     @AppStorage(P.subtitlePositionKey) private var position = 100
+    @State private var cacheUsage = TranslationCache.usage()
+    @State private var confirmingClear = false
 
     var body: some View {
         Form {
@@ -458,8 +460,25 @@ struct SubtitleSettingsView: View {
                     Text("Jazyk a překlad titulků")
                 }
             }
+            Section {
+                LabeledContent("Uložené překlady", value: cacheUsage.videos == 0 ? "žádné"
+                    : "\(cacheUsage.videos) \(cacheUsage.videos == 1 ? "video" : cacheUsage.videos < 5 ? "videa" : "videí"), \(ByteCountFormatter.string(fromByteCount: cacheUsage.bytes, countStyle: .file))")
+                Button("Vymazat přeložené titulky", systemImage: "trash", role: .destructive) { confirmingClear = true }
+                    .disabled(cacheUsage.videos == 0)
+                    .confirmationDialog("Vymazat všechny uložené překlady titulků?", isPresented: $confirmingClear,
+                                        titleVisibility: .visible) {
+                        Button("Vymazat", role: .destructive) {
+                            TranslationCache.clear()
+                            Task { await OfflineTranslator.shared.clearCache() }
+                            cacheUsage = TranslationCache.usage()
+                        }
+                    }
+            } footer: {
+                Text("Přeložené titulky se ukládají na 7 dní, aby se při dalším přehrání nepřekládaly znovu. Po vymazání se přeloží znovu s aktuálním nastavením překladu.")
+            }
         }
         .navigationTitle("Titulky")
+        .onAppear { cacheUsage = TranslationCache.usage() }
     }
 }
 

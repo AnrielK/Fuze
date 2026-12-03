@@ -139,6 +139,12 @@ actor OfflineTranslator {
         primes = [:]
     }
 
+    /// Zapomene přeložené repliky v paměti (po smazání uložených překladů).
+    func clearCache() {
+        cache = [:]
+        contexts = [:]
+    }
+
     /// Načte model a jednou ho spustí, aby první replika ve filmu nečekala na načtení a kompilaci.
     func prewarm() async {
         guard Self.isInstalled else { return }

@@ -327,6 +327,18 @@ enum TranslationCache {
         try? data.write(to: directory.appending(path: "\(key).json"), options: .atomic)
     }
 
+    /// Velikost uložených překladů a počet videí.
+    static func usage() -> (bytes: Int64, videos: Int) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        let bytes = files.reduce(Int64(0)) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        return (bytes, files.count)
+    }
+
+    /// Smaže všechny uložené překlady titulků; příště se přeloží znovu.
+    static func clear() {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
     private static func prune() {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey]
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))) ?? []
