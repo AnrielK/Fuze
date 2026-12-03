@@ -328,27 +328,41 @@ struct SpeakerTracker {
 /// u sousedních replik střídají, tak aby navazovaly na stejné údaje.
 final class SpeakerMemory: @unchecked Sendable {
     private let lock = NSLock()
-    private var records: [Int: SpeakerTracker.Previous] = [:]
+    /// Podle textu poslední repliky skupiny: časy titulků z přehrávače se můžou drobně lišit od času
+    /// v souboru (a mezi voláními), text ne.
+    private var records: [String: [SpeakerTracker.Previous]] = [:]
+    private var count = 0
 
-    private static func key(_ end: Double) -> Int { Int((end * 100).rounded()) }
+    private static func key(_ text: String) -> String {
+        SubtitleText.flatten(text).lowercased().filter { $0.isLetter || $0.isNumber }
+    }
 
-    func store(_ record: SpeakerTracker.Previous) {
+    func store(_ record: SpeakerTracker.Previous, text: String) {
         lock.withLock {
-            if records.count > 2000 { records.removeAll() }
-            records[Self.key(record.end)] = record
+            if count > 2000 {
+                records.removeAll()
+                count = 0
+            }
+            let key = Self.key(text)
+            var list = records[key, default: []].filter { abs($0.end - record.end) > 3 }
+            list.append(record)
+            records[key] = list
+            count += 1
         }
     }
 
-    func record(endingAt end: Double) -> SpeakerTracker.Previous? {
-        lock.withLock { records[Self.key(end)] }
+    /// Záznam repliky s tímto textem, která končí nejblíž `end` (do 3 s).
+    func record(text: String, near end: Double) -> SpeakerTracker.Previous? {
+        lock.withLock {
+            records[Self.key(text)]?.filter { abs($0.end - end) <= 3 }.min { abs($0.end - end) < abs($1.end - end) }
+        }
     }
 
-    /// Otisky hlasu nejvýš šesti replik scény před `end` (do 60 s), bez repliky končící `except`.
-    func earlierPrints(before end: Double, except: Double?) -> [[Float]] {
+    /// Otisky hlasu nejvýš šesti replik scény před `end` (do 60 s).
+    func earlierPrints(before end: Double) -> [[Float]] {
         lock.withLock {
-            records.values
-                .filter { $0.end < end - 0.05 && $0.end > end - 60 && $0.voicePrint != nil
-                    && except.map { Self.key($0) } != Self.key($0.end) }
+            records.values.joined()
+                .filter { $0.end < end - 0.05 && $0.end > end - 60 && $0.voicePrint != nil }
                 .sorted { $0.end < $1.end }
                 .suffix(6)
                 .compactMap(\.voicePrint)

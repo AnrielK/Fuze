@@ -395,8 +395,9 @@ injected.previous = SpeakerTracker.Previous(end: 2, speaker: .female, addressee:
                                             speakerCertain: true, addresseeCertain: false)
 let paris2 = injected.hint(for: [SubtitleCue(text: "That's what you said last night.", start: 3, end: 5)], voice: .male)
 check([paris2.addressee], [.female], "předchozí replika z jiné smyčky")
-if let record = injected.previous { memory.store(record) }
-check(memory.record(endingAt: 5.0)?.speaker, .male, "paměť replik podle konce")
+if let record = injected.previous { memory.store(record, text: "That's what you said last night.") }
+check(memory.record(text: "That's what you said\nlast night.", near: 5.4)?.speaker, .male, "paměť replik podle textu")
+check(memory.record(text: "That's what you said last night.", near: 20)?.speaker, nil, "jiná replika se stejným textem")
 check(GenderAgreement.apply("A co o lásce ke své zemi? Nechala bys Troye shořet pro tuto ženu?", speaker: .male,
                             addressee: .male), "A co o lásce ke své zemi? Nechal bys Troye shořet pro tuto ženu?",
       "oslovený muž: nechal bys")

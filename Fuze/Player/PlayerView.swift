@@ -240,12 +240,12 @@ struct PlayerView: View {
             await waitForCache(group)
             let heard = await voice?.analyze(from: group[0].start, to: group[group.count - 1].end)
             let next = await nextVoice(after: group, in: player.subtitleLines)
-            speakers.earlierPrints = speakerMemory.earlierPrints(before: group[0].start, except: nil)
+            speakers.earlierPrints = speakerMemory.earlierPrints(before: group[0].start)
             speakers.previous = await previousRecord(before: group, in: player.subtitleLines)
             let before = speakers.previous
             let hint = speakers.hint(for: group, voice: heard?.recognized, voicePrint: heard?.voicePrint,
                                      next: next?.recognized, nextPrint: next?.voicePrint)
-            if let record = speakers.previous { speakerMemory.store(record) }
+            if let record = speakers.previous, let last = group.last { speakerMemory.store(record, text: last.text) }
             describe(group, heard: heard, next: next, before: before, hint: hint, speakers: speakers)
             let results = await SubtitleGrouping.translate(group) { text in
                 defer { newScene = false }
@@ -296,12 +296,12 @@ struct PlayerView: View {
             await waitForCache(group)
             let heard = await voice?.analyze(from: group[0].start, to: group[group.count - 1].end)
             let next = await nextVoice(after: group, in: cues)
-            speakers.earlierPrints = speakerMemory.earlierPrints(before: group[0].start, except: nil)
+            speakers.earlierPrints = speakerMemory.earlierPrints(before: group[0].start)
             speakers.previous = await previousRecord(before: group, in: cues)
             let before = speakers.previous
             let hint = speakers.hint(for: group, voice: heard?.recognized, voicePrint: heard?.voicePrint,
                                      next: next?.recognized, nextPrint: next?.voicePrint)
-            if let record = speakers.previous { speakerMemory.store(record) }
+            if let record = speakers.previous, let last = group.last { speakerMemory.store(record, text: last.text) }
             describe(group, heard: heard, next: next, before: before, hint: hint, speakers: speakers)
             let results = await SubtitleGrouping.translate(group) { text in
                 defer { newScene = false }
@@ -352,11 +352,12 @@ struct PlayerView: View {
               let previous = lines.filter({ $0.start < first.start && $0.end <= first.start + 1 && !group.contains($0) })
                 .max(by: { $0.end < $1.end }),
               first.start - previous.end <= SpeakerTracker.voicedReplyGap else { return nil }
-        let known = speakerMemory.record(endingAt: previous.end)
-        guard let voice else { return known }
-        // Hlas té repliky (z mezipaměti rozpoznání) má přednost před uloženým záznamem, kdyby se lišily.
+        // Záznam z rozpoznání té repliky (podle textu; časy z přehrávače se můžou lišit od souboru).
+        if let known = speakerMemory.record(text: previous.text, near: previous.end) { return known }
+        // Bez záznamu aspoň hlas, ale jen dokud je replika čerstvá: zvuk starší repliky z mezipaměti
+        // přehrávače už nemusí sedět.
+        guard let voice, player.time - previous.end < 2 else { return nil }
         let heard = await voice.analyze(from: previous.start, to: previous.end)
-        if let known, heard.recognized == nil || heard.recognized == known.speaker { return known }
         guard let gender = heard.recognized else { return nil }
         return SpeakerTracker.Previous(end: previous.end, speaker: gender, addressee: nil, addresseeName: nil,
                                        speakerCertain: true, addresseeCertain: false, voicePrint: heard.voicePrint,
