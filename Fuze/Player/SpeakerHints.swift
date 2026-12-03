@@ -48,8 +48,11 @@ struct CastGenders: Sendable {
     /// Jen první slova jmen („Helen of Troy“ → helen): ta se skloňují (NameDeclension),
     /// ostatní slova bývají místa nebo příjmení („Troy“).
     private(set) var givenNames: [String: Gender] = [:]
+    /// Postavy, jak je vrátilo TMDB (pro překlad jazykovým modelem).
+    private(set) var characters: [(name: String, gender: Gender)] = []
 
     init(characters: [(name: String, gender: Gender)] = []) {
+        self.characters = characters
         var found: [String: Gender] = [:]
         var given: [String: Gender] = [:]
         var ambiguous = Set<String>()

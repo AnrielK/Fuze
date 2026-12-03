@@ -143,6 +143,11 @@ struct AccountsView: View {
                 NavigationLink { DeepLSettingsView() } label: {
                     LabeledContent("DeepL", value: OnlineTranslator.deeplKey == nil ? "Nepřipojeno" : "Připojeno")
                 }
+                ForEach(LLMTranslator.Provider.allCases, id: \.self) { provider in
+                    NavigationLink { LLMSettingsView(provider: provider) } label: {
+                        LabeledContent(provider.name, value: provider.key == nil ? "Nepřipojeno" : "Připojeno")
+                    }
+                }
             } footer: {
                 Text("Správa připojených účtů a API služeb.")
             }
@@ -345,6 +350,7 @@ struct SubtitleLanguageSettingsView: View {
     @AppStorage(P.translateEngineKey) private var translateEngine = P.TranslationEngine.google.rawValue
     @AppStorage(P.showOriginalKey) private var showOriginal = false
     @State private var deeplConnected = OnlineTranslator.deeplKey != nil
+    @State private var llmConnected: [LLMTranslator.Provider: Bool] = [:]
     /// Umí překladač v iOS cílový jazyk? (Z angličtiny, nejčastější jazyk titulků.)
     @State private var appleStatus: LanguageAvailability.Status?
 
@@ -370,6 +376,11 @@ struct SubtitleLanguageSettingsView: View {
                 if translateEngine == P.TranslationEngine.deepl.rawValue {
                     NavigationLink { DeepLSettingsView() } label: {
                         LabeledContent("Účet DeepL", value: deeplConnected ? "Připojeno" : "Nepřipojeno")
+                    }
+                }
+                if let provider = P.TranslationEngine(rawValue: translateEngine)?.llm {
+                    NavigationLink { LLMSettingsView(provider: provider) } label: {
+                        LabeledContent("Účet \(provider.name)", value: llmConnected[provider] == true ? "Připojeno" : "Nepřipojeno")
                     }
                 }
                 if translateEngine == P.TranslationEngine.offline.rawValue {
@@ -404,7 +415,10 @@ struct SubtitleLanguageSettingsView: View {
 
         }
         .navigationTitle("Jazyk a překlad titulků")
-        .onAppear { deeplConnected = OnlineTranslator.deeplKey != nil }
+        .onAppear {
+            deeplConnected = OnlineTranslator.deeplKey != nil
+            for provider in LLMTranslator.Provider.allCases { llmConnected[provider] = provider.key != nil }
+        }
         .task(id: translateTarget) {
             appleStatus = nil
             guard !translateTarget.isEmpty else { return }
@@ -420,6 +434,8 @@ struct SubtitleLanguageSettingsView: View {
             return common + "\n\nGoogle nepotřebuje klíč. Spolu s replikou se posílají dvě předchozí jako kontext. Text titulků jde na servery Googlu a jde o neoficiální rozhraní, které může přestat fungovat."
         case .deepl:
             return common + "\n\nDeepL překládá nejlépe. Předchozí repliky se posílají jako kontext (nepočítá se do limitu), takže lépe drží rod a tykání/vykání. Jeden film má zhruba 50–80 tisíc znaků, limit bezplatného klíče najdeš v Účty → DeepL."
+        case .gemini, .openai:
+            return common + "\n\nJazykový model (Gemini nebo ChatGPT) s vlastním API klíčem překládá nejpřirozeněji: titulky posílá po dávkách desítek replik, takže vidí celou scénu a sám pozná, kdo s kým mluví (rod, tykání a vykání), a drží návaznost. Dostane i seznam postav z TMDB. Externí titulky přeloží celé dopředu, vložené po blocích, jak je přehrávač načítá. Film je zhruba 15–30 požadavků, takže stačí i bezplatný limit Gemini; text titulků jde na servery Googlu nebo OpenAI."
         case .offline:
             return common + "\n\nOffline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Překládá z angličtiny, takže zapni anglické titulky: malý do češtiny, velký (tc-big) do češtiny i slovenštiny a výrazně kvalitněji, ale je pomalejší. Z několika variant překladu vybírá tu, která ve scéně drží stejné tykání nebo vykání. Když navazuje na předchozí repliku, vidí model i ji a lépe drží číslo, rod a oslovení („Hectore, Parisi, pojďte.“ → „Napijte se se mnou.“); překlad pak trvá asi o polovinu déle. Rod mluvčího a oslovených pozná z oslovení v replikách („Helen, …“, „…, sir“), z popisků pro neslyšící a z postav v TMDB (potřebuje klíč TMDB); pak píše „Přišla jsem sama“ místo „Přišel jsem sám“. Rozpoznání hlasu pozná muže a ženu ze zvuku titulku (model voice-gender-classifier, MIT); zvuk bere z mezipaměti přehrávače, takže nic navíc nestahuje. Jména postav z TMDB skloňuje podle českých pravidel a rodu postavy („s Parisem“, ne „s Paříží“; „Briseis byla“, ne „Briseis byl“). Externí titulky (z addonu nebo WebDAV) přeloží celé dopředu od místa, kde zrovna jsi, takže nechybí ani po přeskočení. Kvalita je slabší než u DeepL."
         case .onDevice:
@@ -1067,5 +1083,92 @@ struct GlossarySettingsView: View {
         .navigationTitle("Vlastní náhrady")
         .toolbar { EditButton() }
         .onChange(of: entries) { Glossary.save(entries) }
+    }
+}
+
+/// Účet Gemini nebo ChatGPT pro překlad titulků: API klíč (Keychain) a model.
+struct LLMSettingsView: View {
+    let provider: LLMTranslator.Provider
+    @State private var connected = false
+    @State private var input = ""
+    @State private var model = ""
+    @State private var loading = false
+    @State private var message: String?
+    @State private var sample: String?
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Stav", value: connected ? "Připojeno" : "Nepřipojeno")
+                if connected {
+                    Button(loading ? "Zkouším…" : "Vyzkoušet překlad", systemImage: "checkmark.circle") {
+                        Task { await test(key: provider.key ?? "") }
+                    }
+                    .disabled(loading)
+                    Button("Odebrat klíč", role: .destructive) {
+                        Keychain.delete(provider.keychainKey)
+                        connected = false
+                        sample = nil
+                        message = nil
+                    }
+                } else {
+                    SecureField("API klíč \(provider.name)", text: $input)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button(loading ? "Ověřuji…" : "Ověřit a uložit") { Task { await save() } }
+                        .disabled(loading || input.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                if let sample { LabeledContent("„Hello, how are you?“", value: sample) }
+                if let message { Text(message).font(.caption).foregroundStyle(.red) }
+            } footer: {
+                Text("Klíč se před uložením ověří krátkým překladem a uloží se do Keychainu.")
+            }
+            Section {
+                TextField(provider.defaultModel, text: $model)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onChange(of: model) { UserDefaults.standard.set(model, forKey: provider.modelKey) }
+            } header: {
+                Text("Model")
+            } footer: {
+                Text(provider == .gemini
+                     ? "Prázdné = \(provider.defaultModel) (vždy aktuální Flash). Bezplatný limit platí pro modely Flash a Flash-Lite; přesná čísla ukazuje Google AI Studio v Rate limit."
+                     : "Prázdné = \(provider.defaultModel). Použije se jakýkoli model z účtu OpenAI, API se platí podle spotřeby.")
+            }
+            Section {
+                Link("Získat klíč", destination: provider.keyURL).foregroundStyle(.primary)
+            }
+        }
+        .navigationTitle(provider.name)
+        .onAppear {
+            connected = provider.key != nil
+            model = UserDefaults.standard.string(forKey: provider.modelKey) ?? ""
+        }
+    }
+
+    private func save() async {
+        let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard await test(key: key) else { return }
+        guard Keychain.write(Data(key.utf8), for: provider.keychainKey) else {
+            message = "Klíč funguje, ale nepodařilo se ho uložit do Keychainu."
+            return
+        }
+        input = ""
+        connected = true
+    }
+
+    @discardableResult
+    private func test(key: String) async -> Bool {
+        loading = true
+        defer { loading = false }
+        do {
+            sample = try await LLMTranslator.check(provider: provider, key: key, model: provider.model)
+            message = nil
+            return true
+        } catch {
+            sample = nil
+            message = error.localizedDescription
+            return false
+        }
     }
 }

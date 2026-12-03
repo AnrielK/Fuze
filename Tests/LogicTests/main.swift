@@ -398,6 +398,18 @@ check(glossary.apply("Pak šla jsem,\njedla"), "Pak chodila jsem, jedla", "náhr
 check(glossary.apply("Nechal bys Troye shořet?"), "Nechal bys Tróju shořet?", "náhrada slova")
 check(glossary.apply("Troyeville"), "Troyeville", "jen celá slova")
 check(glossary.entries.count, 3, "prázdná náhrada se nepoužije, ale zůstane v seznamu")
+// Jazykový model: zadání a čtení odpovědi.
+let userJSON = LLMPrompt.user(lines: ["Do you love me, brother?", "- Yes.\n- No."],
+                              previous: [("Drop sail!", "Spusťte plachtu!")],
+                              characters: [("Helen", .female), ("Paris", .male)])
+check(userJSON.contains("\"gender\":\"female\""), true, "postavy v zadání")
+check(userJSON.contains("Spusťte plachtu!"), true, "předchozí překlad v zadání")
+check(LLMPrompt.parse("{\"lines\": [\"Miluješ mě, bratře?\", \"- Ano.\\n- Ne.\"]}", count: 2) ?? [],
+      ["Miluješ mě, bratře?", "- Ano.\n- Ne."], "odpověď JSON")
+check(LLMPrompt.parse("```json\n[\"Ano.\"]\n```", count: 1) ?? [], ["Ano."], "odpověď v bloku kódu")
+check(LLMPrompt.parse("{\"lines\": [\"Ano.\"]}", count: 2) == nil, true, "nesedí počet řádků")
+check(LLMPrompt.parse("{\"lines\": [{\"id\": 1, \"text\": \"Ano.\"}]}", count: 1) ?? [], ["Ano."], "řádky jako objekty")
+check(LLMPrompt.system(target: "cs").contains("Czech"), true, "cílový jazyk v zadání")
 let memory = SpeakerMemory()
 var injected = SpeakerTracker(cast: troy)
 injected.previous = SpeakerTracker.Previous(end: 2, speaker: .female, addressee: nil, addresseeName: nil,

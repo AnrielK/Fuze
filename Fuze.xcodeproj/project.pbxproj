@@ -49,6 +49,8 @@
 		98F39DE7226B976F540D7F76 /* SentencePiece.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33208C4DA31F9BBF77AD045C /* SentencePiece.swift */; };
 		577C1611B61CBDE78C185EF5 /* TarReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4C0152F8204FB1BF5AC5B93 /* TarReader.swift */; };
 		6A1F0C2E9B7D4E5F8A3C1D20 /* Glossary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1F0C2E9B7D4E5F8A3C1D21 /* Glossary.swift */; };
+		6A1F0C2E9B7D4E5F8A3C1D32 /* LLMTranslator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1F0C2E9B7D4E5F8A3C1D33 /* LLMTranslator.swift */; };
+		6A1F0C2E9B7D4E5F8A3C1D30 /* LLMPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1F0C2E9B7D4E5F8A3C1D31 /* LLMPrompt.swift */; };
 		117F6E75B9E967918B43312D /* SpeakerHints.swift in Sources */ = {isa = PBXBuildFile; fileRef = F44128EDE3649CA731EE5281 /* SpeakerHints.swift */; };
 		19BFFFF6D1A6BBDC04563CBA /* VoiceGender.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF006944384C0DF62A25DCB /* VoiceGender.swift */; };
 		4795EA2C584CDF1BC94E9A39 /* NameDeclension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 868BBA1A370FFBB43376B28E /* NameDeclension.swift */; };
@@ -100,6 +102,8 @@
 		33208C4DA31F9BBF77AD045C /* SentencePiece.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentencePiece.swift; sourceTree = "<group>"; };
 		F4C0152F8204FB1BF5AC5B93 /* TarReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TarReader.swift; sourceTree = "<group>"; };
 		6A1F0C2E9B7D4E5F8A3C1D21 /* Glossary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Glossary.swift; sourceTree = "<group>"; };
+		6A1F0C2E9B7D4E5F8A3C1D33 /* LLMTranslator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLMTranslator.swift; sourceTree = "<group>"; };
+		6A1F0C2E9B7D4E5F8A3C1D31 /* LLMPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLMPrompt.swift; sourceTree = "<group>"; };
 		F44128EDE3649CA731EE5281 /* SpeakerHints.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeakerHints.swift; sourceTree = "<group>"; };
 		5EF006944384C0DF62A25DCB /* VoiceGender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceGender.swift; sourceTree = "<group>"; };
 		868BBA1A370FFBB43376B28E /* NameDeclension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NameDeclension.swift; sourceTree = "<group>"; };
@@ -226,6 +230,8 @@
 				05A3934E986780D932607B04 /* PlaybackPreferences.swift */,
 				F4C0152F8204FB1BF5AC5B93 /* TarReader.swift */,
 				6A1F0C2E9B7D4E5F8A3C1D21 /* Glossary.swift */,
+				6A1F0C2E9B7D4E5F8A3C1D33 /* LLMTranslator.swift */,
+				6A1F0C2E9B7D4E5F8A3C1D31 /* LLMPrompt.swift */,
 				33208C4DA31F9BBF77AD045C /* SentencePiece.swift */,
 				8CE640EB41076B15CFB7BD1E /* OfflineModelStore.swift */,
 				1A8594CA11DE185DA91A230D /* CloudSync.swift */,
@@ -332,6 +338,8 @@
 				0E4E473ABE4FFAF074F0D283 /* PlaybackPreferences.swift in Sources */,
 				577C1611B61CBDE78C185EF5 /* TarReader.swift in Sources */,
 				6A1F0C2E9B7D4E5F8A3C1D20 /* Glossary.swift in Sources */,
+				6A1F0C2E9B7D4E5F8A3C1D32 /* LLMTranslator.swift in Sources */,
+				6A1F0C2E9B7D4E5F8A3C1D30 /* LLMPrompt.swift in Sources */,
 				98F39DE7226B976F540D7F76 /* SentencePiece.swift in Sources */,
 				66550781AAB388E8FDD58FC7 /* OfflineModelStore.swift in Sources */,
 				0D63D29B524DB853E6081821 /* CloudSync.swift in Sources */,
