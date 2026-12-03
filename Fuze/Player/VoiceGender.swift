@@ -177,7 +177,7 @@ final class VoiceAnalyzer: @unchecked Sendable {
         guard let samples = read.samples else { return Result(status: .noAudio(read.error ?? "neznámá chyba")) }
         // Ticho nebo skoro ticho: nic k rozpoznání.
         let energy = samples.reduce(0) { $0 + $1 * $1 } / Float(max(samples.count, 1))
-        guard energy > 1e-5 else { return Result(status: .silence) }
+        guard energy > 1e-7 else { return Result(status: .silence) }
         // Hudbu a hluk by model hlasu s jistotou označil za muže; nejdřív se ověří, že jde o řeč.
         guard SpeechDetector.isSpeech(samples) else { return Result(status: .noSpeech) }
         guard let result = await VoiceClassifier.shared.classify(samples) else {
@@ -192,12 +192,24 @@ final class VoiceAnalyzer: @unchecked Sendable {
 enum SpeechDetector {
     private final class Observer: NSObject, SNResultsObserving {
         var speech: Double = 0
+        /// Nejsilnější jiný zvuk (hudba, hluk, výbuch…).
+        var other: Double = 0
         var analyzed = false
         func request(_ request: SNRequest, didProduce result: SNResult) {
             guard let result = result as? SNClassificationResult else { return }
             analyzed = true
-            speech = max(speech, result.classification(forIdentifier: "speech")?.confidence ?? 0)
+            for item in result.classifications {
+                if Self.speechLike.contains(item.identifier) {
+                    speech = max(speech, item.confidence)
+                } else {
+                    other = max(other, item.confidence)
+                }
+            }
         }
+
+        static let speechLike: Set<String> = ["speech", "whispering", "shout", "yell", "conversation",
+                                              "narration_monologue", "male_speech_man_speaking",
+                                              "female_speech_woman_speaking", "crying_sobbing", "laughter"]
     }
 
     static func isSpeech(_ samples: [Float], sampleRate: Double = 16_000) -> Bool {
@@ -220,8 +232,9 @@ enum SpeechDetector {
         guard (try? analyzer.add(request, withObserver: observer)) != nil else { return true }
         analyzer.analyze(buffer, atAudioFramePosition: 0)
         analyzer.completeAnalysis()
-        // Bez výsledku (moc krátký úsek) se rozhodne model hlasu sám.
-        return !observer.analyzed || observer.speech >= 0.5
+        // Odmítne se jen úsek, kde jasně převládá něco jiného než řeč (hudba, hluk); tichou
+        // nebo šeptanou řeč klasifikátor hodnotí nízko. Bez výsledku rozhodne model hlasu sám.
+        return !observer.analyzed || observer.speech >= 0.25 || observer.other < 0.5
     }
 }
 
@@ -256,7 +269,13 @@ final class AudioSnippetReader: @unchecked Sendable {
                     continuation.resume(returning: (nil, "mezipaměť: \(error)"))
                     return
                 }
-                continuation.resume(returning: Self.decode(file.path, maxSeconds: end - start + 0.5))
+                var result = Self.decode(file.path, seconds: end - start)
+                if result.samples == nil {
+                    // Úsek se do mezipaměti možná ještě nedostal; jeden další pokus.
+                    Thread.sleep(forTimeInterval: 0.7)
+                    if self.dump(start, end, file.path) == nil { result = Self.decode(file.path, seconds: end - start) }
+                }
+                continuation.resume(returning: result)
             }
         }
     }
@@ -267,8 +286,9 @@ final class AudioSnippetReader: @unchecked Sendable {
         return "\(step): \(String(cString: buffer))"
     }
 
-    /// Všechen zvuk první zvukové stopy souboru (úsek z mezipaměti je jen kousek kolem titulku).
-    private static func decode(_ path: String, maxSeconds: Double) -> (samples: [Float]?, error: String?) {
+    /// Zvuk titulku z vypsaného úseku. Výpis začíná na klíčovém snímku videa před titulkem (i o několik
+    /// sekund dřív), ale končí s ním, proto se bere konec dekódovaného zvuku v délce titulku.
+    private static func decode(_ path: String, seconds: Double) -> (samples: [Float]?, error: String?) {
         var format: UnsafeMutablePointer<AVFormatContext>?
         let opened = avformat_open_input(&format, path, nil, nil)
         guard opened >= 0, let context = format else { return (nil, message("otevření úseku", opened)) }
@@ -307,7 +327,8 @@ final class AudioSnippetReader: @unchecked Sendable {
         }
         guard let packet = packetPointer, let frame = framePointer else { return (nil, "paměť") }
         var output: [Float] = []
-        let limit = Int(maxSeconds * Double(sampleRate))
+        // Pojistka proti dlouhým úsekům (řídké klíčové snímky).
+        let limit = Int(60 * Double(sampleRate))
         var readStatus: Int32 = 0
         reading: while true {
             readStatus = av_read_frame(context, packet)
@@ -334,6 +355,6 @@ final class AudioSnippetReader: @unchecked Sendable {
             if readStatus < 0, readStatus != errorEOF { return (nil, message("čtení úseku", readStatus)) }
             return (nil, "v úseku není zvuk")
         }
-        return (Array(output.prefix(limit)), nil)
+        return (Array(output.suffix(Int(seconds * Double(sampleRate)))), nil)
     }
 }

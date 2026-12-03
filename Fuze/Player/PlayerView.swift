@@ -229,6 +229,7 @@ struct PlayerView: View {
             let context = history
             var newScene = history.isEmpty
             speakers.cast = cast
+            await waitForCache(group)
             let heard = await voice?.analyze(from: group[0].start, to: group[group.count - 1].end)
             let hint = speakers.hint(for: group, voice: heard?.recognized)
             describe(group, heard: heard, hint: hint, speakers: speakers)
@@ -272,12 +273,13 @@ struct PlayerView: View {
                                                          complete: true, from: player.time - 1) else { break }
             // S rozpoznáním hlasu jen tak daleko dopředu, kam sahá mezipaměť přehrávače
             // (zvuk úseku se bere z ní).
-            if voice != nil, group[0].start > player.time + 15 {
+            if voice != nil, group[0].start > player.time + 6 {
                 try? await Task.sleep(for: .seconds(1))
                 continue
             }
             var newScene = group[0].start - lastEnd > 20 || group[0].start < lastEnd - 1
             if newScene { speakers.reset() }
+            await waitForCache(group)
             let heard = await voice?.analyze(from: group[0].start, to: group[group.count - 1].end)
             let hint = speakers.hint(for: group, voice: heard?.recognized)
             describe(group, heard: heard, hint: hint, speakers: speakers)
@@ -297,6 +299,15 @@ struct PlayerView: View {
         }
         if !Task.isCancelled { pretranslation = nil }
         if let translationKey { TranslationCache.save(translationKey, translated) }
+    }
+
+    /// S rozpoznáním hlasu se počká, až je replika do 5 s: zvuk se bere z mezipaměti přehrávače
+    /// a dál dopředu v ní ještě nemusí být. Na překlad to stačí s rezervou.
+    private func waitForCache(_ group: [SubtitleCue]) async {
+        guard voice != nil else { return }
+        while !Task.isCancelled, group[0].start - player.time > 5, group[0].start - player.time < 60 {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
     }
 
     /// Diagnostika pod titulkem: co se rozpoznalo a odkud.
