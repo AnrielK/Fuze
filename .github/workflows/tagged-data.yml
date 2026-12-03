@@ -35,6 +35,8 @@ jobs:
             --max-pairs "${{ inputs.max_pairs || '300000' }}" --out out-data
           ls -la out-data
           cat out-data/stats.md >> "$GITHUB_STEP_SUMMARY"
+          cat out-data/sample.md >> "$GITHUB_STEP_SUMMARY"
+          cat out-data/sample.md
       - uses: actions/upload-artifact@v4
         with:
           name: tagged-data
