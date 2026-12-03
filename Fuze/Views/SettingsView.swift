@@ -391,6 +391,8 @@ struct SubtitleLanguageSettingsView: View {
                 }
                 Toggle("Pod překladem ukázat originál", isOn: $showOriginal)
                     .disabled(!translate)
+                NavigationLink("Vlastní náhrady v překladu") { GlossarySettingsView() }
+                    .disabled(!translate)
                 if translate && translateTarget.isEmpty {
                     Text("Není vybraný cílový jazyk.").foregroundStyle(.secondary)
                 }
@@ -1030,5 +1032,40 @@ struct DeepLSettingsView: View {
         } catch {
             message = error.localizedDescription
         }
+    }
+}
+
+/// Vlastní slovníček náhrad v přeloženém textu (Glossary).
+struct GlossarySettingsView: View {
+    @State private var entries = Glossary.loadEntries()
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach($entries) { $entry in
+                    VStack(alignment: .leading, spacing: 6) {
+                        TextField("Najít (např. Šla jsem, jedla)", text: $entry.find)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                        TextField("Nahradit (např. Chodila jsem, jedla)", text: $entry.replace)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                }
+                .onDelete { entries.remove(atOffsets: $0) }
+                Button("Přidat náhradu", systemImage: "plus") {
+                    entries.append(GlossaryEntry(find: "", replace: ""))
+                }
+            } footer: {
+                Text("Náhrady se použijí na hotový překlad při zobrazení, u všech způsobů překladu. Hledá se "
+                     + "celá fráze bez ohledu na velikost písmen; velké písmeno na začátku věty zůstane. Projeví "
+                     + "se při dalším spuštění přehrávání.")
+            }
+        }
+        .navigationTitle("Vlastní náhrady")
+        .toolbar { EditButton() }
+        .onChange(of: entries) { Glossary.save(entries) }
     }
 }

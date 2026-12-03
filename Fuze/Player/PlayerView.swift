@@ -40,6 +40,8 @@ struct PlayerView: View {
     @State private var speakerInfo: [String: String] = [:]
     private let showsDiagnostics = SpeakerDiagnostics.isEnabled
     private let showsOriginal = PlaybackPreferences.showOriginal
+    /// Vlastní náhrady v překladu (Nastavení); použijí se při zobrazení, uložený překlad se nemění.
+    private let glossary = Glossary.load()
 
     var body: some View {
         ZStack {
@@ -63,7 +65,7 @@ struct PlayerView: View {
             }
 
             if player.translating, let line = player.currentLine {
-                TranslatedSubtitle(text: translated[line.text] ?? line.text, raised: visible,
+                TranslatedSubtitle(text: translated[line.text].map { glossary.apply($0) } ?? line.text, raised: visible,
                                    // Originál jen pod hotovým překladem (do té doby se ukazuje sám).
                                    original: showsOriginal && (translated[line.text].map { $0 != line.text } ?? false)
                                        ? line.text : nil,

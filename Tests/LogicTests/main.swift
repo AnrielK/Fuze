@@ -389,6 +389,14 @@ check(Formality.choose(["Chápete to?", "Chápeš to?"], scores: [-1.0, -1.5], s
 check(SubtitleText.trimLeakedStart("... Ona... připravte mou loď.", source: "Get my ship ready."),
       "Připravte mou loď.", "zbytek předchozí repliky se ořízne")
 check(SubtitleText.trimLeakedStart("…a pak odešel.", source: "…and then he left."), "…a pak odešel.", "výpustka v originálu zůstane")
+let glossary = Glossary(entries: [GlossaryEntry(find: "šla jsem, jedla", replace: "chodila jsem, jedla"),
+                                  GlossaryEntry(find: "Troye", replace: "Tróju"),
+                                  GlossaryEntry(find: "  ", replace: "nic")])
+check(glossary.apply("Šla jsem, jedla a plavala."), "Chodila jsem, jedla a plavala.", "náhrada s velkým písmenem")
+check(glossary.apply("Pak šla jsem,\njedla"), "Pak chodila jsem, jedla", "náhrada přes zalomení řádku")
+check(glossary.apply("Nechal bys Troye shořet?"), "Nechal bys Tróju shořet?", "náhrada slova")
+check(glossary.apply("Troyeville"), "Troyeville", "jen celá slova")
+check(glossary.entries.count, 3, "prázdná náhrada se nepoužije, ale zůstane v seznamu")
 let memory = SpeakerMemory()
 var injected = SpeakerTracker(cast: troy)
 injected.previous = SpeakerTracker.Previous(end: 2, speaker: .female, addressee: nil, addresseeName: nil,
