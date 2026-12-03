@@ -13,7 +13,7 @@ actor LLMTranslator {
         var keychainKey: String { self == .gemini ? "geminiKey" : "openaiKey" }
         var modelKey: String { "llmModel." + rawValue }
         /// Výchozí model; názvy se mění, v nastavení jde zadat jiný.
-        var defaultModel: String { self == .gemini ? "gemini-flash-latest" : "gpt-5-mini" }
+        var defaultModel: String { self == .gemini ? "gemini-3.6-flash" : "gpt-6-luna" }
         var keyURL: URL {
             URL(string: self == .gemini ? "https://aistudio.google.com/apikey" : "https://platform.openai.com/api-keys")!
         }
@@ -40,7 +40,7 @@ actor LLMTranslator {
             switch self {
             case .noKey(let name): "Chybí API klíč pro \(name)."
             case .http(401, _), .http(403, _): "Neplatný API klíč nebo model není dostupný."
-            case .http(429, _): "Vyčerpaný limit požadavků, zkus to později."
+            case .http(429, let message): "Vyčerpaný limit nebo kredit (429): \(message)"
             case .http(503, _): "Model je teď přetížený (chyba 503), zkus to za chvíli nebo jiný model."
             case .http(let status, let message): "Chyba \(status): \(message)"
             case .badReply: "Model vrátil odpověď v nečekaném tvaru."
@@ -139,19 +139,20 @@ actor LLMTranslator {
                 "generationConfig": ["responseMimeType": "application/json"],
             ]
         case .openai:
-            request = URLRequest(url: URL(string: "https://api.openai.com/v1/chat/completions")!)
+            // Responses API: nejnovější modely (GPT-6) jsou dělané hlavně pro ni.
+            request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             var payload: [String: Any] = [
                 "model": model,
-                "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
-                "response_format": ["type": "json_object"],
+                "instructions": system,
+                "input": user,
+                "text": ["format": ["type": "json_object"]],
             ]
             // Přemýšlející modely (GPT-5 a novější, o-řada): na překlad stačí nízké úsilí, je rychlejší.
             let id = model.lowercased()
-            if id.hasPrefix("gpt-5") && !id.contains("chat") || id.hasPrefix("gpt-6") || id.hasPrefix("o3")
-                || id.hasPrefix("o4") {
-                payload["reasoning_effort"] = "low"
-            }
+            let classic = id.hasPrefix("gpt-4") || id.hasPrefix("gpt-3") || id.hasPrefix("chatgpt-4")
+                || id.hasPrefix("gpt-5") && id.contains("chat")
+            if !classic { payload["reasoning"] = ["effort": "low"] }
             body = payload
         }
         request.httpMethod = "POST"
@@ -175,8 +176,13 @@ actor LLMTranslator {
             guard !text.isEmpty else { throw LLMError.badReply }
             return text
         case .openai:
-            guard let text = ((json["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"]
-                as? String else { throw LLMError.badReply }
+            // output: [{type: reasoning…}, {type: message, content: [{type: output_text, text}]}]
+            let items = json["output"] as? [[String: Any]] ?? []
+            let text = items.filter { $0["type"] as? String == "message" }
+                .flatMap { $0["content"] as? [[String: Any]] ?? [] }
+                .filter { $0["type"] as? String == "output_text" }
+                .compactMap { $0["text"] as? String }.joined()
+            guard !text.isEmpty else { throw LLMError.badReply }
             return text
         }
     }

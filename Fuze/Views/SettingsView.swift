@@ -1133,7 +1133,7 @@ struct LLMSettingsView: View {
                 Text("Model")
             } footer: {
                 Text(provider == .gemini
-                     ? "Prázdné = \(provider.defaultModel) (vždy aktuální Flash). Když je přetížený, zkus gemini-flash-lite-latest. Bezplatný limit platí pro modely Flash a Flash-Lite; přesná čísla ukazuje Google AI Studio v Rate limit."
+                     ? "Prázdné = \(provider.defaultModel) Když je přetížený, zkus jiný, třeba gemini-flash-latest nebo gemini-flash-lite-latest. Bezplatný limit platí pro modely Flash a Flash-Lite; přesná čísla ukazuje Google AI Studio v Rate limit."
                      : "Prázdné = \(provider.defaultModel). Použije se jakýkoli model z účtu OpenAI, API se platí podle spotřeby.")
             }
             Section {
