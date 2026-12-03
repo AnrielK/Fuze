@@ -22,8 +22,9 @@ struct SentencePiece: Sendable {
         unkScore = (scores.values.min() ?? 0) - 10
     }
 
-    /// Id kusů textu; `prefix` (značka cílového jazyka) na začátek, EOS na konec, nejvýš `maxLength`.
-    func encode(_ text: String, prefix: Int? = nil, maxLength: Int) -> [Int] {
+    /// Id kusů textu; `prefix` (značka cílového jazyka) a `extra` (značky rodu a oslovení) na začátek,
+    /// EOS na konec, nejvýš `maxLength`.
+    func encode(_ text: String, prefix: Int? = nil, extra: [Int] = [], maxLength: Int) -> [Int] {
         let normalized = text.precomposedStringWithCompatibilityMapping
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let chars = Array(("\u{2581}" + normalized.replacingOccurrences(of: " ", with: "\u{2581}")).unicodeScalars)
@@ -58,7 +59,7 @@ struct SentencePiece: Sendable {
             ids.append(piece.flatMap { vocab[$0] } ?? unk)
             end = start
         }
-        let head = prefix.map { [$0] } ?? []
+        let head = (prefix.map { [$0] } ?? []) + extra
         return Array((head + ids.reversed()).prefix(maxLength - 1)) + [eos]
     }
 

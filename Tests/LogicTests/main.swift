@@ -191,6 +191,7 @@ let sp = SentencePiece(scores: ["▁Hello": -1, "▁he": -2, "llo": -2, "▁": -
                        vocab: ["▁Hello": 10, "▁he": 11, "llo": 12, "▁": 13, ",": 14, "▁world": 15, "H": 16],
                        pad: 0, eos: 1, unk: 2)
 check(sp.encode("Hello, world", prefix: 99, maxLength: 64), [99, 10, 14, 15, 1], "Viterbi + značka jazyka + EOS")
+check(sp.encode("Hello, world", prefix: 99, extra: [7, 8], maxLength: 64), [99, 7, 8, 10, 14, 15, 1], "značky rodu za značkou jazyka")
 check(sp.encode("Hello   world", maxLength: 64), [10, 15, 1], "víc mezer")
 check(sp.encode("Hello Ž", maxLength: 64), [10, 13, 2, 1], "neznámý znak = unk")
 check(sp.encode("Hello world Hello world", maxLength: 4), [10, 15, 10, 1], "oříznutí na délku")

@@ -76,6 +76,8 @@ actor OfflineTranslator {
         let targets: [String: Int]?
         /// Oddělený slovník cílového jazyka (tc-big).
         let targetVocab: [String: Int]?
+        /// Model dotrénovaný na značky rodu a oslovení: „spk_f“ → id <spk_f> (scripts/train_tagged.py).
+        let tags: [String: Int]?
     }
 
     /// Prvek pole `[kus, skóre]`.
@@ -97,6 +99,10 @@ actor OfflineTranslator {
     private var loadedUnits: Units?
     private var pad = 0, eos = 0, srcLength = 64, decLength = 96
     private var targets: [String: Int] = [:]
+    /// Id značek rodu a oslovení (jen dotrénovaný model) a značky právě překládané repliky.
+    private var tagIDs: [String: Int] = [:]
+    private var activeTags: [Int] = []
+    var supportsTags: Bool { !tagIDs.isEmpty }
     /// Formát 3: dekodér s KV cache.
     private var usesCache = false
     /// Kolik paprsků zpracuje dekodér naráz.
@@ -187,10 +193,23 @@ actor OfflineTranslator {
         if hint.speakerCertain, let speaker = hint.speaker, let previous = context?.speaker, previous != speaker {
             context = nil
         }
-        let prime = Self.usesGenderHints && words >= 2 ? hint.prime(for: source) : ""
+        var prime = Self.usesGenderHints && words >= 2 ? hint.prime(for: source) : ""
         let agreement = "\(hint.speakerCertain ? hint.speaker?.rawValue ?? "" : "")/\(hint.addresseeCertain ? hint.addressee?.rawValue ?? "" : "")"
-        let key = [language, prime, agreement, "\(Self.formalityPreference)", context?.source ?? "", original, source]
-            .joined(separator: "|")
+        // Značky pro dotrénovaný model: jen jistý rod (hlas, popisek, oslovení) a oslovení podle volby
+        // nebo scény. Nejistý odhad by model poslechl a zkazil rod, který by jinak trefil.
+        let preference = Self.formalityPreference
+        let sceneFormality = scenes[scene, default: 0]
+        var tagNames: [String] = []
+        if Self.usesGenderHints {
+            if hint.speakerCertain, let speaker = hint.speaker { tagNames.append(speaker == .female ? "spk_f" : "spk_m") }
+            if hint.addresseeCertain, let addressee = hint.addressee {
+                tagNames.append(addressee == .female ? "adr_f" : "adr_m")
+            }
+        }
+        if preference < 0 || (preference == 0 && sceneFormality <= -2) { tagNames.append("inf") }
+        if preference > 0 || (preference == 0 && sceneFormality >= 2) { tagNames.append("frm") }
+        let key = [language, prime, agreement, "\(preference)", tagNames.joined(separator: ","), context?.source ?? "",
+                   original, source].joined(separator: "|")
         let heard = hint.speakerCertain ? hint.speaker : nil
         if let hit = cache[key] { return finish(hit, source: source, scene: scene, speaker: heard) }
         guard Self.isInstalled else { throw TranslatorError.notInstalled }
@@ -198,6 +217,10 @@ actor OfflineTranslator {
         defer { release() }
         if let hit = cache[key] { return finish(hit, source: source, scene: scene, speaker: heard) }
         try load()
+        // Dotrénovaný model dostane značky místo vnucené věty („Jsem žena.“).
+        activeTags = supportsTags ? tagNames.compactMap { tagIDs[$0] } : []
+        defer { activeTags = [] }
+        if supportsTags { prime = "" }
         // Vynucený začátek: nápověda rodu, pak předchozí replika.
         var prior: Context?
         if !prime.isEmpty, let tokens = try await primeTokens(prime, language: language) {
@@ -389,6 +412,7 @@ actor OfflineTranslator {
             tokenizer = SentencePiece(scores: scores, vocab: config.vocab, targetVocab: config.targetVocab,
                                       pad: config.pad, eos: config.eos, unk: config.unk)
             targets = config.targets ?? [:]
+            tagIDs = config.tags ?? [:]
             pad = config.pad
             eos = config.eos
             srcLength = config.srcLength
@@ -424,12 +448,13 @@ actor OfflineTranslator {
     private func candidates(for source: String, language: String, context: Context?) async throws -> [Candidate] {
         guard let encoder, let decoder, let tokenizer else { throw TranslatorError.notInstalled }
         let languageToken = targets[language] ?? targets["cs"]
-        var ids = tokenizer.encode(source, prefix: languageToken, maxLength: srcLength)
+        var ids = tokenizer.encode(source, prefix: languageToken, extra: activeTags, maxLength: srcLength)
         // Překlad nejvýš 3× delší než zdroj (+8), ať se zacyklení nenatáhne do maximální délky.
         let maxNew = ids.count * 3 + 8
         var forced: [Int] = []
         if let context {
-            let joined = tokenizer.encode(context.source + " " + source, prefix: languageToken, maxLength: Int.max)
+            let joined = tokenizer.encode(context.source + " " + source, prefix: languageToken, extra: activeTags,
+                                          maxLength: Int.max)
             // Kontext jen když se celý vejde do zdroje a zbude dost místa na překlad.
             if joined.count <= srcLength, context.tokens.count + 40 < decLength {
                 ids = joined
