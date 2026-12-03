@@ -11,6 +11,42 @@ enum Gender: String, Sendable, Hashable {
     case female, male
 }
 
+/// Projeví se rod mluvčího / osloveného v češtině? Jen když anglická věta obsahuje minulý čas,
+/// podmiňovací způsob nebo přídavné jméno u „I'm“/„you're“. Model dotrénovaný na značky by jinak rod
+/// ukázal násilím („Do you want…“ → „Chtěla bys…“ místo „Chceš…“).
+enum GenderCue {
+    private static let irregular = "went|came|saw|made|took|said|told|knew|thought|found|gave|got|left|felt|heard|met|"
+        + "ran|ate|swam|wrote|lost|kept|brought|bought|became|began|fell|forgot|spoke|stood|understood|won|sat|slept|"
+        + "woke|did|was|were|had|been|done|seen|known|given|gone|taken|eaten|written|forgotten|spoken|become|"
+        + "broke|broken|chose|chosen|drove|driven|flew|flown|grew|hid|hidden|meant|paid|sent|sold|spent|threw|wore"
+    private static let modal = "would|could|should|might|must have|used to|wanted|needed|tried|promised"
+    // Po „I'm“ / „you're“ přídavné jméno, ne -ing ani člen, předložka či zájmeno.
+    private static let notAdjective = "a|an|the|not|so|just|here|there|in|at|on|from|with|to|your|his|her|my|our|"
+        + "their|this|that|what|who|sorry|going|gonna|back|out|home|still|always|never|also|only|all|very|really|ok|okay"
+
+    private static func matches(_ text: String, subject: String, inverted: String) -> Bool {
+        let low = text.lowercased().replacingOccurrences(of: "’", with: "'")
+        let patterns = [
+            #"\b\#(subject) (\#(modal)|\#(irregular)|\w*[^e\W]ed)(n't)?\b"#,
+            #"\b\#(subject) (did|would|could|should|was|were|had)n't\b"#,
+            #"\b\#(subject)'d\b"#,
+            #"\b\#(subject)('ve| have) (\#(irregular)|\w*[^e\W]ed)\b"#,
+            #"\b\#(subject)('ve| have) (never|just|already|always|not|n't) "#,
+            #"\b(would|could|should|did|were|was|had|have)(n't)? \#(inverted)\b"#,
+        ]
+        if patterns.contains(where: { low.range(of: $0, options: .regularExpression) != nil }) { return true }
+        // „I'm ready“, „you're tired“: přídavné jméno nese rod.
+        let be = subject == "i" ? #"i'm|i am"# : #"you're|you are|you were|are you|were you"#
+        let adjective = #"\b(\#(be)) (?:(?:not|so|very|really|too|just|still|quite|always|never) )*(?!(\#(notAdjective))\b)([a-z]+)\b"#
+        guard let range = low.range(of: adjective, options: .regularExpression) else { return false }
+        let word = low[range].split(separator: " ").last.map(String.init) ?? ""
+        return !word.hasSuffix("ing")
+    }
+
+    static func speaker(_ text: String) -> Bool { matches(text, subject: "i", inverted: "i") }
+    static func addressee(_ text: String) -> Bool { matches(text, subject: "you", inverted: "you") }
+}
+
 struct GenderHint: Hashable, Sendable {
     var speaker: Gender?
     var addressee: Gender?

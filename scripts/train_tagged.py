@@ -28,7 +28,7 @@ from transformers import (DataCollatorForSeq2Seq, MarianMTModel, MarianTokenizer
                           Seq2SeqTrainingArguments)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from prepare_tagged_data import czech_tags  # noqa: E402
+from prepare_tagged_data import EN_FIRST, EN_SECOND, czech_tags  # noqa: E402
 
 # Značky z přípravy dat → tokeny modelu (pořadí = pořadí id v aplikaci).
 TAGS = {"<mluví:žena>": "<spk_f>", "<mluví:muž>": "<spk_m>", "<k:žena>": "<adr_f>", "<k:muž>": "<adr_m>",
@@ -116,6 +116,8 @@ def main():
     parser.add_argument("--max-tagged", type=int, default=600_000)
     parser.add_argument("--untagged-ratio", type=float, default=1.0)
     parser.add_argument("--tag-dropout", type=float, default=0.2)
+    parser.add_argument("--neutral-tags", type=float, default=0.5,
+                        help="podíl vět bez viditelného rodu, které dostanou náhodnou značku rodu")
     parser.add_argument("--epochs", type=float, default=1.0)
     parser.add_argument("--lr", type=float, default=3e-5)
     parser.add_argument("--batch", type=int, default=32)
@@ -181,7 +183,23 @@ def main():
         return [{"input_ids": i, "attention_mask": m, "labels": l}
                 for i, m, l in zip(batch["input_ids"], batch["attention_mask"], batch["labels"])]
 
-    train = encode(tagged, args.tag_dropout) + encode(untagged, 0.0)
+    # Věty bez viditelného rodu („Chceš jít?“) s náhodnou značkou: model se naučí, že značka neznamená
+    # „změň čas, aby byl rod vidět“ (jinak „Do you want…“ → „Chtěla bys…“).
+    def neutral(rows):
+        out = []
+        for tokens, en, cs in rows:
+            low = en.lower()
+            if rng.random() < args.neutral_tags and not any(czech_tags(cs)):
+                if EN_FIRST.search(low):
+                    tokens = tokens + [rng.choice(["<spk_f>", "<spk_m>"])]
+                if EN_SECOND.search(low):
+                    tokens = tokens + [rng.choice(["<adr_f>", "<adr_m>"])]
+            out.append((tokens, en, cs))
+        return out
+
+    neutral_rows = neutral(untagged)
+    print("vět s neutrální značkou", sum(1 for t, _, _ in neutral_rows if t))
+    train = encode(tagged, args.tag_dropout) + encode(neutral_rows, 0.0)
     rng.shuffle(train)
     print("trénovacích příkladů", len(train))
 

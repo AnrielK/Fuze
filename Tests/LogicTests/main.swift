@@ -414,6 +414,26 @@ check(SubtitleText.packetText("0,0,Default,,0,0,0,,{\\i1}Do you love me,\\Nbroth
       "Do you love me,\nbrother?", "text paketu ASS")
 check(SubtitleText.packetText("<i>Drop sail!</i>", ass: false), "Drop sail!", "text paketu SRT")
 check(SubtitleText.looseKey("- Yes.\n- No!"), SubtitleText.looseKey("-Yes. -No"), "volné porovnání")
+// Kdy se rod projeví v češtině (značky pro dotrénovaný model).
+for (text, speaker, addressee) in [
+    ("I walked, and I ate, and I swam in the sea.", true, false),
+    ("I've made many mistakes this week.", true, false),
+    ("I'm so tired.", true, false),
+    ("I need help.", false, false),
+    ("I'm going home.", false, false),
+    ("Do you want me to go?", false, false),
+    ("And you understand that Menelaus is a very powerful man.", false, false),
+    ("What you're saying is true. I've wronged you.", true, false),
+    ("You shouldn't be here.", false, true),
+    ("That's what you said last night.", false, true),
+    ("Would you let Troy burn for this woman?", false, true),
+    ("You're beautiful.", false, true),
+    ("Did you see it, sir?", false, true),
+    ("I'd love to.", true, false),
+] {
+    check(GenderCue.speaker(text), speaker, "rod mluvčího: \(text)")
+    check(GenderCue.addressee(text), addressee, "rod osloveného: \(text)")
+}
 let memory = SpeakerMemory()
 var injected = SpeakerTracker(cast: troy)
 injected.previous = SpeakerTracker.Previous(end: 2, speaker: .female, addressee: nil, addresseeName: nil,

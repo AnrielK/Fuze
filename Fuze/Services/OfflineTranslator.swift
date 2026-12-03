@@ -201,8 +201,12 @@ actor OfflineTranslator {
         let sceneFormality = scenes[scene, default: 0]
         var tagNames: [String] = []
         if Self.usesGenderHints {
-            if hint.speakerCertain, let speaker = hint.speaker { tagNames.append(speaker == .female ? "spk_f" : "spk_m") }
-            if hint.addresseeCertain, let addressee = hint.addressee {
+            // Jen když se rod v češtině projeví (minulý čas, podmiňovací způsob, přídavné jméno);
+            // jinak by ho model ukázal násilím („Chtěla bys…“ místo „Chceš…“).
+            if hint.speakerCertain, let speaker = hint.speaker, GenderCue.speaker(source) {
+                tagNames.append(speaker == .female ? "spk_f" : "spk_m")
+            }
+            if hint.addresseeCertain, let addressee = hint.addressee, GenderCue.addressee(source) {
                 tagNames.append(addressee == .female ? "adr_f" : "adr_m")
             }
         }
