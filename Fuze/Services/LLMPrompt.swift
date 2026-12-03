@@ -45,7 +45,8 @@ enum LLMPrompt {
             }
         }
         let data = (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])) ?? Data()
-        return String(decoding: data, as: UTF8.self)
+        // OpenAI s formátem json_object vyžaduje slovo „JSON“ přímo ve zprávě.
+        return "Translate the subtitle lines in this JSON and reply in JSON:\n" + String(decoding: data, as: UTF8.self)
     }
 
     /// Překlady z odpovědi; nil, když odpověď není JSON se stejným počtem řádků.

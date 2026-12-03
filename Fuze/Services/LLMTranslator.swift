@@ -65,10 +65,12 @@ actor LLMTranslator {
 
     /// Přeloží repliku; spolu s ní pošle `upcoming` (další ještě nepřeložené repliky), aby se
     /// nemusel posílat požadavek na každou zvlášť.
+    /// Živý překlad nečeká dlouho: po pár sekundách vzdá, ať se replika přeloží jinak (Google).
     func translate(_ text: String, upcoming: [String], provider: Provider, target: String,
                    characters: [(name: String, gender: Gender)]) async throws -> String {
         if let hit = memory[text] { return hit }
-        _ = try await translate(batch: [text] + upcoming, provider: provider, target: target, characters: characters)
+        _ = try await translate(batch: [text] + upcoming, provider: provider, target: target, characters: characters,
+                                maxAttempts: 2, maxWait: 4)
         guard let result = memory[text] else { throw LLMError.badReply }
         return result
     }
@@ -76,16 +78,27 @@ actor LLMTranslator {
     /// Přeloží repliky (už přeložené přeskočí) a vrátí překlady ve stejném pořadí.
     @discardableResult
     func translate(batch texts: [String], provider: Provider, target: String,
-                   characters: [(name: String, gender: Gender)]) async throws -> [String] {
+                   characters: [(name: String, gender: Gender)], maxAttempts: Int = 5,
+                   maxWait: Double = .infinity) async throws -> [String] {
         // Jeden požadavek najednou: limity API a ať se stejné repliky neposílají dvakrát.
-        while busy { try await Task.sleep(for: .milliseconds(100)) }
+        var waited = 0.0
+        while busy {
+            try await Task.sleep(for: .milliseconds(100))
+            waited += 0.1
+            if waited > maxWait {
+                if texts.allSatisfy({ memory[$0] != nil }) { break }
+                throw LLMError.http(503, "čeká se na předchozí dávku")
+            }
+        }
+        if busy { return texts.map { memory[$0] ?? $0 } }
         busy = true
         defer { busy = false }
         var seen = Set<String>()
         let pending = texts.filter { memory[$0] == nil && SubtitleText.hasLetters($0) && seen.insert($0).inserted }
         for start in stride(from: 0, to: pending.count, by: Self.batchSize) {
             let chunk = Array(pending[start..<min(start + Self.batchSize, pending.count)])
-            let results = try await request(chunk, provider: provider, target: target, characters: characters)
+            let results = try await request(chunk, provider: provider, target: target, characters: characters,
+                                            maxAttempts: maxAttempts)
             for (source, translation) in zip(chunk, results) {
                 memory[source] = translation
                 recent.append((SubtitleText.flatten(source), SubtitleText.flatten(translation)))
@@ -96,7 +109,7 @@ actor LLMTranslator {
     }
 
     private func request(_ lines: [String], provider: Provider, target: String,
-                         characters: [(name: String, gender: Gender)]) async throws -> [String] {
+                         characters: [(name: String, gender: Gender)], maxAttempts: Int = 5) async throws -> [String] {
         guard let key = provider.key else { throw LLMError.noKey(provider.name) }
         let system = LLMPrompt.system(target: target)
         let user = LLMPrompt.user(lines: lines, previous: recent, characters: characters)
@@ -117,7 +130,7 @@ actor LLMTranslator {
                 }
             } catch LLMError.http(let status, let message) where [429, 500, 502, 503, 504].contains(status) {
                 // Limit za minutu nebo přetížený model: počká a zkusí znovu.
-                guard attempt < 5 else { throw LLMError.http(status, message) }
+                guard attempt < maxAttempts else { throw LLMError.http(status, message) }
                 try await Task.sleep(for: .seconds(status == 429 ? 20 * attempt : 4 * attempt))
             }
         }

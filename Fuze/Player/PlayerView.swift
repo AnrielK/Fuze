@@ -106,9 +106,15 @@ struct PlayerView: View {
             if let provider = engine.llm {
                 await LLMTranslator.shared.reset()
                 // Jazykový model: po celých titulcích, s dalšími nepřeloženými v jedné dávce.
-                await translateLoop(wholeCues: true) { text, _, _, _ in
-                    try await LLMTranslator.shared.translate(text, upcoming: upcomingLines(), provider: provider,
-                                                             target: target, characters: cast.characters)
+                await translateLoop(wholeCues: true) { text, context, _, _ in
+                    do {
+                        return try await LLMTranslator.shared.translate(text, upcoming: upcomingLines(), provider: provider,
+                                                                        target: target, characters: cast.characters)
+                    } catch {
+                        // Přetížený model nebo limit: replika se přeloží Googlem, ať nezůstane v originále.
+                        reportTranslationFailure(error)
+                        return try await OnlineTranslator.translate(text, to: target, engine: .google, context: context)
+                    }
                 }
                 return
             }
@@ -400,7 +406,10 @@ struct PlayerView: View {
                 }
             } catch {
                 reportTranslationFailure(error)
-                break
+                // Dočasná chyba (přetížení, limit): počká a zkusí znovu, blízké repliky zatím přeloží Google.
+                guard (error as? LLMTranslator.LLMError)?.isTemporary == true else { break }
+                try? await Task.sleep(for: .seconds(30))
+                continue
             }
             if let translationKey { TranslationCache.save(translationKey, translated) }
         }
@@ -568,7 +577,9 @@ struct PlayerView: View {
         guard !reportedTranslationError else { return }
         reportedTranslationError = true
         if let error = error as? LLMTranslator.LLMError {
-            player.subtitleError = "Překlad se nepodařil: \(error.localizedDescription)"
+            player.subtitleError = error.isTemporary
+                ? "\(PlaybackPreferences.translateEngine.name) je teď nedostupný (\(error.localizedDescription)), dočasně překládá Google."
+                : "Překlad se nepodařil: \(error.localizedDescription)"
         } else if PlaybackPreferences.translateEngine == .offline, !OfflineModelStore.shared.isInstalled {
             player.subtitleError = OfflineTranslator.TranslatorError.notInstalled.localizedDescription
         } else {
