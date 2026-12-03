@@ -105,8 +105,8 @@ enum GenderAgreement {
             if word.hasSuffix("šel") { return String(word.dropLast(3)) + "šla" }
             return word + "a"
         case .male:
-            guard word.hasSuffix("la"), word.count >= 4 else { return nil }
             if word.hasSuffix("šla") { return String(word.dropLast(3)) + "šel" }
+            guard word.hasSuffix("la"), word.count >= 4 else { return nil }
             return String(word.dropLast())
         }
     }
