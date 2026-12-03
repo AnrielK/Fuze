@@ -50,6 +50,10 @@ actor OfflineTranslator {
     static let namesKey = "offlineNameDeclension"
     static var declinesNames: Bool { UserDefaults.standard.object(forKey: namesKey) as? Bool ?? true }
 
+    /// Oslovení (Nastavení → Offline model): 0 podle scény, -1 raději tykat, 1 raději vykat.
+    static let formalityKey = "offlineFormality"
+    static var formalityPreference: Int { UserDefaults.standard.integer(forKey: formalityKey) }
+
     enum TranslatorError: LocalizedError {
         case notInstalled, badOutput
         var errorDescription: String? {
@@ -185,7 +189,8 @@ actor OfflineTranslator {
         }
         let prime = Self.usesGenderHints && words >= 2 ? hint.prime(for: source) : ""
         let agreement = "\(hint.speakerCertain ? hint.speaker?.rawValue ?? "" : "")/\(hint.addresseeCertain ? hint.addressee?.rawValue ?? "" : "")"
-        let key = [language, prime, agreement, context?.source ?? "", original, source].joined(separator: "|")
+        let key = [language, prime, agreement, "\(Self.formalityPreference)", context?.source ?? "", original, source]
+            .joined(separator: "|")
         let heard = hint.speakerCertain ? hint.speaker : nil
         if let hit = cache[key] { return finish(hit, source: source, scene: scene, speaker: heard) }
         guard Self.isInstalled else { throw TranslatorError.notInstalled }
@@ -209,6 +214,7 @@ actor OfflineTranslator {
         func usable(_ list: [Candidate]) -> [Candidate] {
             list.filter { candidate in
                 !candidate.text.isEmpty && !SubtitleText.looksBroken(candidate.text, source: source)
+                    && !SubtitleText.leaksContext(candidate.text, source: source)
                     && [previousText, primeText].allSatisfy { $0.count < 4 || !candidate.text.contains($0) }
             }
         }
@@ -224,8 +230,24 @@ actor OfflineTranslator {
             contexts[scene] = nil
             throw TranslatorError.badOutput
         }
-        let text = Formality.choose(variants.map { $0.text }, scores: variants.map { $0.score },
-                                    scene: scenes[scene, default: 0])
+        let preference = Self.formalityPreference
+        var text = Formality.choose(variants.map { $0.text }, scores: variants.map { $0.score },
+                                    scene: preference != 0 ? preference * 3 : scenes[scene, default: 0],
+                                    margin: preference != 0 ? 0.6 : 0.25, verbs: preference != 0)
+        if preference != 0, Formality.of(text, verbs: true) == -preference, context != nil {
+            // Oslovení si model mohl vzít z předchozí repliky; zkusí se bez ní (nápověda rodu zůstane).
+            var alone: Context?
+            if !prime.isEmpty, let tokens = try await primeTokens(prime, language: language) {
+                alone = Context(source: prime, tokens: tokens)
+            }
+            let retry = usable(try await candidates(for: source, language: language, context: alone))
+            let other = Formality.choose(retry.map { $0.text }, scores: retry.map { $0.score }, scene: preference * 3,
+                                         margin: 0.6, verbs: true)
+            if Formality.of(other, verbs: true) == preference, let found = retry.first(where: { $0.text == other }) {
+                variants = [found]
+                text = other
+            }
+        }
         var chosen = Translation(text: text, tokens: variants.first { $0.text == text }?.tokens ?? [])
         var contextSource = source
         if !substitution.isEmpty {

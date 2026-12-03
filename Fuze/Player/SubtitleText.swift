@@ -84,6 +84,17 @@ enum SubtitleText {
         return false
     }
 
+    /// Překlad s kontextem začíná zbytkem předchozí repliky („Get my ship ready.“ → „… Ona… připravte
+    /// mou loď.“): výpustka na začátku, i když ji originál nemá.
+    static func leaksContext(_ translation: String, source: String) -> Bool {
+        func startsWithEllipsis(_ text: String) -> Bool {
+            let trimmed = text.trimmingCharacters(in: .whitespaces).drop { "-–—\"„“".contains($0) }
+                .trimmingCharacters(in: .whitespaces)
+            return trimmed.hasPrefix("...") || trimmed.hasPrefix("…")
+        }
+        return startsWithEllipsis(translation) && !startsWithEllipsis(source)
+    }
+
     /// „Yes.“ → „Ano, ano.“: model jednoslovnou repliku rád zdvojí. Zdvojené slovo se zkrátí,
     /// interpunkce podle originálu.
     static func collapseEcho(_ translation: String, source: String) -> String {

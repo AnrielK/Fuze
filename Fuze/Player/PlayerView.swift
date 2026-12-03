@@ -117,8 +117,9 @@ struct PlayerView: View {
                 // Překlady s kontextem, nápovědou rodu, skloňováním a hlasem se liší, ukládají se zvlášť.
                 let usesVoice = OfflineTranslator.usesGenderHints && VoiceGenderSettings.isEnabled
                     && VoiceModelStore.isInstalledOnDisk
+                let formality = [-1: "t", 1: "v"][OfflineTranslator.formalityPreference] ?? ""
                 let model = engine == .offline
-                    ? "\(store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")\(OfflineTranslator.usesGenderHints ? "g" : "")\(OfflineTranslator.declinesNames ? "n" : "")\(usesVoice ? "h" : "")" : ""
+                    ? "\(store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")\(OfflineTranslator.usesGenderHints ? "g" : "")\(OfflineTranslator.declinesNames ? "n" : "")\(usesVoice ? "h" : "")\(formality)" : ""
                 let key = TranslationCache.key(video: context.key + model, engine: engine, target: target)
                 translationKey = key
                 // S diagnostikou se nic nenačítá, ať se každá replika rozpozná znovu a je vidět výsledek.

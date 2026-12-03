@@ -829,6 +829,7 @@ private struct OfflineModelRow: View {
     @AppStorage(OfflineTranslator.genderKey) private var usesGenderHints = true
     @AppStorage(VoiceGenderSettings.key) private var voiceGender = false
     @AppStorage(OfflineTranslator.namesKey) private var declinesNames = true
+    @AppStorage(OfflineTranslator.formalityKey) private var formality = 0
     @AppStorage(SpeakerDiagnostics.key) private var diagnostics = false
     @State private var voiceStore = VoiceModelStore.shared
 
@@ -862,6 +863,11 @@ private struct OfflineModelRow: View {
                     Toggle("Navazovat na předchozí repliku", isOn: $usesContext)
                     Toggle("Rod mluvčího a oslovených", isOn: $usesGenderHints)
                     Toggle("Skloňovat jména postav", isOn: $declinesNames)
+                    Picker("Oslovení", selection: $formality) {
+                        Text("Podle scény").tag(0)
+                        Text("Raději tykat").tag(-1)
+                        Text("Raději vykat").tag(1)
+                    }
                     Toggle("Rozpoznávat hlas (muž, nebo žena)", isOn: $voiceGender)
                         .disabled(!usesGenderHints)
                         .onChange(of: voiceGender) {

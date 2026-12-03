@@ -377,6 +377,15 @@ _ = boat.hint(for: [SubtitleCue(text: "You think you know something about love."
 let spat = boat.hint(for: [SubtitleCue(text: "You spat on him!", start: 4.5, end: 6)], voice: .male,
                      voicePrint: unit([1, 0.1, 1.2]))
 check([spat.addressee], [.male], "loď: Hektor odpovídá Parisovi")
+check(SubtitleText.leaksContext("... Ona... připravte mou loď.", source: "Get my ship ready."), true,
+      "zbytek předchozí repliky")
+check(SubtitleText.leaksContext("...a pak odešel.", source: "...and then he left."), false, "výpustka i v originálu")
+check(SubtitleText.leaksContext("Připravte mou loď.", source: "Get my ship ready."), false, "bez výpustky")
+check(Formality.choose(["Chápete to?", "Chápeš to?"], scores: [-1.0, -1.5], scene: -3, margin: 0.6,
+                       verbs: true), "Chápeš to?",
+      "raději tykat")
+check(Formality.choose(["Chápete to?", "Chápeš to?"], scores: [-1.0, -1.5], scene: -3), "Chápete to?",
+      "podle scény jen o málo horší varianta")
 let memory = SpeakerMemory()
 var injected = SpeakerTracker(cast: troy)
 injected.previous = SpeakerTracker.Previous(end: 2, speaker: .female, addressee: nil, addresseeName: nil,
