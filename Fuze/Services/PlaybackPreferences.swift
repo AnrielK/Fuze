@@ -21,11 +21,13 @@ enum PlaybackPreferences {
     static let translateKey = "subtitleTranslate"
     static let translateTargetKey = "subtitleTranslateTarget"
     static let translateEngineKey = "subtitleTranslateEngine"
+    /// Pod přeloženým titulkem menším písmem i originál.
+    static let showOriginalKey = "subtitleShowOriginal"
 
     static let keys = [
         autoplayNextKey, nextSecondsKey, defaultPlayerKey, audioKey, audioFallbackKey, subtitleKey,
         subtitleFallbackKey, subtitleSizeKey, subtitleColorKey, subtitleBackgroundKey, subtitlePositionKey,
-        subtitleBoldKey, translateKey, translateTargetKey, translateEngineKey,
+        subtitleBoldKey, translateKey, translateTargetKey, translateEngineKey, showOriginalKey,
     ]
 
     private static var defaults: UserDefaults { .standard }
@@ -103,6 +105,7 @@ enum PlaybackPreferences {
     ]
     static var subtitleColor: String { defaults.string(forKey: subtitleColorKey) ?? "#FFFFFF" }
     static var subtitleBackground: Bool { defaults.bool(forKey: subtitleBackgroundKey) }
+    static var showOriginal: Bool { defaults.bool(forKey: showOriginalKey) }
     static var subtitleBold: Bool { defaults.object(forKey: subtitleBoldKey) as? Bool ?? true }
 
     /// Výška od spodního okraje v procentech (100 = úplně dole).

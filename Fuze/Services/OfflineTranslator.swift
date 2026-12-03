@@ -54,7 +54,7 @@ actor OfflineTranslator {
         case notInstalled, badOutput
         var errorDescription: String? {
             switch self {
-            case .notInstalled: "Offline model není stažený (Nastavení → Přehrávač → Překlad titulků)."
+            case .notInstalled: "Offline model není stažený (Nastavení → Titulky → Jazyk a překlad titulků)."
             case .badOutput: "Offline model vrátil neočekávaný výstup."
             }
         }

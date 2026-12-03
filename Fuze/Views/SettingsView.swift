@@ -257,14 +257,6 @@ struct PlayerSettingsView: View {
     @AppStorage(P.defaultPlayerKey) private var defaultPlayer = P.Player.fuze.rawValue
     @AppStorage(P.audioKey) private var audio = ""
     @AppStorage(P.audioFallbackKey) private var audioFallback = ""
-    @AppStorage(P.subtitleKey) private var subtitle = ""
-    @AppStorage(P.subtitleFallbackKey) private var subtitleFallback = ""
-    @AppStorage(P.translateKey) private var translate = false
-    @AppStorage(P.translateTargetKey) private var translateTarget = ""
-    @AppStorage(P.translateEngineKey) private var translateEngine = P.TranslationEngine.google.rawValue
-    @State private var deeplConnected = OnlineTranslator.deeplKey != nil
-    /// Umí překladač v iOS cílový jazyk? (Z angličtiny, nejčastější jazyk titulků.)
-    @State private var appleStatus: LanguageAvailability.Status?
 
     var body: some View {
         Form {
@@ -300,12 +292,71 @@ struct PlayerSettingsView: View {
             Section {
                 languageLink("Preferovaný zvuk", $audio)
                 languageLink("Záložní zvuk", $audioFallback).disabled(audio.isEmpty)
+                NavigationLink { SubtitleLanguageSettingsView() } label: {
+                    Text("Jazyk a překlad titulků")
+                }
+            } header: {
+                Text("Výchozí zvuk")
+            } footer: {
+                Text("Vybere se zvuková stopa v preferovaném jazyce, když chybí, tak v záložním, a pak podle jazyků zařízení. Změna platí od dalšího spuštění videa.")
+            }
+
+            Section {
+                Toggle("HDR passthrough", isOn: $hdr)
+                NavigationLink {
+                    ChoiceList(title: "Vyrovnávací paměť",
+                               options: MPVCore.bufferOptions.map { ($0, Self.size($0)) },
+                               selection: $bufferMB)
+                } label: {
+                    LabeledContent("Vyrovnávací paměť", value: Self.size(bufferMB))
+                }
+            } header: {
+                Text("Obraz")
+            } footer: {
+                Text((UIScreen.main.potentialEDRHeadroom > 1
+                      ? "HDR10 a HLG se pošlou na displej v plném rozsahu jasu, po vypnutí se převedou do SDR. "
+                      : "Tento displej HDR neumí, HDR video se převede do SDR. ")
+                     + "Vyrovnávací paměť se plní dopředu i během pauzy, třetina zůstává pro skok zpátky a obraz v obraze.")
+            }
+        }
+        .navigationTitle("Přehrávač")
+    }
+
+    private func languageLink(_ title: String, _ binding: Binding<String>, empty: String = "Bez preference") -> some View {
+        NavigationLink {
+            ChoiceList(title: title, options: [("", empty)] + P.languages.map { ($0.code, $0.name) }, selection: binding)
+        } label: {
+            LabeledContent(title, value: P.language(binding.wrappedValue)?.name ?? empty)
+        }
+    }
+
+    private static func size(_ mb: Int) -> String { mb >= 1024 ? "\(mb / 1024) GB" : "\(mb) MB" }
+
+    private static func remaining(_ seconds: Int) -> String { "\(seconds) s před koncem" }
+}
+
+/// Jazyk titulků a jejich překlad.
+struct SubtitleLanguageSettingsView: View {
+    typealias P = PlaybackPreferences
+    @AppStorage(P.subtitleKey) private var subtitle = ""
+    @AppStorage(P.subtitleFallbackKey) private var subtitleFallback = ""
+    @AppStorage(P.translateKey) private var translate = false
+    @AppStorage(P.translateTargetKey) private var translateTarget = ""
+    @AppStorage(P.translateEngineKey) private var translateEngine = P.TranslationEngine.google.rawValue
+    @AppStorage(P.showOriginalKey) private var showOriginal = false
+    @State private var deeplConnected = OnlineTranslator.deeplKey != nil
+    /// Umí překladač v iOS cílový jazyk? (Z angličtiny, nejčastější jazyk titulků.)
+    @State private var appleStatus: LanguageAvailability.Status?
+
+    var body: some View {
+        Form {
+            Section {
                 languageLink("Preferované titulky", $subtitle)
                 languageLink("Záložní titulky", $subtitleFallback).disabled(subtitle.isEmpty)
             } header: {
-                Text("Výchozí zvuk a titulky")
+                Text("Výchozí titulky")
             } footer: {
-                Text("Vybere se zvuková stopa a titulky v preferovaném jazyce, když chybí, tak v záložním, a pak podle jazyků zařízení. Změna platí od dalšího spuštění videa.")
+                Text("Vyberou se titulky v preferovaném jazyce, když chybí, tak v záložním, a pak podle jazyků zařízení. Změna platí od dalšího spuštění videa.")
             }
 
             Section {
@@ -338,6 +389,8 @@ struct PlayerSettingsView: View {
                 } else {
                     languageLink("Přeložit do", $translateTarget, empty: "Vybrat jazyk")
                 }
+                Toggle("Pod překladem ukázat originál", isOn: $showOriginal)
+                    .disabled(!translate)
                 if translate && translateTarget.isEmpty {
                     Text("Není vybraný cílový jazyk.").foregroundStyle(.secondary)
                 }
@@ -347,25 +400,8 @@ struct PlayerSettingsView: View {
                 Text(translationFooter)
             }
 
-            Section {
-                Toggle("HDR passthrough", isOn: $hdr)
-                NavigationLink {
-                    ChoiceList(title: "Vyrovnávací paměť",
-                               options: MPVCore.bufferOptions.map { ($0, Self.size($0)) },
-                               selection: $bufferMB)
-                } label: {
-                    LabeledContent("Vyrovnávací paměť", value: Self.size(bufferMB))
-                }
-            } header: {
-                Text("Obraz")
-            } footer: {
-                Text((UIScreen.main.potentialEDRHeadroom > 1
-                      ? "HDR10 a HLG se pošlou na displej v plném rozsahu jasu, po vypnutí se převedou do SDR. "
-                      : "Tento displej HDR neumí, HDR video se převede do SDR. ")
-                     + "Vyrovnávací paměť se plní dopředu i během pauzy, třetina zůstává pro skok zpátky a obraz v obraze.")
-            }
         }
-        .navigationTitle("Přehrávač")
+        .navigationTitle("Jazyk a překlad titulků")
         .onAppear { deeplConnected = OnlineTranslator.deeplKey != nil }
         .task(id: translateTarget) {
             appleStatus = nil
@@ -376,7 +412,7 @@ struct PlayerSettingsView: View {
     }
 
     private var translationFooter: String {
-        let common = "Titulky se čtou s 8s předstihem a překládají dopředu, takže se rovnou ukazují přeložené. Věta rozdělená do více titulků se přeloží vcelku a pak se zase rozdělí; repliky dialogu, popisy zvuků a jména mluvčích se překládají zvlášť. Jazyk titulků se pozná sám. Funguje u textových titulků (SRT, ASS), ne u obrázkových (PGS). Po spuštění nebo přeskočení chybí prvních pár sekund titulků."
+        let common = "Titulky se čtou s 8s předstihem a překládají dopředu, takže se rovnou ukazují přeložené. Věta rozdělená do více titulků se přeloží vcelku a pak se zase rozdělí; repliky dialogu, popisy zvuků a jména mluvčích se překládají zvlášť. Jazyk titulků se pozná sám. Funguje u textových titulků (SRT, ASS), ne u obrázkových (PGS). Po spuštění nebo přeskočení chybí prvních pár sekund titulků. Pod překladem se může ukazovat menším písmem i originál."
         switch P.TranslationEngine(rawValue: translateEngine) ?? .google {
         case .google:
             return common + "\n\nGoogle nepotřebuje klíč. Spolu s replikou se posílají dvě předchozí jako kontext. Text titulků jde na servery Googlu a jde o neoficiální rozhraní, které může přestat fungovat."
@@ -402,10 +438,6 @@ struct PlayerSettingsView: View {
             LabeledContent(title, value: P.language(binding.wrappedValue)?.name ?? empty)
         }
     }
-
-    private static func size(_ mb: Int) -> String { mb >= 1024 ? "\(mb / 1024) GB" : "\(mb) MB" }
-
-    private static func remaining(_ seconds: Int) -> String { "\(seconds) s před koncem" }
 }
 
 /// Vzhled titulků.
@@ -456,7 +488,7 @@ struct SubtitleSettingsView: View {
                 Text("Vzhled platí pro všechny titulky včetně stylovaných (ASS) i pro přeložené. Změna platí od dalšího spuštění videa.")
             }
             Section {
-                NavigationLink { PlayerSettingsView() } label: {
+                NavigationLink { SubtitleLanguageSettingsView() } label: {
                     Text("Jazyk a překlad titulků")
                 }
             }

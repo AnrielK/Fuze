@@ -36,6 +36,7 @@ struct PlayerView: View {
     /// Co se u titulku rozpoznalo (hlas, mluvčí, oslovený, jména); jen s diagnostikou v Nastavení.
     @State private var speakerInfo: [String: String] = [:]
     private let showsDiagnostics = SpeakerDiagnostics.isEnabled
+    private let showsOriginal = PlaybackPreferences.showOriginal
 
     var body: some View {
         ZStack {
@@ -60,6 +61,9 @@ struct PlayerView: View {
 
             if player.translating, let line = player.currentLine {
                 TranslatedSubtitle(text: translated[line.text] ?? line.text, raised: visible,
+                                   // Originál jen pod hotovým překladem (do té doby se ukazuje sám).
+                                   original: showsOriginal && (translated[line.text].map { $0 != line.text } ?? false)
+                                       ? line.text : nil,
                                    detail: showsDiagnostics ? speakerInfo[line.text] ?? (translated[line.text] == nil
                                        ? "čeká na překlad" : "bez rozpoznání (přeloženo dřív)") : nil)
                     .allowsHitTesting(false)
@@ -529,12 +533,24 @@ enum SpeakerDiagnostics {
 private struct TranslatedSubtitle: View {
     let text: String
     let raised: Bool
+    var original: String? = nil
     var detail: String? = nil
 
     var body: some View {
         let background = PlaybackPreferences.subtitleBackground
         VStack(spacing: 4) {
             subtitle(background: background)
+            if let original {
+                // Originál menším a slabším písmem, ať nepřebíjí překlad.
+                Text(original)
+                    .font(.system(size: 14 * PlaybackPreferences.subtitleSize))
+                    .foregroundStyle(PlaybackPreferences.color(PlaybackPreferences.subtitleColor).opacity(0.75))
+                    .multilineTextAlignment(.center)
+                    .shadow(color: .black, radius: background ? 0 : 2)
+                    .padding(.horizontal, background ? 8 : 0)
+                    .padding(.vertical, background ? 2 : 0)
+                    .background(background ? Color.black.opacity(0.6) : .clear, in: .rect(cornerRadius: 5))
+            }
             if let detail {
                 Text(detail)
                     .font(.caption.monospaced())
