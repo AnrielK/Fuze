@@ -60,7 +60,8 @@ struct PlayerView: View {
 
             if player.translating, let line = player.currentLine {
                 TranslatedSubtitle(text: translated[line.text] ?? line.text, raised: visible,
-                                   detail: showsDiagnostics ? speakerInfo[line.text] ?? "čeká na překlad" : nil)
+                                   detail: showsDiagnostics ? speakerInfo[line.text] ?? (translated[line.text] == nil
+                                       ? "čeká na překlad" : "bez rozpoznání (přeloženo dřív)") : nil)
                     .allowsHitTesting(false)
             }
 
@@ -106,12 +107,17 @@ struct PlayerView: View {
             if player.translating, let target = PlaybackPreferences.translateTarget {
                 let engine = PlaybackPreferences.translateEngine
                 let store = OfflineModelStore.shared
-                // Překlady s kontextem a bez něj se liší, ukládají se zvlášť.
+                // Překlady s kontextem, nápovědou rodu, skloňováním a hlasem se liší, ukládají se zvlášť.
+                let usesVoice = OfflineTranslator.usesGenderHints && VoiceGenderSettings.isEnabled
+                    && VoiceModelStore.isInstalledOnDisk
                 let model = engine == .offline
-                    ? "\(store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")\(OfflineTranslator.usesGenderHints ? "g" : "")\(OfflineTranslator.declinesNames ? "n" : "")" : ""
+                    ? "\(store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")\(OfflineTranslator.usesGenderHints ? "g" : "")\(OfflineTranslator.declinesNames ? "n" : "")\(usesVoice ? "h" : "")" : ""
                 let key = TranslationCache.key(video: context.key + model, engine: engine, target: target)
                 translationKey = key
-                translated.merge(TranslationCache.load(key)) { current, _ in current }
+                // S diagnostikou se nic nenačítá, ať se každá replika rozpozná znovu a je vidět výsledek.
+                if !showsDiagnostics {
+                    translated.merge(TranslationCache.load(key)) { current, _ in current }
+                }
             }
             if player.translating, PlaybackPreferences.translateEngine == .offline, OfflineTranslator.usesGenderHints,
                VoiceGenderSettings.isEnabled, VoiceModelStore.isInstalledOnDisk {
