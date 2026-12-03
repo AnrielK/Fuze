@@ -110,18 +110,33 @@ struct SpeakerTracker {
 
     /// Stejný člověk podle otisků hlasu; nil, když se to z otisků poznat nedá.
     enum Person: Sendable { case same, different }
-    /// Otisky z kratších úseků kolísají: podobnost pod 0,15 = jiný člověk, nad 0,45 = stejný.
-    static let differentBelow: Float = 0.15
-    static let sameAbove: Float = 0.45
+    /// Ve filmu (hudba, vítr, stejný mikrofon) mají i dva různí muži podobnost klidně 0,6. Pod 0,4 je
+    /// to jistě jiný člověk, nad 0,7 stejný, mezi tím rozhodne srovnání s dřívějšími replikami scény.
+    static let differentBelow: Float = 0.4
+    static let sameAbove: Float = 0.7
+    /// O kolik víc se hlas musí podobat dřívější replice než té porovnávané, aby šlo o jiného člověka.
+    static let closerMargin: Float = 0.12
+
+    /// Otisky dřívějších replik scény (bez té předchozí); přehrávač je nastavuje ze sdílené paměti.
+    var earlierPrints: [[Float]] = []
 
     static func similarity(_ a: [Float]?, _ b: [Float]?) -> Float? {
         guard let a, let b, a.count == b.count, !a.isEmpty else { return nil }
         return zip(a, b).reduce(0) { $0 + $1.0 * $1.1 }
     }
 
-    static func person(_ a: [Float]?, _ b: [Float]?) -> Person? {
+    /// Stejný člověk? `earlier`: otisky dřívějších replik scény. Když se hlas víc podobá některé z nich
+    /// než porovnávané replice, mluví tu jiný člověk (rozhovor A–B–A: A se podobá A víc než B).
+    static func person(_ a: [Float]?, _ b: [Float]?, earlier: [[Float]] = []) -> Person? {
         guard let value = similarity(a, b) else { return nil }
         if value < differentBelow { return .different }
+        // Dřívější replika, které se hlas podobá zřetelně víc než porovnávané, a která sama je zřetelně
+        // jiná než porovnávaná (jinak by šlo o tři repliky téhož člověka s kolísavým otiskem).
+        let otherSpeaker = earlier.contains { print in
+            guard let close = similarity(a, print), let toB = similarity(b, print) else { return false }
+            return close >= 0.6 && close >= value + closerMargin && toB <= close - closerMargin
+        }
+        if otherSpeaker { return .different }
         if value > sameAbove { return .same }
         return nil
     }
@@ -192,7 +207,7 @@ struct SpeakerTracker {
         addresseeSource = addressee != nil ? .vocative : nil
         if addressee == nil, isReply, vocative.names.isEmpty, let previous, let previousSpeaker = previous.speaker {
             if let speaker, speaker == previousSpeaker, speakerCertain, previous.speakerCertain,
-               Self.person(voicePrint, previous.voicePrint) == .different {
+               Self.person(voicePrint, previous.voicePrint, earlier: earlierPrints) == .different {
                 // Dva lidé stejného rodu (podle otisku hlasu): odpovídá se tomu, kdo mluvil předtím.
                 addressee = previousSpeaker
                 addresseeCertain = true
@@ -208,12 +223,13 @@ struct SpeakerTracker {
             addresseeSource = addressee != nil ? .reply : nil
         }
         if addressee == nil, vocative.names.isEmpty, speakerCertain, let speaker, let next,
-           next != speaker || Self.person(voicePrint, nextPrint) == .different {
+           next != speaker || Self.person(nextPrint, voicePrint, earlier: earlierPrints) == .different {
             // Hned odpovídá jiný hlas (jiného rodu, nebo podle otisku jiný člověk): k němu replika mířila.
             addressee = next
             addresseeCertain = true
             addresseeSource = .next
         }
+        if let earlier = previous?.voicePrint { earlierPrints = Array((earlierPrints + [earlier]).suffix(6)) }
         previous = Previous(end: last.end, speaker: speaker, addressee: addressee,
                             addresseeName: vocative.names.count == 1 ? vocative.names.first : nil,
                             speakerCertain: speakerCertain, addresseeCertain: addresseeCertain,
@@ -311,5 +327,17 @@ final class SpeakerMemory: @unchecked Sendable {
 
     func record(endingAt end: Double) -> SpeakerTracker.Previous? {
         lock.withLock { records[Self.key(end)] }
+    }
+
+    /// Otisky hlasu nejvýš šesti replik scény před `end` (do 60 s), bez repliky končící `except`.
+    func earlierPrints(before end: Double, except: Double?) -> [[Float]] {
+        lock.withLock {
+            records.values
+                .filter { $0.end < end - 0.05 && $0.end > end - 60 && $0.voicePrint != nil
+                    && except.map { Self.key($0) } != Self.key($0.end) }
+                .sorted { $0.end < $1.end }
+                .suffix(6)
+                .compactMap(\.voicePrint)
+        }
     }
 }

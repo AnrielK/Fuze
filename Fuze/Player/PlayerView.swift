@@ -239,6 +239,7 @@ struct PlayerView: View {
             await waitForCache(group)
             let heard = await voice?.analyze(from: group[0].start, to: group[group.count - 1].end)
             let next = await nextVoice(after: group, in: player.subtitleLines)
+            speakers.earlierPrints = speakerMemory.earlierPrints(before: group[0].start, except: nil)
             speakers.previous = await previousRecord(before: group, in: player.subtitleLines)
             let hint = speakers.hint(for: group, voice: heard?.recognized, voicePrint: heard?.voicePrint,
                                      next: next?.recognized, nextPrint: next?.voicePrint)
@@ -293,6 +294,7 @@ struct PlayerView: View {
             await waitForCache(group)
             let heard = await voice?.analyze(from: group[0].start, to: group[group.count - 1].end)
             let next = await nextVoice(after: group, in: cues)
+            speakers.earlierPrints = speakerMemory.earlierPrints(before: group[0].start, except: nil)
             speakers.previous = await previousRecord(before: group, in: cues)
             let hint = speakers.hint(for: group, voice: heard?.recognized, voicePrint: heard?.voicePrint,
                                      next: next?.recognized, nextPrint: next?.voicePrint)

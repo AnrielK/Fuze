@@ -362,6 +362,21 @@ let question = asks.hint(for: [SubtitleCue(text: "Would you let Troy burn?", sta
                          voicePrint: voicePrint(0), next: .male, nextPrint: voicePrint(1.6))
 check([question.addressee], [.male], "odpoví jiný muž = oslovený muž")
 check(asks.speakerSource, .voice, "zdroj mluvčího u otisku")
+// Film: dva muži mají podobnost i 0,6; rozhodne srovnání s dřívější replikou téhož muže.
+func unit(_ v: [Float]) -> [Float] { let l = v.reduce(0) { $0 + $1 * $1 }.squareRoot(); return v.map { $0 / l } }
+let hectorPrint = unit([1, 0, 1.2]), parisPrint = unit([0, 1, 1.2])
+check(SpeakerTracker.person(hectorPrint, parisPrint) == nil, true, "0,6 samo nic neurčí")
+check(SpeakerTracker.person(unit([1, 0.1, 1.2]), parisPrint, earlier: [hectorPrint]) == .different, true,
+      "hlas se víc podobá dřívější replice jiného muže")
+check(SpeakerTracker.person([0.8, 0.6, 0], [0.74, 0.08, 0.6676], earlier: [[1, 0, 0]]) == .different, false,
+      "tři repliky téhož muže nejsou jiný člověk")
+var boat = SpeakerTracker(cast: troy)
+_ = boat.hint(for: [SubtitleCue(text: "You roam from town to town.", start: 0, end: 2)], voice: .male, voicePrint: hectorPrint)
+_ = boat.hint(for: [SubtitleCue(text: "You think you know something about love.", start: 2.5, end: 4)], voice: .male,
+              voicePrint: parisPrint)
+let spat = boat.hint(for: [SubtitleCue(text: "You spat on him!", start: 4.5, end: 6)], voice: .male,
+                     voicePrint: unit([1, 0.1, 1.2]))
+check([spat.addressee], [.male], "loď: Hektor odpovídá Parisovi")
 let memory = SpeakerMemory()
 var injected = SpeakerTracker(cast: troy)
 injected.previous = SpeakerTracker.Previous(end: 2, speaker: .female, addressee: nil, addresseeName: nil,
