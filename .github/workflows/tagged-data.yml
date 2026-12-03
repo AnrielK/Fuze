@@ -1,0 +1,42 @@
+name: Tagged training data
+
+# Data pro dotrénování OPUS-MT na značky rodu a oslovení: páry titulků OpenSubtitles (OPUS, en–cs)
+# s automatickými značkami z české strany. Výsledek (data, statistiky, ukázky) je artefakt běhu.
+on:
+  # Při změně skriptu kontrola a malý vzorek (300 tisíc párů).
+  push:
+    paths:
+      - scripts/prepare_tagged_data.py
+      - .github/workflows/tagged-data.yml
+  workflow_dispatch:
+    inputs:
+      max_pairs:
+        description: Kolik párů zpracovat (0 = všechny, asi 60 milionů)
+        default: "5000000"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Selftest
+        run: python scripts/prepare_tagged_data.py --selftest
+      - name: Download OpenSubtitles en–cs
+        run: |
+          curl -L --fail --retry 3 -o cs-en.txt.zip \
+            https://object.pouta.csc.fi/OPUS-OpenSubtitles/v2018/moses/cs-en.txt.zip
+          ls -la cs-en.txt.zip
+      - name: Tag
+        run: |
+          python scripts/prepare_tagged_data.py --zip cs-en.txt.zip \
+            --max-pairs "${{ inputs.max_pairs || '300000' }}" --out out-data
+          ls -la out-data
+          cat out-data/stats.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tagged-data
+          path: out-data
+          retention-days: 30
