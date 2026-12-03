@@ -98,6 +98,13 @@ struct SpeakerTracker {
     }
     private var previous: Previous?
 
+    /// Odkud je poslední odhad (diagnostika v přehrávači).
+    enum Source: String, Sendable {
+        case label = "popisek", voice = "hlas", reply = "odpověď", vocative = "oslovení"
+    }
+    private(set) var speakerSource: Source?
+    private(set) var addresseeSource: Source?
+
     /// Rychlá odpověď: do takové pauzy se další replika bere jako reakce na předchozí.
     static let replyGap = 2.5
 
@@ -109,28 +116,42 @@ struct SpeakerTracker {
 
     /// Nápověda pro skupinu titulků (jedna věta); zároveň si ji zapamatuje pro další repliku.
     mutating func hint(for group: [SubtitleCue], voice: Gender? = nil) -> GenderHint {
-        guard let first = group.first, let last = group.last else { return GenderHint() }
+        guard let first = group.first, let last = group.last else {
+            speakerSource = nil
+            addresseeSource = nil
+            return GenderHint()
+        }
         let text = SubtitleText.flatten(SubtitleText.normalize(group.map(\.text).joined(separator: "\n")))
         // Dialog dvou mluvčích v jednom titulku: kdo je kdo, se neví.
         let lines = SubtitleText.normalize(first.text).split(whereSeparator: \.isNewline)
         if group.count == 1, lines.dropFirst().contains(where: { SubtitleText.isDialogLine(String($0)) }) {
             previous = nil
+            speakerSource = nil
+            addresseeSource = nil
             return GenderHint()
         }
         let isReply = previous.map { first.start - $0.end <= Self.replyGap && first.start >= $0.end - 1 } ?? false
         let vocative = vocatives(in: text)
 
         // Popisek je jistý, hlas skoro jistý, odpověď na oslovení jen odhad.
-        var speaker = label(in: text) ?? voice
+        var speaker = label(in: text)
+        speakerSource = speaker != nil ? .label : nil
+        if speaker == nil, let voice {
+            speaker = voice
+            speakerSource = .voice
+        }
         if speaker == nil, isReply, let previous, previous.addressee != nil,
            previous.addresseeName.map({ !vocative.names.contains($0) }) ?? true {
             // Na oslovení odpovídá oslovený.
             speaker = previous.addressee
+            speakerSource = .reply
         }
         var addressee = vocative.gender
+        addresseeSource = addressee != nil ? .vocative : nil
         if addressee == nil, isReply, vocative.names.isEmpty, let previous, previous.speaker != nil {
             // Rozhovor dvou: odpovídá se tomu, kdo mluvil předtím.
             addressee = previous.speaker
+            addresseeSource = .reply
         }
         previous = Previous(end: last.end, speaker: speaker, addressee: addressee,
                             addresseeName: vocative.names.count == 1 ? vocative.names.first : nil)

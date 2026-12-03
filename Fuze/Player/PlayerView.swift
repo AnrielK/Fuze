@@ -33,6 +33,9 @@ struct PlayerView: View {
     @State private var cast = CastGenders()
     /// Rozpoznání hlasu (muž, nebo žena) v úsecích titulků, je-li zapnuté.
     @State private var voice: VoiceAnalyzer?
+    /// Co se u titulku rozpoznalo (hlas, mluvčí, oslovený, jména); jen s diagnostikou v Nastavení.
+    @State private var speakerInfo: [String: String] = [:]
+    private let showsDiagnostics = SpeakerDiagnostics.isEnabled
 
     var body: some View {
         ZStack {
@@ -56,7 +59,8 @@ struct PlayerView: View {
             }
 
             if player.translating, let line = player.currentLine {
-                TranslatedSubtitle(text: translated[line.text] ?? line.text, raised: visible)
+                TranslatedSubtitle(text: translated[line.text] ?? line.text, raised: visible,
+                                   detail: showsDiagnostics ? speakerInfo[line.text] ?? "čeká na překlad" : nil)
                     .allowsHitTesting(false)
             }
 
@@ -218,8 +222,9 @@ struct PlayerView: View {
             let context = history
             var newScene = history.isEmpty
             speakers.cast = cast
-            let heard = await voice?.gender(from: group[0].start, to: group[group.count - 1].end)
-            let hint = speakers.hint(for: group, voice: heard)
+            let heard = await voice?.analyze(from: group[0].start, to: group[group.count - 1].end)
+            let hint = speakers.hint(for: group, voice: heard?.recognized)
+            describe(group, heard: heard, hint: hint, speakers: speakers)
             let results = await SubtitleGrouping.translate(group) { text in
                 defer { newScene = false }
                 return try await translate(text, context, newScene, hint)
@@ -266,8 +271,9 @@ struct PlayerView: View {
             }
             var newScene = group[0].start - lastEnd > 20 || group[0].start < lastEnd - 1
             if newScene { speakers.reset() }
-            let heard = await voice?.gender(from: group[0].start, to: group[group.count - 1].end)
-            let hint = speakers.hint(for: group, voice: heard)
+            let heard = await voice?.analyze(from: group[0].start, to: group[group.count - 1].end)
+            let hint = speakers.hint(for: group, voice: heard?.recognized)
+            describe(group, heard: heard, hint: hint, speakers: speakers)
             let results = await SubtitleGrouping.translate(group) { text in
                 defer { newScene = false }
                 return try await OfflineTranslator.shared.translate(text, to: target, scene: "file",
@@ -284,6 +290,28 @@ struct PlayerView: View {
         }
         if !Task.isCancelled { pretranslation = nil }
         if let translationKey { TranslationCache.save(translationKey, translated) }
+    }
+
+    /// Diagnostika pod titulkem: co se rozpoznalo a odkud.
+    private func describe(_ group: [SubtitleCue], heard: VoiceAnalyzer.Result?, hint: GenderHint, speakers: SpeakerTracker) {
+        guard showsDiagnostics else { return }
+        func name(_ gender: Gender) -> String { gender == .female ? "žena" : "muž" }
+        var parts: [String] = []
+        if let heard { parts.append(heard.summary) } else if PlaybackPreferences.translateEngine == .offline {
+            parts.append(VoiceGenderSettings.isEnabled ? "hlas: model nestažen" : "hlas: vypnuto")
+        }
+        if let speaker = hint.speaker {
+            parts.append("mluví \(name(speaker)) (\(speakers.speakerSource?.rawValue ?? "?"))")
+        }
+        if let addressee = hint.addressee {
+            parts.append("k: \(name(addressee)) (\(speakers.addresseeSource?.rawValue ?? "?"))")
+        }
+        let names = NameDeclension.substitute(SubtitleText.flatten(group.map(\.text).joined(separator: " ")),
+                                              names: OfflineTranslator.declinesNames ? cast.givenNames : [:])
+        if !names.isEmpty { parts.append(names.summary) }
+        if cast.isEmpty, PlaybackPreferences.translateEngine == .offline { parts.append("postavy z TMDB: ne") }
+        let info = parts.isEmpty ? "nic nerozpoznáno" : parts.joined(separator: " · ")
+        for cue in group { speakerInfo[cue.text] = info }
     }
 
     /// Postavy a rod herců z TMDB; bez klíče TMDB zůstanou jen oslovení („sir“, „my lady“) a popisky.
@@ -475,12 +503,36 @@ private struct TrackMenus: View {
 }
 
 /// Přeložené titulky kreslené aplikací (vlastní titulky mpv jsou při překladu schované).
+enum SpeakerDiagnostics {
+    static let key = "speakerDiagnostics"
+    static var isEnabled: Bool { UserDefaults.standard.bool(forKey: key) }
+}
+
 private struct TranslatedSubtitle: View {
     let text: String
     let raised: Bool
+    var detail: String? = nil
 
     var body: some View {
         let background = PlaybackPreferences.subtitleBackground
+        VStack(spacing: 4) {
+            subtitle(background: background)
+            if let detail {
+                Text(detail)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.yellow)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(.black.opacity(0.7), in: .rect(cornerRadius: 4))
+            }
+        }
+        .padding(.horizontal, 40)
+        .padding(.bottom, raised ? 90 : 24 + CGFloat(100 - PlaybackPreferences.subtitlePosition) * 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .animation(.easeOut(duration: 0.2), value: raised)
+    }
+
+    private func subtitle(background: Bool) -> some View {
         Text(text)
             .font(.system(size: 20 * PlaybackPreferences.subtitleSize,
                           weight: PlaybackPreferences.subtitleBold ? .semibold : .regular))
@@ -491,9 +543,5 @@ private struct TranslatedSubtitle: View {
             .padding(.horizontal, background ? 10 : 0)
             .padding(.vertical, background ? 4 : 0)
             .background(background ? Color.black.opacity(0.6) : .clear, in: .rect(cornerRadius: 6))
-            .padding(.horizontal, 40)
-            .padding(.bottom, raised ? 90 : 24 + CGFloat(100 - PlaybackPreferences.subtitlePosition) * 4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .animation(.easeOut(duration: 0.2), value: raised)
     }
 }

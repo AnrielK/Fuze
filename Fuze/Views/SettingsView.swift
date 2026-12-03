@@ -778,6 +778,7 @@ private struct OfflineModelRow: View {
     @AppStorage(OfflineTranslator.genderKey) private var usesGenderHints = true
     @AppStorage(VoiceGenderSettings.key) private var voiceGender = false
     @AppStorage(OfflineTranslator.namesKey) private var declinesNames = true
+    @AppStorage(SpeakerDiagnostics.key) private var diagnostics = false
     @State private var voiceStore = VoiceModelStore.shared
 
     var body: some View {
@@ -815,6 +816,7 @@ private struct OfflineModelRow: View {
                         .onChange(of: voiceGender) {
                             if voiceGender, !voiceStore.isInstalled { Task { await voiceStore.download() } }
                         }
+                    Toggle("Ukazovat rozpoznání pod titulkem", isOn: $diagnostics)
                     if voiceGender {
                         if voiceStore.progress != nil {
                             LabeledContent("Stahuji model hlasu") { ProgressView() }

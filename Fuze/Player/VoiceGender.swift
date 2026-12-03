@@ -124,18 +124,48 @@ final class VoiceAnalyzer: @unchecked Sendable {
         reader = AudioSnippetReader(url: url, headers: headers)
     }
 
+    /// Výsledek rozpoznání jednoho úseku (i proč se nepovedlo; ukazuje ho diagnostika).
+    struct Result: Sendable {
+        enum Status: Sendable { case tooShort, noAudio, silence, noSpeech, uncertain, recognized }
+        var status: Status
+        var gender: Gender? = nil
+        var confidence: Double? = nil
+
+        /// Rod, jen když je rozpoznání dost jisté.
+        var recognized: Gender? { status == .recognized ? gender : nil }
+
+        var summary: String {
+            let name = gender == .female ? "žena" : "muž"
+            let percent = confidence.map { " \(Int(($0 * 100).rounded())) %" } ?? ""
+            switch status {
+            case .tooShort: return "hlas: krátký úsek"
+            case .noAudio: return "hlas: zvuk nedostupný"
+            case .silence: return "hlas: ticho"
+            case .noSpeech: return "hlas: není řeč"
+            case .uncertain: return "hlas: nejisté (\(name)\(percent))"
+            case .recognized: return "hlas: \(name)\(percent)"
+            }
+        }
+    }
+
     /// Rod mluvčího v úseku titulku (čas videa v sekundách).
     func gender(from start: Double, to end: Double) async -> Gender? {
+        await analyze(from: start, to: end).recognized
+    }
+
+    func analyze(from start: Double, to end: Double) async -> Result {
         let from = max(0, start)
         let to = min(end, from + 8)
-        guard to - from >= 0.6, let samples = await reader.samples(from: from, to: to) else { return nil }
+        guard to - from >= 0.6 else { return Result(status: .tooShort) }
+        guard let samples = await reader.samples(from: from, to: to) else { return Result(status: .noAudio) }
         // Ticho nebo skoro ticho: nic k rozpoznání.
         let energy = samples.reduce(0) { $0 + $1 * $1 } / Float(max(samples.count, 1))
+        guard energy > 1e-5 else { return Result(status: .silence) }
         // Hudbu a hluk by model hlasu s jistotou označil za muže; nejdřív se ověří, že jde o řeč.
-        guard energy > 1e-5, SpeechDetector.isSpeech(samples),
-              let result = await VoiceClassifier.shared.classify(samples),
-              result.confidence >= Self.minimumConfidence else { return nil }
-        return result.gender
+        guard SpeechDetector.isSpeech(samples) else { return Result(status: .noSpeech) }
+        guard let result = await VoiceClassifier.shared.classify(samples) else { return Result(status: .noAudio) }
+        return Result(status: result.confidence >= Self.minimumConfidence ? .recognized : .uncertain,
+                      gender: result.gender, confidence: result.confidence)
     }
 }
 

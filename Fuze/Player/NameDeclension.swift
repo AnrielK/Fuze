@@ -204,6 +204,8 @@ enum NameDeclension {
         let text: String
         fileprivate let replacements: [(placeholder: String, name: String, gender: Gender)]
         var isEmpty: Bool { replacements.isEmpty }
+        /// „Paris → Boris“ pro diagnostiku.
+        var summary: String { replacements.map { "\($0.name) → \($0.placeholder)" }.joined(separator: ", ") }
     }
 
     /// Nahradí jména postav v anglické replice zástupnými jmény (každé jméno jiným).
