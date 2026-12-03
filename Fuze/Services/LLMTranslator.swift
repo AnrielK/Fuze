@@ -30,11 +30,18 @@ actor LLMTranslator {
     enum LLMError: LocalizedError {
         case noKey(String), http(Int, String), badReply
 
+        /// Chyba na straně služby (přetížení, limit), ne špatný klíč.
+        var isTemporary: Bool {
+            if case .http(let status, _) = self { return [429, 500, 502, 503, 504].contains(status) }
+            return false
+        }
+
         var errorDescription: String? {
             switch self {
             case .noKey(let name): "Chybí API klíč pro \(name)."
             case .http(401, _), .http(403, _): "Neplatný API klíč nebo model není dostupný."
             case .http(429, _): "Vyčerpaný limit požadavků, zkus to později."
+            case .http(503, _): "Model je teď přetížený (chyba 503), zkus to za chvíli nebo jiný model."
             case .http(let status, let message): "Chyba \(status): \(message)"
             case .badReply: "Model vrátil odpověď v nečekaném tvaru."
             }
@@ -176,9 +183,21 @@ actor LLMTranslator {
 
     /// Ověří klíč a model krátkým překladem.
     static func check(provider: Provider, key: String, model: String) async throws -> String {
-        let reply = try await send(system: LLMPrompt.system(target: "cs"),
-                                   user: LLMPrompt.user(lines: ["Hello, how are you?"], previous: [], characters: []),
-                                   provider: provider, model: model, key: key)
+        var attempt = 0
+        var reply = ""
+        while true {
+            attempt += 1
+            do {
+                reply = try await send(system: LLMPrompt.system(target: "cs"),
+                                       user: LLMPrompt.user(lines: ["Hello, how are you?"], previous: [], characters: []),
+                                       provider: provider, model: model, key: key)
+                break
+            } catch LLMError.http(let status, let message) where [500, 502, 503, 504].contains(status) {
+                // Přetížený model bývá jen chvilku.
+                guard attempt < 3 else { throw LLMError.http(status, message) }
+                try await Task.sleep(for: .seconds(2 * attempt))
+            }
+        }
         guard let line = LLMPrompt.parse(reply, count: 1)?.first else { throw LLMError.badReply }
         return line
     }

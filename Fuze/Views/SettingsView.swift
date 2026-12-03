@@ -1095,6 +1095,7 @@ struct LLMSettingsView: View {
     @State private var loading = false
     @State private var message: String?
     @State private var sample: String?
+    @State private var temporaryFailure = false
 
     var body: some View {
         Form {
@@ -1132,7 +1133,7 @@ struct LLMSettingsView: View {
                 Text("Model")
             } footer: {
                 Text(provider == .gemini
-                     ? "Prázdné = \(provider.defaultModel) (vždy aktuální Flash). Bezplatný limit platí pro modely Flash a Flash-Lite; přesná čísla ukazuje Google AI Studio v Rate limit."
+                     ? "Prázdné = \(provider.defaultModel) (vždy aktuální Flash). Když je přetížený, zkus gemini-flash-lite-latest. Bezplatný limit platí pro modely Flash a Flash-Lite; přesná čísla ukazuje Google AI Studio v Rate limit."
                      : "Prázdné = \(provider.defaultModel). Použije se jakýkoli model z účtu OpenAI, API se platí podle spotřeby.")
             }
             Section {
@@ -1148,7 +1149,8 @@ struct LLMSettingsView: View {
 
     private func save() async {
         let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard await test(key: key) else { return }
+        // Přetížený model nebo limit neznamená špatný klíč: uloží se i tak.
+        guard await test(key: key) || temporaryFailure else { return }
         guard Keychain.write(Data(key.utf8), for: provider.keychainKey) else {
             message = "Klíč funguje, ale nepodařilo se ho uložit do Keychainu."
             return
@@ -1164,10 +1166,13 @@ struct LLMSettingsView: View {
         do {
             sample = try await LLMTranslator.check(provider: provider, key: key, model: provider.model)
             message = nil
+            temporaryFailure = false
             return true
         } catch {
             sample = nil
-            message = error.localizedDescription
+            temporaryFailure = (error as? LLMTranslator.LLMError)?.isTemporary == true
+            message = error.localizedDescription + (temporaryFailure && !connected
+                ? " Klíč se uloží, ověří se při překladu." : "")
             return false
         }
     }
