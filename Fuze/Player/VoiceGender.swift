@@ -10,6 +10,8 @@ import SoundAnalysis
 
 /// Rozpoznání, jestli titulek říká muž, nebo žena: zvuk úseku titulku z mezipaměti mpv
 /// (FFmpeg, 16 kHz mono) a model JaesungHuh/voice-gender-classifier (ECAPA-TDNN, MIT) v Core ML.
+/// Model od verze 2 vrací i otisk hlasu (TaoRuijie/ECAPA-TDNN, MIT): podle něj se pozná, jestli dvě
+/// repliky říká stejný člověk, i když jsou oba stejného rodu.
 enum VoiceGenderSettings {
     static let key = "offlineVoiceGender"
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: key) }
@@ -21,7 +23,7 @@ enum VoiceGenderSettings {
 @Observable
 final class VoiceModelStore {
     static let shared = VoiceModelStore()
-    static let url = URL(string: "https://github.com/AnrielK/Fuze/releases/download/voice-gender-v1/model.tar")!
+    static let url = URL(string: "https://github.com/AnrielK/Fuze/releases/download/voice-gender-v2/model.tar")!
 
     nonisolated static var directory: URL {
         OfflineModelStore.modelsDirectory.appending(path: "voice-gender", directoryHint: .isDirectory)
@@ -29,7 +31,15 @@ final class VoiceModelStore {
     nonisolated static var modelURL: URL { directory.appending(path: "VoiceGender.mlmodelc") }
     nonisolated static var isInstalledOnDisk: Bool { FileManager.default.fileExists(atPath: modelURL.path) }
 
+    /// Stažený model umí otisk hlasu (verze 2); starší jen rod.
+    nonisolated static var hasVoicePrint: Bool {
+        guard let data = try? Data(contentsOf: modelURL.appending(path: "metadata.json")),
+              let text = String(data: data, encoding: .utf8) else { return false }
+        return text.contains("\"embedding\"")
+    }
+
     private(set) var isInstalled = VoiceModelStore.isInstalledOnDisk
+    private(set) var isOutdated = VoiceModelStore.isInstalledOnDisk && !VoiceModelStore.hasVoicePrint
     private(set) var progress: Double? = nil
     var error: String? = nil
 
@@ -68,6 +78,7 @@ final class VoiceModelStore {
             }.value
             await VoiceClassifier.shared.unload()
             isInstalled = Self.isInstalledOnDisk
+            isOutdated = isInstalled && !Self.hasVoicePrint
         } catch {
             self.error = error.localizedDescription
         }
@@ -77,6 +88,7 @@ final class VoiceModelStore {
         await VoiceClassifier.shared.unload()
         try? FileManager.default.removeItem(at: Self.directory)
         isInstalled = false
+        isOutdated = false
     }
 }
 
@@ -88,8 +100,9 @@ actor VoiceClassifier {
 
     func unload() { model = nil }
 
-    /// Rod a jistota (0,5–1) pro vzorky 16 kHz mono; nil, když model chybí nebo je úsek moc krátký.
-    func classify(_ samples: [Float]) async -> (gender: Gender, confidence: Double)? {
+    /// Rod a jistota (0,5–1) pro vzorky 16 kHz mono a otisk hlasu (192 čísel, jednotková délka; jen
+    /// model verze 2 a úsek aspoň 1 s); nil, když model chybí nebo je úsek moc krátký.
+    func classify(_ samples: [Float]) async -> (gender: Gender, confidence: Double, voicePrint: [Float]?)? {
         guard samples.count >= 8_000 else {
             lastError = "úsek kratší než 0,5 s"
             return nil
@@ -118,7 +131,13 @@ actor VoiceClassifier {
             lastError = nil
             let male = MultiArray.value(probabilities, [0, 0])
             let female = MultiArray.value(probabilities, [0, 1])
-            return female > male ? (.female, female) : (.male, male)
+            var voicePrint: [Float]?
+            if clip.count >= 16_000, let embedding = output.featureValue(for: "embedding")?.multiArrayValue {
+                let values = (0..<embedding.count).map { Float(MultiArray.value(embedding, [0, $0])) }
+                let length = values.reduce(0) { $0 + $1 * $1 }.squareRoot()
+                if length > 0 { voicePrint = values.map { $0 / length } }
+            }
+            return female > male ? (.female, female, voicePrint) : (.male, male, voicePrint)
         } catch {
             lastError = "model: \(error.localizedDescription)"
             return nil
@@ -145,6 +164,8 @@ final class VoiceAnalyzer: @unchecked Sendable {
         var status: Status
         var gender: Gender? = nil
         var confidence: Double? = nil
+        /// Otisk hlasu (jen u jistého rozpoznání).
+        var voicePrint: [Float]? = nil
 
         /// Rod, jen když je rozpoznání dost jisté.
         var recognized: Gender? {
@@ -204,8 +225,9 @@ final class VoiceAnalyzer: @unchecked Sendable {
             return Result(status: .modelError(await VoiceClassifier.shared.lastError ?? "neznámá chyba"))
         }
         let needed = short ? 0.92 : Self.minimumConfidence
-        return Result(status: result.confidence >= needed ? .recognized : .uncertain,
-                      gender: result.gender, confidence: result.confidence)
+        let recognized = result.confidence >= needed
+        return Result(status: recognized ? .recognized : .uncertain, gender: result.gender,
+                      confidence: result.confidence, voicePrint: recognized ? result.voicePrint : nil)
     }
 }
 

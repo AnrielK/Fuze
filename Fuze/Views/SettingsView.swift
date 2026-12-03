@@ -872,7 +872,12 @@ private struct OfflineModelRow: View {
                         if voiceStore.progress != nil {
                             LabeledContent("Stahuji model hlasu") { ProgressView() }
                         } else if !voiceStore.isInstalled {
-                            Button("Stáhnout model hlasu (asi 31 MB)", systemImage: "arrow.down.circle") {
+                            Button("Stáhnout model hlasu (asi 60 MB)", systemImage: "arrow.down.circle") {
+                                Task { await voiceStore.download() }
+                            }
+                        } else if voiceStore.isOutdated {
+                            Button("Aktualizovat model hlasu (rozliší i dva muže nebo dvě ženy)",
+                                   systemImage: "arrow.triangle.2.circlepath") {
                                 Task { await voiceStore.download() }
                             }
                         }

@@ -33,6 +33,9 @@ struct PlayerView: View {
     @State private var cast = CastGenders()
     /// Rozpoznání hlasu (muž, nebo žena) v úsecích titulků, je-li zapnuté.
     @State private var voice: VoiceAnalyzer?
+    /// Co se zjistilo o replikách (mluvčí, oslovený, otisk hlasu), sdílené živým překladem a předpřekladem,
+    /// které se u sousedních replik střídají.
+    @State private var speakerMemory = SpeakerMemory()
     /// Co se u titulku rozpoznalo (hlas, mluvčí, oslovený, jména); jen s diagnostikou v Nastavení.
     @State private var speakerInfo: [String: String] = [:]
     private let showsDiagnostics = SpeakerDiagnostics.isEnabled
@@ -236,8 +239,11 @@ struct PlayerView: View {
             await waitForCache(group)
             let heard = await voice?.analyze(from: group[0].start, to: group[group.count - 1].end)
             let next = await nextVoice(after: group, in: player.subtitleLines)
-            let hint = speakers.hint(for: group, voice: heard?.recognized, next: next)
-            describe(group, heard: heard, hint: hint, speakers: speakers)
+            speakers.previous = await previousRecord(before: group, in: player.subtitleLines)
+            let hint = speakers.hint(for: group, voice: heard?.recognized, voicePrint: heard?.voicePrint,
+                                     next: next?.recognized, nextPrint: next?.voicePrint)
+            if let record = speakers.previous { speakerMemory.store(record) }
+            describe(group, heard: heard, next: next, hint: hint, speakers: speakers)
             let results = await SubtitleGrouping.translate(group) { text in
                 defer { newScene = false }
                 return try await translate(text, context, newScene, hint)
@@ -287,8 +293,11 @@ struct PlayerView: View {
             await waitForCache(group)
             let heard = await voice?.analyze(from: group[0].start, to: group[group.count - 1].end)
             let next = await nextVoice(after: group, in: cues)
-            let hint = speakers.hint(for: group, voice: heard?.recognized, next: next)
-            describe(group, heard: heard, hint: hint, speakers: speakers)
+            speakers.previous = await previousRecord(before: group, in: cues)
+            let hint = speakers.hint(for: group, voice: heard?.recognized, voicePrint: heard?.voicePrint,
+                                     next: next?.recognized, nextPrint: next?.voicePrint)
+            if let record = speakers.previous { speakerMemory.store(record) }
+            describe(group, heard: heard, next: next, hint: hint, speakers: speakers)
             let results = await SubtitleGrouping.translate(group) { text in
                 defer { newScene = false }
                 return try await OfflineTranslator.shared.translate(text, to: target, scene: "file",
@@ -317,15 +326,38 @@ struct PlayerView: View {
     }
 
     /// Hlas repliky, která hned následuje (do 4 s): kdo odpovídá, bývá oslovený.
-    private func nextVoice(after group: [SubtitleCue], in lines: [SubtitleCue]) async -> Gender? {
+    private func nextVoice(after group: [SubtitleCue], in lines: [SubtitleCue]) async -> VoiceAnalyzer.Result? {
         guard let voice, let end = group.last?.end,
               let next = lines.filter({ $0.start >= end - 0.1 && $0.start - end <= 4 && !group.contains($0) })
                 .min(by: { $0.start < $1.start }) else { return nil }
-        return await voice.analyze(from: next.start, to: next.end).recognized
+        // Následující replika ještě nemusí být v mezipaměti; chvíli se na ni počká.
+        var result = await voice.analyze(from: next.start, to: next.end)
+        for _ in 0..<4 {
+            guard case .noAudio = result.status, !Task.isCancelled else { break }
+            try? await Task.sleep(for: .milliseconds(500))
+            result = await voice.analyze(from: next.start, to: next.end)
+        }
+        return result
+    }
+
+    /// Předchozí replika, na kterou se navazuje: co se o ní zjistilo, když už se překládala (třeba
+    /// druhou smyčkou), jinak aspoň její hlas.
+    private func previousRecord(before group: [SubtitleCue], in lines: [SubtitleCue]) async -> SpeakerTracker.Previous? {
+        guard let first = group.first,
+              let previous = lines.filter({ $0.start < first.start && $0.end <= first.start + 1 && !group.contains($0) })
+                .max(by: { $0.end < $1.end }),
+              first.start - previous.end <= SpeakerTracker.voicedReplyGap else { return nil }
+        if let known = speakerMemory.record(endingAt: previous.end) { return known }
+        guard let voice else { return nil }
+        let heard = await voice.analyze(from: previous.start, to: previous.end)
+        guard let gender = heard.recognized else { return nil }
+        return SpeakerTracker.Previous(end: previous.end, speaker: gender, addressee: nil, addresseeName: nil,
+                                       speakerCertain: true, addresseeCertain: false, voicePrint: heard.voicePrint)
     }
 
     /// Diagnostika pod titulkem: co se rozpoznalo a odkud.
-    private func describe(_ group: [SubtitleCue], heard: VoiceAnalyzer.Result?, hint: GenderHint, speakers: SpeakerTracker) {
+    private func describe(_ group: [SubtitleCue], heard: VoiceAnalyzer.Result?, next: VoiceAnalyzer.Result?,
+                          hint: GenderHint, speakers: SpeakerTracker) {
         guard showsDiagnostics else { return }
         func name(_ gender: Gender) -> String { gender == .female ? "žena" : "muž" }
         var parts: [String] = []
@@ -337,6 +369,14 @@ struct PlayerView: View {
         }
         if let addressee = hint.addressee {
             parts.append("k: \(name(addressee)) (\(speakers.addresseeSource?.rawValue ?? "?"))")
+        }
+        // Podobnost otisku hlasu s předchozí a následující replikou (1 = stejný hlas).
+        let similarity = [("předtím", speakers.similarities.previous), ("další", speakers.similarities.next)]
+            .compactMap { label, value in value.map { "\(label) \(String(format: "%.2f", $0))" } }
+        if !similarity.isEmpty { parts.append("shoda hlasu: " + similarity.joined(separator: ", ")) }
+        // Proč se nepoužil hlas následující repliky (kdo odpoví).
+        if let next, next.recognized == nil, hint.addressee == nil {
+            parts.append("další " + next.summary)
         }
         let names = NameDeclension.substitute(SubtitleText.flatten(group.map(\.text).joined(separator: " ")),
                                               names: OfflineTranslator.declinesNames ? cast.givenNames : [:])

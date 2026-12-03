@@ -335,5 +335,48 @@ let first = opening.hint(for: [SubtitleCue(text: "You shouldn't be here.", start
 check([first.addressee], [.male], "oslovený podle toho, kdo hned odpoví")
 check(first.addresseeCertain, true, "odpovídající hlas je jistý")
 
+// Otisk hlasu: dva muži v rozhovoru.
+func voicePrint(_ angle: Float) -> [Float] { [cos(angle), sin(angle), 0] }
+var men = SpeakerTracker(cast: troy)
+_ = men.hint(for: [SubtitleCue(text: "You think you know something about love.", start: 0, end: 2)],
+             voice: .male, voicePrint: voicePrint(0))
+let hector = men.hint(for: [SubtitleCue(text: "You spat on him when you brought her on this ship!", start: 2.5, end: 5)],
+                      voice: .male, voicePrint: voicePrint(1.5))
+check([hector.addressee], [.male], "jiný muž odpovídá muži")
+check(hector.addresseeCertain, true, "podle otisku jisté")
+let hectorAgain = men.hint(for: [SubtitleCue(text: "You'd let Troy burn for this woman?", start: 5.5, end: 7)],
+                           voice: .male, voicePrint: voicePrint(1.4))
+check([hectorAgain.addressee], [.male], "týž muž dál oslovuje muže")
+var monologue = SpeakerTracker(cast: troy)
+_ = monologue.hint(for: [SubtitleCue(text: "I came for you.", start: 0, end: 2)], voice: .male, voicePrint: voicePrint(0))
+let same = monologue.hint(for: [SubtitleCue(text: "Were you afraid?", start: 2.5, end: 4)], voice: .male,
+                          voicePrint: voicePrint(0.2))
+check(same.addressee, nil, "týž muž, oslovený neznámý")
+var uncertain = SpeakerTracker(cast: troy)
+_ = uncertain.hint(for: [SubtitleCue(text: "I came for you.", start: 0, end: 2)], voice: .male, voicePrint: voicePrint(0))
+let unsure = uncertain.hint(for: [SubtitleCue(text: "Were you afraid?", start: 2.5, end: 4)], voice: .male,
+                            voicePrint: voicePrint(1.0))
+check(unsure.addressee, nil, "nejistá shoda hlasu nic neurčí")
+var asks = SpeakerTracker(cast: troy)
+let question = asks.hint(for: [SubtitleCue(text: "Would you let Troy burn?", start: 0, end: 2)], voice: .male,
+                         voicePrint: voicePrint(0), next: .male, nextPrint: voicePrint(1.6))
+check([question.addressee], [.male], "odpoví jiný muž = oslovený muž")
+check(asks.speakerSource, .voice, "zdroj mluvčího u otisku")
+let memory = SpeakerMemory()
+var injected = SpeakerTracker(cast: troy)
+injected.previous = SpeakerTracker.Previous(end: 2, speaker: .female, addressee: nil, addresseeName: nil,
+                                            speakerCertain: true, addresseeCertain: false)
+let paris2 = injected.hint(for: [SubtitleCue(text: "That's what you said last night.", start: 3, end: 5)], voice: .male)
+check([paris2.addressee], [.female], "předchozí replika z jiné smyčky")
+if let record = injected.previous { memory.store(record) }
+check(memory.record(endingAt: 5.0)?.speaker, .male, "paměť replik podle konce")
+check(GenderAgreement.apply("A co o lásce ke své zemi? Nechala bys Troye shořet pro tuto ženu?", speaker: .male,
+                            addressee: .male), "A co o lásce ke své zemi? Nechal bys Troye shořet pro tuto ženu?",
+      "oslovený muž: nechal bys")
+check(GenderAgreement.apply("Plivla jsi na něj, když jsi ji přivedla na tuto loď!", speaker: .male, addressee: .male),
+      "Plivl jsi na něj, když jsi ji přivedl na tuto loď!", "oslovený muž ve dvou úsecích")
+check(GenderAgreement.apply("Než jsi přišel do Sparty, byl jsem duch.", speaker: .female, addressee: .male),
+      "Než jsi přišel do Sparty, byla jsem duch.", "obě osoby v jedné větě")
+
 print(failures == 0 ? "✓ všech \(passed) testů prošlo" : "✗ \(failures) selhalo, \(passed) prošlo")
 exit(failures == 0 ? 0 : 1)
