@@ -48,6 +48,8 @@ final class MPVPlayer {
             guard let core else { return "přehrávač neběží" }
             return core.dumpCache(from: start, to: end, path: path)
         }
+
+        func cacheEnd() -> Double? { core?.cacheEnd() }
     }
     @ObservationIgnored private var isStopped = false
     @ObservationIgnored private var pending: (url: URL, headers: [String: String], start: Double)?

@@ -11,6 +11,9 @@ on:
           - Helsinki-NLP/opus-mt-en-cs
           - Helsinki-NLP/opus-mt-tc-big-en-ces_slk
         default: Helsinki-NLP/opus-mt-en-cs
+      custom_model:
+        description: Jiný model z Hugging Face (přebije výběr výše), např. dotrénovaný uživatel/opus-mt-tc-big-en-ces-slk-tagged
+        default: ""
       tag:
         description: Značka vydání (prázdné = podle modelu a přesnosti, jak ji hledá aplikace)
         default: ""
@@ -42,7 +45,8 @@ jobs:
         run: pip install "torch==2.5.0" "transformers==4.46.3" "coremltools==8.3.0" "scikit-learn==1.5.1" sentencepiece sacremoses "numpy<2"
       - name: Convert
         env:
-          OPUS_MODEL: ${{ inputs.model }}
+          OPUS_MODEL: ${{ inputs.custom_model || inputs.model }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           OPUS_PRECISION: ${{ inputs.precision }}
           OPUS_BEAM: ${{ inputs.beam }}
         run: python scripts/convert_opus_mt.py
@@ -61,13 +65,14 @@ jobs:
         if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
-          MODEL: ${{ inputs.model }}
+          MODEL: ${{ inputs.custom_model || inputs.model }}
           PRECISION: ${{ inputs.precision }}
           TAG: ${{ inputs.tag }}
         run: |
           if [ -z "$TAG" ]; then
             # Stejné značky jako OfflineModelStore.Variant.url(version: 3).
             case "$MODEL" in
+              *tagged*) TAG="opus-mt-tc-big-en-ces-slk-tagged-v3" ;;
               *tc-big*) TAG="opus-mt-tc-big-en-ces-slk-v3" ;;
               *) TAG="opus-mt-en-cs-v3" ;;
             esac

@@ -191,6 +191,7 @@ let sp = SentencePiece(scores: ["▁Hello": -1, "▁he": -2, "llo": -2, "▁": -
                        vocab: ["▁Hello": 10, "▁he": 11, "llo": 12, "▁": 13, ",": 14, "▁world": 15, "H": 16],
                        pad: 0, eos: 1, unk: 2)
 check(sp.encode("Hello, world", prefix: 99, maxLength: 64), [99, 10, 14, 15, 1], "Viterbi + značka jazyka + EOS")
+check(sp.encode("Hello, world", prefix: 99, extra: [7, 8], maxLength: 64), [99, 7, 8, 10, 14, 15, 1], "značky rodu za značkou jazyka")
 check(sp.encode("Hello   world", maxLength: 64), [10, 15, 1], "víc mezer")
 check(sp.encode("Hello Ž", maxLength: 64), [10, 13, 2, 1], "neznámý znak = unk")
 check(sp.encode("Hello world Hello world", maxLength: 4), [10, 15, 10, 1], "oříznutí na délku")
@@ -362,14 +363,86 @@ let question = asks.hint(for: [SubtitleCue(text: "Would you let Troy burn?", sta
                          voicePrint: voicePrint(0), next: .male, nextPrint: voicePrint(1.6))
 check([question.addressee], [.male], "odpoví jiný muž = oslovený muž")
 check(asks.speakerSource, .voice, "zdroj mluvčího u otisku")
+// Film: dva muži mají podobnost i 0,6; rozhodne srovnání s dřívější replikou téhož muže.
+func unit(_ v: [Float]) -> [Float] { let l = v.reduce(0) { $0 + $1 * $1 }.squareRoot(); return v.map { $0 / l } }
+let hectorPrint = unit([1, 0, 1.2]), parisPrint = unit([0, 1, 1.2])
+check(SpeakerTracker.person(hectorPrint, parisPrint) == nil, true, "0,6 samo nic neurčí")
+check(SpeakerTracker.person(unit([1, 0.1, 1.2]), parisPrint, earlier: [hectorPrint]) == .different, true,
+      "hlas se víc podobá dřívější replice jiného muže")
+check(SpeakerTracker.person([0.8, 0.6, 0], [0.74, 0.08, 0.6676], earlier: [[1, 0, 0]]) == .different, false,
+      "tři repliky téhož muže nejsou jiný člověk")
+var boat = SpeakerTracker(cast: troy)
+_ = boat.hint(for: [SubtitleCue(text: "You roam from town to town.", start: 0, end: 2)], voice: .male, voicePrint: hectorPrint)
+_ = boat.hint(for: [SubtitleCue(text: "You think you know something about love.", start: 2.5, end: 4)], voice: .male,
+              voicePrint: parisPrint)
+let spat = boat.hint(for: [SubtitleCue(text: "You spat on him!", start: 4.5, end: 6)], voice: .male,
+                     voicePrint: unit([1, 0.1, 1.2]))
+check([spat.addressee], [.male], "loď: Hektor odpovídá Parisovi")
+check(SubtitleText.leaksContext("... Ona... připravte mou loď.", source: "Get my ship ready."), true,
+      "zbytek předchozí repliky")
+check(SubtitleText.leaksContext("...a pak odešel.", source: "...and then he left."), false, "výpustka i v originálu")
+check(SubtitleText.leaksContext("Připravte mou loď.", source: "Get my ship ready."), false, "bez výpustky")
+check(Formality.choose(["Chápete to?", "Chápeš to?"], scores: [-1.0, -1.5], scene: -3, margin: 0.6,
+                       verbs: true), "Chápeš to?",
+      "raději tykat")
+check(Formality.choose(["Chápete to?", "Chápeš to?"], scores: [-1.0, -1.5], scene: -3), "Chápete to?",
+      "podle scény jen o málo horší varianta")
+check(SubtitleText.trimLeakedStart("... Ona... připravte mou loď.", source: "Get my ship ready."),
+      "Připravte mou loď.", "zbytek předchozí repliky se ořízne")
+check(SubtitleText.trimLeakedStart("…a pak odešel.", source: "…and then he left."), "…a pak odešel.", "výpustka v originálu zůstane")
+let glossary = Glossary(entries: [GlossaryEntry(find: "šla jsem, jedla", replace: "chodila jsem, jedla"),
+                                  GlossaryEntry(find: "Troye", replace: "Tróju"),
+                                  GlossaryEntry(find: "  ", replace: "nic")])
+check(glossary.apply("Šla jsem, jedla a plavala."), "Chodila jsem, jedla a plavala.", "náhrada s velkým písmenem")
+check(glossary.apply("Pak šla jsem,\njedla"), "Pak chodila jsem, jedla", "náhrada přes zalomení řádku")
+check(glossary.apply("Nechal bys Troye shořet?"), "Nechal bys Tróju shořet?", "náhrada slova")
+check(glossary.apply("Troyeville"), "Troyeville", "jen celá slova")
+check(glossary.entries.count, 3, "prázdná náhrada se nepoužije, ale zůstane v seznamu")
+// Jazykový model: zadání a čtení odpovědi.
+let userJSON = LLMPrompt.user(lines: ["Do you love me, brother?", "- Yes.\n- No."],
+                              previous: [("Drop sail!", "Spusťte plachtu!")],
+                              characters: [("Helen", .female), ("Paris", .male)])
+check(userJSON.contains("\"gender\":\"female\""), true, "postavy v zadání")
+check(userJSON.contains("Spusťte plachtu!"), true, "předchozí překlad v zadání")
+check(LLMPrompt.parse("{\"lines\": [\"Miluješ mě, bratře?\", \"- Ano.\\n- Ne.\"]}", count: 2) ?? [],
+      ["Miluješ mě, bratře?", "- Ano.\n- Ne."], "odpověď JSON")
+check(LLMPrompt.parse("```json\n[\"Ano.\"]\n```", count: 1) ?? [], ["Ano."], "odpověď v bloku kódu")
+check(LLMPrompt.parse("{\"lines\": [\"Ano.\"]}", count: 2) == nil, true, "nesedí počet řádků")
+check(LLMPrompt.parse("{\"lines\": [{\"id\": 1, \"text\": \"Ano.\"}]}", count: 1) ?? [], ["Ano."], "řádky jako objekty")
+check(LLMPrompt.system(target: "cs").contains("Czech"), true, "cílový jazyk v zadání")
+check(SubtitleText.packetText("0,0,Default,,0,0,0,,{\\i1}Do you love me,\\Nbrother?{\\i0}", ass: true),
+      "Do you love me,\nbrother?", "text paketu ASS")
+check(SubtitleText.packetText("<i>Drop sail!</i>", ass: false), "Drop sail!", "text paketu SRT")
+check(SubtitleText.looseKey("- Yes.\n- No!"), SubtitleText.looseKey("-Yes. -No"), "volné porovnání")
+// Kdy se rod projeví v češtině (značky pro dotrénovaný model).
+for (text, speaker, addressee) in [
+    ("I walked, and I ate, and I swam in the sea.", true, false),
+    ("I've made many mistakes this week.", true, false),
+    ("I'm so tired.", true, false),
+    ("I need help.", false, false),
+    ("I'm going home.", false, false),
+    ("Do you want me to go?", false, false),
+    ("And you understand that Menelaus is a very powerful man.", false, false),
+    ("What you're saying is true. I've wronged you.", true, false),
+    ("You shouldn't be here.", false, true),
+    ("That's what you said last night.", false, true),
+    ("Would you let Troy burn for this woman?", false, true),
+    ("You're beautiful.", false, true),
+    ("Did you see it, sir?", false, true),
+    ("I'd love to.", true, false),
+] {
+    check(GenderCue.speaker(text), speaker, "rod mluvčího: \(text)")
+    check(GenderCue.addressee(text), addressee, "rod osloveného: \(text)")
+}
 let memory = SpeakerMemory()
 var injected = SpeakerTracker(cast: troy)
 injected.previous = SpeakerTracker.Previous(end: 2, speaker: .female, addressee: nil, addresseeName: nil,
                                             speakerCertain: true, addresseeCertain: false)
 let paris2 = injected.hint(for: [SubtitleCue(text: "That's what you said last night.", start: 3, end: 5)], voice: .male)
 check([paris2.addressee], [.female], "předchozí replika z jiné smyčky")
-if let record = injected.previous { memory.store(record) }
-check(memory.record(endingAt: 5.0)?.speaker, .male, "paměť replik podle konce")
+if let record = injected.previous { memory.store(record, text: "That's what you said last night.") }
+check(memory.record(text: "That's what you said\nlast night.", near: 5.4)?.speaker, .male, "paměť replik podle textu")
+check(memory.record(text: "That's what you said last night.", near: 20)?.speaker, nil, "jiná replika se stejným textem")
 check(GenderAgreement.apply("A co o lásce ke své zemi? Nechala bys Troye shořet pro tuto ženu?", speaker: .male,
                             addressee: .male), "A co o lásce ke své zemi? Nechal bys Troye shořet pro tuto ženu?",
       "oslovený muž: nechal bys")

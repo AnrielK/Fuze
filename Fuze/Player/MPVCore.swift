@@ -9,6 +9,14 @@ struct Track: Identifiable, Hashable {
     let selected: Bool
     /// Cesta k souboru u externích titulků (přidaných přes `sub-add`); vložené stopy ji nemají.
     var externalFile: String? = nil
+    /// Kodek stopy (u titulků subrip/ass = text, hdmv_pgs_subtitle = obrázky).
+    var codec: String? = nil
+
+    /// Textové titulky (dají se číst a překládat), ne obrázkové.
+    var isTextSubtitle: Bool {
+        guard type == "sub", let codec else { return false }
+        return ["subrip", "srt", "ass", "ssa", "webvtt", "text", "mov_text"].contains(codec.lowercased())
+    }
 }
 
 enum PlayerEvent {
@@ -161,6 +169,15 @@ final class MPVCore {
         }
     }
 
+    /// Kam až (čas videa) sahá načtená vyrovnávací paměť. Volá se z pozadí.
+    func cacheEnd() -> Double? {
+        lifetime.lock.withLock {
+            guard let mpv = lifetime.mpv, let value = mpv_get_property_string(mpv, "demuxer-cache-time") else { return nil }
+            defer { mpv_free(value) }
+            return Double(String(cString: value))
+        }
+    }
+
     func set(_ name: String, _ value: String) {
         command(["set", name, value])
     }
@@ -275,7 +292,8 @@ final class MPVCore {
                          label: parts.isEmpty ? "Stopa \(id)" : parts.joined(separator: " · "),
                          selected: string(mpv, prefix + "selected") == "yes",
                          externalFile: string(mpv, prefix + "external") == "yes"
-                            ? string(mpv, prefix + "external-filename") : nil)
+                            ? string(mpv, prefix + "external-filename") : nil,
+                         codec: string(mpv, prefix + "codec"))
         }
     }
 }

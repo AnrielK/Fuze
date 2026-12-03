@@ -38,6 +38,27 @@ enum SubtitleText {
 
     static func hasLetters(_ text: String) -> Bool { text.contains(where: \.isLetter) }
 
+    /// Text paketu titulků z videa bez formátování: u ASS za osmou čárkou (ReadOrder, Layer, Style,
+    /// Name, okraje, Effect), bez {\značek}; u SRT bez HTML značek.
+    static func packetText(_ packet: String, ass: Bool) -> String {
+        var text = packet
+        if ass {
+            let fields = text.split(separator: ",", maxSplits: 8, omittingEmptySubsequences: false)
+            if fields.count == 9 { text = String(fields[8]) }
+            text = text.replacingOccurrences(of: #"\{[^}]*\}"#, with: "", options: .regularExpression)
+            text = text.replacingOccurrences(of: "\\N", with: "\n").replacingOccurrences(of: "\\n", with: "\n")
+                .replacingOccurrences(of: "\\h", with: " ")
+        }
+        text = text.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Volné porovnání textu titulku (jen písmena a číslice, malými): titulky z mezipaměti
+    /// a z přehrávače se můžou lišit formátováním.
+    static func looseKey(_ text: String) -> String {
+        String(text.lowercased().filter { $0.isLetter || $0.isNumber })
+    }
+
     /// Řádek celý velkými písmeny (titulky pro neslyšící, křik).
     static func isAllCaps(_ text: String) -> Bool {
         let letters = text.filter(\.isLetter)
@@ -82,6 +103,40 @@ enum SubtitleText {
             if run >= 4 { return true }
         }
         return false
+    }
+
+    /// Překlad s kontextem začíná zbytkem předchozí repliky („Get my ship ready.“ → „… Ona… připravte
+    /// mou loď.“): výpustka na začátku, i když ji originál nemá.
+    static func leaksContext(_ translation: String, source: String) -> Bool {
+        func startsWithEllipsis(_ text: String) -> Bool {
+            let trimmed = text.trimmingCharacters(in: .whitespaces).drop { "-–—\"„“".contains($0) }
+                .trimmingCharacters(in: .whitespaces)
+            return trimmed.hasPrefix("...") || trimmed.hasPrefix("…")
+        }
+        return startsWithEllipsis(translation) && !startsWithEllipsis(source)
+    }
+
+    /// Pojistka, když všechny varianty překladu začínají zbytkem předchozí repliky: „… Ona… připravte
+    /// mou loď.“ → „Připravte mou loď.“ (výpustka a krátký úsek do další výpustky pryč).
+    static func trimLeakedStart(_ translation: String, source: String) -> String {
+        guard leaksContext(translation, source: source) else { return translation }
+        var rest = Substring(translation.trimmingCharacters(in: .whitespaces))
+        func dropEllipsis() {
+            rest = rest.drop { ".… ".contains($0) }
+        }
+        dropEllipsis()
+        // Krátký úsek (nejvýš tři slova) ukončený další výpustkou je taky zbytek.
+        if let range = rest.range(of: #"^[^.…?!]{1,30}?(\.\.\.|…)"#, options: .regularExpression),
+           rest[range].split(separator: " ").count <= 3, rest[range.upperBound...].contains(where: \.isLetter) {
+            rest = rest[range.upperBound...]
+            dropEllipsis()
+        }
+        guard rest.contains(where: \.isLetter) else { return translation }
+        var text = String(rest)
+        if source.first(where: \.isLetter)?.isUppercase == true, let first = text.first {
+            text = first.uppercased() + text.dropFirst()
+        }
+        return text
     }
 
     /// „Yes.“ → „Ano, ano.“: model jednoslovnou repliku rád zdvojí. Zdvojené slovo se zkrátí,
@@ -324,7 +379,7 @@ enum SubtitleGrouping {
         if group.count > 1 {
             let sources = group.map { SubtitleText.plan($0.text).sources.joined(separator: " ") }
             guard let result = try? await translate(sources.joined(separator: " ")) else { return nil }
-            return split(result, like: sources)
+            return zip(split(result, like: sources), sources).map { SubtitleText.trimLeakedStart($0, source: $1) }
         }
         let plan = SubtitleText.plan(group[0].text)
         // Nic k překladu (♪, jen čísla): titulek zůstane, jak je.
@@ -332,7 +387,7 @@ enum SubtitleGrouping {
         var parts: [String] = []
         for source in plan.sources {
             guard let part = try? await translate(source) else { return nil }
-            parts.append(part)
+            parts.append(SubtitleText.trimLeakedStart(part, source: source))
         }
         return [plan.assemble(parts)]
     }

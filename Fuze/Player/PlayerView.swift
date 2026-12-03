@@ -27,6 +27,10 @@ struct PlayerView: View {
     @State private var translationKey: String?
     /// Texty titulků ze souboru, který se překládá celý dopředu (offline model).
     @State private var pretranslationKeys: Set<String> = []
+    /// Titulky vložené ve videu přečtené z mezipaměti dopředu a jejich překlady podle volného klíče.
+    @State private var lookaheadCues: [SubtitleCue] = []
+    @State private var lookaheadKeys: Set<String> = []
+    @State private var looseTranslated: [String: String] = [:]
     @State private var pretranslation: (done: Int, total: Int)?
     @State private var reportedTranslationError = false
     /// Postavy a jejich rod z TMDB (nápověda rodu pro offline překlad).
@@ -40,6 +44,8 @@ struct PlayerView: View {
     @State private var speakerInfo: [String: String] = [:]
     private let showsDiagnostics = SpeakerDiagnostics.isEnabled
     private let showsOriginal = PlaybackPreferences.showOriginal
+    /// Vlastní náhrady v překladu (Nastavení); použijí se při zobrazení, uložený překlad se nemění.
+    private let glossary = Glossary.load()
 
     var body: some View {
         ZStack {
@@ -63,7 +69,7 @@ struct PlayerView: View {
             }
 
             if player.translating, let line = player.currentLine {
-                TranslatedSubtitle(text: translated[line.text] ?? line.text, raised: visible,
+                TranslatedSubtitle(text: translated[line.text].map { glossary.apply($0) } ?? line.text, raised: visible,
                                    // Originál jen pod hotovým překladem (do té doby se ukazuje sám).
                                    original: showsOriginal && (translated[line.text].map { $0 != line.text } ?? false)
                                        ? line.text : nil,
@@ -97,6 +103,21 @@ struct PlayerView: View {
                   let target = PlaybackPreferences.translateTarget else { return }
             let engine = PlaybackPreferences.translateEngine
             if engine == .offline { await OfflineTranslator.shared.prewarm() }
+            if let provider = engine.llm {
+                await LLMTranslator.shared.reset()
+                // Jazykový model: po celých titulcích, s dalšími nepřeloženými v jedné dávce.
+                await translateLoop(wholeCues: true) { text, context, _, _ in
+                    do {
+                        return try await LLMTranslator.shared.translate(text, upcoming: upcomingLines(), provider: provider,
+                                                                        target: target, characters: cast.characters)
+                    } catch {
+                        // Přetížený model nebo limit: replika se přeloží Googlem, ať nezůstane v originále.
+                        reportTranslationFailure(error)
+                        return try await OnlineTranslator.translate(text, to: target, engine: .google, context: context)
+                    }
+                }
+                return
+            }
             await translateLoop { text, context, newScene, hint in
                 if engine == .offline {
                     return try await OfflineTranslator.shared.translate(text, to: target, scene: "live",
@@ -109,6 +130,8 @@ struct PlayerView: View {
         // Offline model přeloží celý soubor externích titulků dopředu, od aktuální pozice.
         // Znovu se spustí, až se načtou postavy z TMDB (nápověda rodu).
         .task(id: "\(pretranslationSource ?? "")|\(cast.isEmpty)") { await pretranslate() }
+        // Vložené titulky (MKV) z mezipaměti přehrávače na minuty dopředu.
+        .task(id: "\(lookaheadTrack ?? -1)|\(cast.isEmpty)") { await readAhead() }
         .task { await loadCast() }
         .task {
             if player.translating, let target = PlaybackPreferences.translateTarget {
@@ -117,8 +140,9 @@ struct PlayerView: View {
                 // Překlady s kontextem, nápovědou rodu, skloňováním a hlasem se liší, ukládají se zvlášť.
                 let usesVoice = OfflineTranslator.usesGenderHints && VoiceGenderSettings.isEnabled
                     && VoiceModelStore.isInstalledOnDisk
+                let formality = [-1: "t", 1: "v"][OfflineTranslator.formalityPreference] ?? ""
                 let model = engine == .offline
-                    ? "\(store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")\(OfflineTranslator.usesGenderHints ? "g" : "")\(OfflineTranslator.declinesNames ? "n" : "")\(usesVoice ? "h" : "")" : ""
+                    ? "\(store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")\(OfflineTranslator.usesGenderHints ? "g" : "")\(OfflineTranslator.declinesNames ? "n" : "")\(usesVoice ? "h" : "")\(formality)" : ""
                 let key = TranslationCache.key(video: context.key + model, engine: engine, target: target)
                 translationKey = key
                 // S diagnostikou se nic nenačítá, ať se každá replika rozpozná znovu a je vidět výsledek.
@@ -214,15 +238,30 @@ struct PlayerView: View {
     /// a překlad se pak rozdělí zpátky na jednotlivé titulky; repliky dialogu, popisy zvuků
     /// a jména mluvčích se překládají zvlášť (`SubtitleText.plan`).
     /// Předchozí repliky se posílají jako kontext (DeepL, Google), aby překlad držel rod a tykání/vykání.
-    private func translateLoop(_ translate: (String, [String], Bool, GenderHint) async throws -> String) async {
+    /// Další ještě nepřeložené titulky, které přehrávač už zná (čtou se s předstihem).
+    private func upcomingLines() -> [String] {
+        let now = player.time
+        return player.subtitleLines.filter { $0.start >= now - 1 && translated[$0.text] == nil }
+            .sorted { $0.start < $1.start }.prefix(40).map(\.text)
+    }
+
+    /// - `wholeCues`: každý titulek zvlášť a celý (jazykový model si věty a dialogy pohlídá sám).
+    private func translateLoop(wholeCues: Bool = false,
+                               _ translate: (String, [String], Bool, GenderHint) async throws -> String) async {
         var history: [String] = []
         var lastEnd = -Double.infinity
         var speakers = SpeakerTracker()
         while !Task.isCancelled {
             let now = player.time
+            // Překlad titulku přečteného z mezipaměti s jiným formátováním.
+            if !looseTranslated.isEmpty {
+                for line in player.subtitleLines where translated[line.text] == nil {
+                    if let known = looseTranslated[SubtitleText.looseKey(line.text)] { translated[line.text] = known }
+                }
+            }
             // Řádky ze souboru překládá předpřeklad; tady jen ty, které by jinak nestihl.
             guard let group = SubtitleGrouping.nextGroup(player.subtitleLines, time: now, isDone: { text in
-                translated[text] != nil || pretranslationKeys.contains(text)
+                translated[text] != nil || (pretranslationKeys.contains(text) || lookaheadKeys.contains(text))
                     && (player.subtitleLines.first { $0.text == text }?.start ?? 0) - now > 3
             }) else {
                 try? await Task.sleep(for: .milliseconds(60))
@@ -239,14 +278,28 @@ struct PlayerView: View {
             await waitForCache(group)
             let heard = await voice?.analyze(from: group[0].start, to: group[group.count - 1].end)
             let next = await nextVoice(after: group, in: player.subtitleLines)
+            speakers.earlierPrints = speakerMemory.earlierPrints(before: group[0].start)
             speakers.previous = await previousRecord(before: group, in: player.subtitleLines)
+            let before = speakers.previous
             let hint = speakers.hint(for: group, voice: heard?.recognized, voicePrint: heard?.voicePrint,
                                      next: next?.recognized, nextPrint: next?.voicePrint)
-            if let record = speakers.previous { speakerMemory.store(record) }
-            describe(group, heard: heard, next: next, hint: hint, speakers: speakers)
-            let results = await SubtitleGrouping.translate(group) { text in
-                defer { newScene = false }
-                return try await translate(text, context, newScene, hint)
+            if let record = speakers.previous, let last = group.last { speakerMemory.store(record, text: last.text) }
+            describe(group, heard: heard, next: next, before: before, hint: hint, speakers: speakers)
+            var results: [String]?
+            if wholeCues {
+                results = []
+                for cue in group {
+                    guard let part = try? await translate(cue.text, context, newScene, hint) else {
+                        results = nil
+                        break
+                    }
+                    results?.append(part)
+                }
+            } else {
+                results = await SubtitleGrouping.translate(group) { text in
+                    defer { newScene = false }
+                    return try await translate(text, context, newScene, hint)
+                }
             }
             history = Array((history + group.map { SubtitleText.flatten($0.text) }).suffix(3))
             lastEnd = group.last?.end ?? lastEnd
@@ -260,7 +313,8 @@ struct PlayerView: View {
 
     /// Soubor vybraných externích titulků, pokud se má překládat celý dopředu.
     private var pretranslationSource: String? {
-        guard player.translating, PlaybackPreferences.translateEngine == .offline else { return nil }
+        let engine = PlaybackPreferences.translateEngine
+        guard player.translating, engine == .offline || engine.llm != nil else { return nil }
         return player.tracks.first { $0.type == "sub" && $0.selected }?.externalFile
     }
 
@@ -275,11 +329,23 @@ struct PlayerView: View {
         guard !cues.isEmpty else { return }
         pretranslationKeys = Set(cues.map(\.text))
         let total = Set(cues.map(\.text)).count
+        if let provider = PlaybackPreferences.translateEngine.llm {
+            await pretranslateWithModel(cues, provider: provider, target: target, total: total)
+            return
+        }
+        await pretranslateOffline(cues, target: target, total: total)
+    }
+
+    /// Offline model po skupinách replik (s nápovědou rodu a hlasem), od aktuální pozice.
+    /// - `showsProgress`: ukazovat průběh (u titulků čtených z mezipaměti ne, ty přibývají).
+    private func pretranslateOffline(_ cues: [SubtitleCue], target: String, total: Int,
+                                     showsProgress: Bool = true) async {
+        let keys = Set(cues.map(\.text))
         await OfflineTranslator.shared.prewarm()
         var lastEnd = -Double.infinity
         var speakers = SpeakerTracker(cast: cast)
         while !Task.isCancelled {
-            pretranslation = (pretranslationKeys.filter { translated[$0] != nil }.count, total)
+            if showsProgress { pretranslation = (keys.filter { translated[$0] != nil }.count, total) }
             guard let group = SubtitleGrouping.nextGroup(cues, time: player.time, isDone: { translated[$0] != nil },
                                                          complete: true, from: player.time - 1) else { break }
             // S rozpoznáním hlasu jen tak daleko dopředu, kam sahá mezipaměť přehrávače
@@ -293,11 +359,13 @@ struct PlayerView: View {
             await waitForCache(group)
             let heard = await voice?.analyze(from: group[0].start, to: group[group.count - 1].end)
             let next = await nextVoice(after: group, in: cues)
+            speakers.earlierPrints = speakerMemory.earlierPrints(before: group[0].start)
             speakers.previous = await previousRecord(before: group, in: cues)
+            let before = speakers.previous
             let hint = speakers.hint(for: group, voice: heard?.recognized, voicePrint: heard?.voicePrint,
                                      next: next?.recognized, nextPrint: next?.voicePrint)
-            if let record = speakers.previous { speakerMemory.store(record) }
-            describe(group, heard: heard, next: next, hint: hint, speakers: speakers)
+            if let record = speakers.previous, let last = group.last { speakerMemory.store(record, text: last.text) }
+            describe(group, heard: heard, next: next, before: before, hint: hint, speakers: speakers)
             let results = await SubtitleGrouping.translate(group) { text in
                 defer { newScene = false }
                 return try await OfflineTranslator.shared.translate(text, to: target, scene: "file",
@@ -312,8 +380,103 @@ struct PlayerView: View {
                 translated[cue.text] = part
             }
         }
-        if !Task.isCancelled { pretranslation = nil }
+        if !Task.isCancelled, showsProgress { pretranslation = nil }
         if let translationKey { TranslationCache.save(translationKey, translated) }
+    }
+
+    /// Celý soubor titulků jazykovým modelem po dávkách: od aktuální pozice do konce, pak začátek.
+    private func pretranslateWithModel(_ cues: [SubtitleCue], provider: LLMTranslator.Provider, target: String,
+                                       total: Int, showsProgress: Bool = true) async {
+        let ordered = cues.sorted { $0.start < $1.start }
+        let keys = Set(cues.map(\.text))
+        while !Task.isCancelled {
+            if showsProgress { pretranslation = (keys.filter { translated[$0] != nil }.count, total) }
+            let now = player.time - 1
+            let ahead = ordered.filter { $0.start >= now && translated[$0.text] == nil }
+            let behind = ordered.filter { $0.start < now && translated[$0.text] == nil }
+            var seen = Set<String>()
+            let batch = (ahead + behind).map(\.text).filter { seen.insert($0).inserted }
+                .prefix(LLMTranslator.batchSize)
+            guard !batch.isEmpty else { break }
+            do {
+                let results = try await LLMTranslator.shared.translate(batch: Array(batch), provider: provider,
+                                                                       target: target, characters: cast.characters)
+                for (text, result) in zip(batch, results) where translated[text] == nil {
+                    translated[text] = result
+                }
+            } catch {
+                reportTranslationFailure(error)
+                // Dočasná chyba (přetížení, limit): počká a zkusí znovu, blízké repliky zatím přeloží Google.
+                guard (error as? LLMTranslator.LLMError)?.isTemporary == true else { break }
+                try? await Task.sleep(for: .seconds(30))
+                continue
+            }
+            if let translationKey { TranslationCache.save(translationKey, translated) }
+        }
+        if !Task.isCancelled, showsProgress { pretranslation = nil }
+    }
+
+    // MARK: Titulky vložené ve videu dopředu z mezipaměti
+
+    /// Vybraná vložená textová stopa titulků, která se čte z mezipaměti přehrávače dopředu.
+    private var lookaheadTrack: Int? {
+        guard player.translating, PlaybackPreferences.translateEngine != .onDevice,
+              let track = player.tracks.first(where: { $0.type == "sub" && $0.selected }),
+              track.externalFile == nil, track.isTextSubtitle else { return nil }
+        return track.id
+    }
+
+    /// Čte titulky z načtené mezipaměti (minuty dopředu) po minutových úsecích a překládá je
+    /// dřív, než je přehrávač ukáže. Po přeskoku začne od nového místa.
+    private func readAhead() async {
+        lookaheadCues = []
+        lookaheadKeys = []
+        guard lookaheadTrack != nil, let target = PlaybackPreferences.translateTarget else { return }
+        let cache = player.cacheAccess
+        let reader = SubtitleCacheReader { start, end, path in cache.dump(from: start, to: end, path: path) }
+        var until = player.time
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(4))
+            let now = player.time
+            if until < now - 5 || until > now + 1800 { until = now }
+            guard let cacheEnd = cache.cacheEnd(), cacheEnd - until >= 15 else { continue }
+            let end = min(cacheEnd - 0.5, until + 60)
+            guard let cues = await reader.cues(from: max(until - 1, 0), to: end), !Task.isCancelled else { continue }
+            until = end
+            var added = false
+            for cue in cues where cue.end > now - 1
+                && !lookaheadCues.contains(where: { $0.text == cue.text && abs($0.start - cue.start) < 1 }) {
+                lookaheadCues.append(cue)
+                lookaheadKeys.insert(cue.text)
+                added = true
+            }
+            lookaheadCues.removeAll { $0.end < now - 120 }
+            lookaheadCues.sort { $0.start < $1.start }
+            if added { await translateAhead(target: target) }
+        }
+    }
+
+    private func translateAhead(target: String) async {
+        let engine = PlaybackPreferences.translateEngine
+        let cues = lookaheadCues
+        let total = Set(cues.map(\.text)).count
+        if let provider = engine.llm {
+            await pretranslateWithModel(cues, provider: provider, target: target, total: total, showsProgress: false)
+        } else if engine == .offline {
+            await pretranslateOffline(cues, target: target, total: total, showsProgress: false)
+        } else {
+            var previous: [String] = []
+            for cue in cues where cue.start >= player.time - 1 && translated[cue.text] == nil {
+                guard !Task.isCancelled,
+                      let result = try? await OnlineTranslator.translate(cue.text, to: target, engine: engine,
+                                                                          context: previous) else { break }
+                translated[cue.text] = result
+                previous = Array((previous + [SubtitleText.flatten(cue.text)]).suffix(2))
+            }
+            if let translationKey { TranslationCache.save(translationKey, translated) }
+        }
+        // Titulky z přehrávače se můžou od těch z mezipaměti lišit formátováním.
+        for cue in cues { if let result = translated[cue.text] { looseTranslated[SubtitleText.looseKey(cue.text)] = result } }
     }
 
     /// S rozpoznáním hlasu se počká, až je replika do 5 s: zvuk se bere z mezipaměti přehrávače
@@ -347,17 +510,21 @@ struct PlayerView: View {
               let previous = lines.filter({ $0.start < first.start && $0.end <= first.start + 1 && !group.contains($0) })
                 .max(by: { $0.end < $1.end }),
               first.start - previous.end <= SpeakerTracker.voicedReplyGap else { return nil }
-        if let known = speakerMemory.record(endingAt: previous.end) { return known }
-        guard let voice else { return nil }
+        // Záznam z rozpoznání té repliky (podle textu; časy z přehrávače se můžou lišit od souboru).
+        if let known = speakerMemory.record(text: previous.text, near: previous.end) { return known }
+        // Bez záznamu aspoň hlas, ale jen dokud je replika čerstvá: zvuk starší repliky z mezipaměti
+        // přehrávače už nemusí sedět.
+        guard let voice, player.time - previous.end < 2 else { return nil }
         let heard = await voice.analyze(from: previous.start, to: previous.end)
         guard let gender = heard.recognized else { return nil }
         return SpeakerTracker.Previous(end: previous.end, speaker: gender, addressee: nil, addresseeName: nil,
-                                       speakerCertain: true, addresseeCertain: false, voicePrint: heard.voicePrint)
+                                       speakerCertain: true, addresseeCertain: false, voicePrint: heard.voicePrint,
+                                       text: "(hlas) " + String(SubtitleText.flatten(previous.text).prefix(16)))
     }
 
     /// Diagnostika pod titulkem: co se rozpoznalo a odkud.
     private func describe(_ group: [SubtitleCue], heard: VoiceAnalyzer.Result?, next: VoiceAnalyzer.Result?,
-                          hint: GenderHint, speakers: SpeakerTracker) {
+                          before: SpeakerTracker.Previous?, hint: GenderHint, speakers: SpeakerTracker) {
         guard showsDiagnostics else { return }
         func name(_ gender: Gender) -> String { gender == .female ? "žena" : "muž" }
         var parts: [String] = []
@@ -371,9 +538,17 @@ struct PlayerView: View {
             parts.append("k: \(name(addressee)) (\(speakers.addresseeSource?.rawValue ?? "?"))")
         }
         // Podobnost otisku hlasu s předchozí a následující replikou (1 = stejný hlas).
-        let similarity = [("předtím", speakers.similarities.previous), ("další", speakers.similarities.next)]
+        var similarity = [("předtím", speakers.similarities.previous), ("další", speakers.similarities.next)]
             .compactMap { label, value in value.map { "\(label) \(String(format: "%.2f", $0))" } }
+        if let contrast = speakers.previousContrast {
+            similarity.append("rozdíl \(String(format: "%.2f", contrast))")
+        }
         if !similarity.isEmpty { parts.append("shoda hlasu: " + similarity.joined(separator: ", ")) }
+        // Na kterou repliku se navazovalo a co o ní bylo známo.
+        if let before, let first = group.first {
+            let who = before.speaker.map(name) ?? "?"
+            parts.append("před \(String(format: "%.1f", first.start - before.end)) s: \(who) „\(before.text ?? "")…“")
+        }
         // Proč se nepoužil hlas následující repliky (kdo odpoví).
         if let next, next.recognized == nil, hint.addressee == nil {
             parts.append("další " + next.summary)
@@ -398,10 +573,14 @@ struct PlayerView: View {
     }
 
     /// Chyba překladu se ukáže jednou (třeba chybějící offline model), ne u každé repliky.
-    private func reportTranslationFailure() {
+    private func reportTranslationFailure(_ error: Error? = nil) {
         guard !reportedTranslationError else { return }
         reportedTranslationError = true
-        if PlaybackPreferences.translateEngine == .offline, !OfflineModelStore.shared.isInstalled {
+        if let error = error as? LLMTranslator.LLMError {
+            player.subtitleError = error.isTemporary
+                ? "\(PlaybackPreferences.translateEngine.name) je teď nedostupný (\(error.localizedDescription)), dočasně překládá Google."
+                : "Překlad se nepodařil: \(error.localizedDescription)"
+        } else if PlaybackPreferences.translateEngine == .offline, !OfflineModelStore.shared.isInstalled {
             player.subtitleError = OfflineTranslator.TranslatorError.notInstalled.localizedDescription
         } else {
             player.subtitleError = "Část titulků se nepodařilo přeložit, zůstanou v originále."
