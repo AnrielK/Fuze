@@ -85,12 +85,21 @@ final class VoiceModelStore {
 actor VoiceClassifier {
     static let shared = VoiceClassifier()
     private var model: MLModel?
+    /// Proč poslední rozpoznání selhalo (diagnostika).
+    private(set) var lastError: String?
 
     func unload() { model = nil }
 
     /// Rod a jistota (0,5–1) pro vzorky 16 kHz mono; nil, když model chybí nebo je úsek moc krátký.
     func classify(_ samples: [Float]) async -> (gender: Gender, confidence: Double)? {
-        guard samples.count >= 8_000, VoiceModelStore.isInstalledOnDisk else { return nil }
+        guard samples.count >= 8_000 else {
+            lastError = "úsek kratší než 0,5 s"
+            return nil
+        }
+        guard VoiceModelStore.isInstalledOnDisk else {
+            lastError = "model hlasu není stažený"
+            return nil
+        }
         do {
             if model == nil {
                 let configuration = MLModelConfiguration()
@@ -104,11 +113,16 @@ actor VoiceClassifier {
                 input.dataPointer.copyMemory(from: buffer.baseAddress!, byteCount: buffer.count * MemoryLayout<Float>.size)
             }
             let output = try await model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["audio": input]))
-            guard let probabilities = output.featureValue(for: "probabilities")?.multiArrayValue else { return nil }
+            guard let probabilities = output.featureValue(for: "probabilities")?.multiArrayValue else {
+                lastError = "model nevrátil pravděpodobnosti"
+                return nil
+            }
+            lastError = nil
             let male = MultiArray.value(probabilities, [0, 0])
             let female = MultiArray.value(probabilities, [0, 1])
             return female > male ? (.female, female) : (.male, male)
         } catch {
+            lastError = "model: \(error.localizedDescription)"
             return nil
         }
     }
@@ -126,20 +140,24 @@ final class VoiceAnalyzer: @unchecked Sendable {
 
     /// Výsledek rozpoznání jednoho úseku (i proč se nepovedlo; ukazuje ho diagnostika).
     struct Result: Sendable {
-        enum Status: Sendable { case tooShort, noAudio, silence, noSpeech, uncertain, recognized }
+        enum Status: Sendable { case tooShort, noAudio(String), modelError(String), silence, noSpeech, uncertain, recognized }
         var status: Status
         var gender: Gender? = nil
         var confidence: Double? = nil
 
         /// Rod, jen když je rozpoznání dost jisté.
-        var recognized: Gender? { status == .recognized ? gender : nil }
+        var recognized: Gender? {
+            if case .recognized = status { return gender }
+            return nil
+        }
 
         var summary: String {
             let name = gender == .female ? "žena" : "muž"
             let percent = confidence.map { " \(Int(($0 * 100).rounded())) %" } ?? ""
             switch status {
             case .tooShort: return "hlas: krátký úsek"
-            case .noAudio: return "hlas: zvuk nedostupný"
+            case .noAudio(let reason): return "hlas: zvuk nedostupný (\(reason))"
+            case .modelError(let reason): return "hlas: chyba (\(reason))"
             case .silence: return "hlas: ticho"
             case .noSpeech: return "hlas: není řeč"
             case .uncertain: return "hlas: nejisté (\(name)\(percent))"
@@ -157,13 +175,16 @@ final class VoiceAnalyzer: @unchecked Sendable {
         let from = max(0, start)
         let to = min(end, from + 8)
         guard to - from >= 0.6 else { return Result(status: .tooShort) }
-        guard let samples = await reader.samples(from: from, to: to) else { return Result(status: .noAudio) }
+        let read = await reader.samples(from: from, to: to)
+        guard let samples = read.samples else { return Result(status: .noAudio(read.error ?? "neznámá chyba")) }
         // Ticho nebo skoro ticho: nic k rozpoznání.
         let energy = samples.reduce(0) { $0 + $1 * $1 } / Float(max(samples.count, 1))
         guard energy > 1e-5 else { return Result(status: .silence) }
         // Hudbu a hluk by model hlasu s jistotou označil za muže; nejdřív se ověří, že jde o řeč.
         guard SpeechDetector.isSpeech(samples) else { return Result(status: .noSpeech) }
-        guard let result = await VoiceClassifier.shared.classify(samples) else { return Result(status: .noAudio) }
+        guard let result = await VoiceClassifier.shared.classify(samples) else {
+            return Result(status: .modelError(await VoiceClassifier.shared.lastError ?? "neznámá chyba"))
+        }
         return Result(status: result.confidence >= Self.minimumConfidence ? .recognized : .uncertain,
                       gender: result.gender, confidence: result.confidence)
     }
@@ -218,6 +239,7 @@ final class AudioSnippetReader: @unchecked Sendable {
     private var resampler: OpaquePointer?
     private var streamIndex: Int32 = -1
     private var failed = false
+    private var openError: String?
 
     static let sampleRate: Int32 = 16_000
     /// AVERROR_EOF a AVERROR(EAGAIN) jsou v C makra, Swift je nevidí.
@@ -235,46 +257,78 @@ final class AudioSnippetReader: @unchecked Sendable {
         avformat_close_input(&format)
     }
 
-    func samples(from start: Double, to end: Double) async -> [Float]? {
+    /// Vzorky úseku, nebo popis chyby (který krok FFmpeg selhal a proč).
+    func samples(from start: Double, to end: Double) async -> (samples: [Float]?, error: String?) {
         await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: self.read(from: start, to: end)) }
+            queue.async {
+                self.lastError = nil
+                let samples = self.read(from: start, to: end)
+                continuation.resume(returning: (samples, samples == nil ? self.lastError ?? "žádný zvuk v úseku" : nil))
+            }
         }
+    }
+
+    private var lastError: String?
+
+    /// Zapamatuje chybu kroku i s textem chyby FFmpeg.
+    @discardableResult
+    private func fail(_ step: String, _ code: Int32? = nil) -> Bool {
+        if let code {
+            var buffer = [CChar](repeating: 0, count: 256)
+            av_strerror(code, &buffer, buffer.count)
+            lastError = "\(step): \(String(cString: buffer))"
+        } else {
+            lastError = step
+        }
+        return false
     }
 
     private func open() -> Bool {
         if resampler != nil { return true }
-        if failed { return false }
+        // Otevření se nezkouší pořád dokola; chyba z prvního pokusu zůstane.
+        if failed { return fail(openError ?? "otevření selhalo") }
         failed = true
+        defer { if resampler == nil { openError = lastError } }
         var options: OpaquePointer?
         let headerText = headers.filter { !($0.key + $0.value).contains(where: \.isNewline) }
             .map { "\($0.key): \($0.value)\r\n" }.joined()
         if !headerText.isEmpty { av_dict_set(&options, "headers", headerText, 0) }
+        // Stejný User-Agent jako mpv, ať server nerozlišuje druhé spojení (hlavička z addonu má přednost).
+        if !headers.keys.contains(where: { $0.lowercased() == "user-agent" }) {
+            av_dict_set(&options, "user_agent", "libmpv", 0)
+        }
         av_dict_set(&options, "reconnect", "1", 0)
         av_dict_set(&options, "rw_timeout", "15000000", 0)
         defer { av_dict_free(&options) }
         var context: UnsafeMutablePointer<AVFormatContext>?
         let path = url.isFileURL ? url.path : url.absoluteString
-        guard avformat_open_input(&context, path, nil, &options) >= 0, let context else { return false }
+        let opened = avformat_open_input(&context, path, nil, &options)
+        guard opened >= 0, let context else { return fail("otevření", opened) }
         format = context
-        guard avformat_find_stream_info(context, nil) >= 0 else { return false }
+        let info = avformat_find_stream_info(context, nil)
+        guard info >= 0 else { return fail("čtení stop", info) }
         var decoder: UnsafePointer<AVCodec>?
         let index = av_find_best_stream(context, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0)
-        guard index >= 0, let decoder else { return false }
+        guard index >= 0, let decoder else { return fail("zvuková stopa", index) }
         streamIndex = index
         // Ostatní stopy se nedekódují (u prokládaného souboru se ale stejně čtou).
         for i in 0..<Int(context.pointee.nb_streams) where Int32(i) != index {
             context.pointee.streams[i]?.pointee.discard = AVDISCARD_ALL
         }
-        guard let stream = context.pointee.streams[Int(index)], let codec = avcodec_alloc_context3(decoder) else { return false }
+        guard let stream = context.pointee.streams[Int(index)], let codec = avcodec_alloc_context3(decoder) else {
+            return fail("dekodér")
+        }
         self.codec = codec
-        guard avcodec_parameters_to_context(codec, stream.pointee.codecpar) >= 0,
-              avcodec_open2(codec, decoder, nil) >= 0 else { return false }
+        let parameters = avcodec_parameters_to_context(codec, stream.pointee.codecpar)
+        guard parameters >= 0 else { return fail("parametry dekodéru", parameters) }
+        let codecOpened = avcodec_open2(codec, decoder, nil)
+        guard codecOpened >= 0 else { return fail("dekodér \(String(cString: decoder.pointee.name))", codecOpened) }
         var mono = AVChannelLayout()
         av_channel_layout_default(&mono, 1)
         var swr: OpaquePointer?
         guard swr_alloc_set_opts2(&swr, &mono, AV_SAMPLE_FMT_FLT, Self.sampleRate,
                                   &codec.pointee.ch_layout, codec.pointee.sample_fmt, codec.pointee.sample_rate,
-                                  0, nil) >= 0, let swr, swr_init(swr) >= 0 else { return false }
+                                  0, nil) >= 0, let swr, swr_init(swr) >= 0 else { return fail("převzorkování") }
         resampler = swr
         failed = false
         return true
@@ -284,8 +338,15 @@ final class AudioSnippetReader: @unchecked Sendable {
         guard open(), let format, let codec, let resampler,
               let stream = format.pointee.streams[Int(streamIndex)] else { return nil }
         let timeBase = av_q2d(stream.pointee.time_base)
-        guard timeBase > 0,
-              av_seek_frame(format, streamIndex, Int64(start / timeBase), AVSEEK_FLAG_BACKWARD) >= 0 else { return nil }
+        guard timeBase > 0 else {
+            fail("časová základna")
+            return nil
+        }
+        let seek = av_seek_frame(format, streamIndex, Int64(start / timeBase), AVSEEK_FLAG_BACKWARD)
+        guard seek >= 0 else {
+            fail("přeskok na \(Int(start)) s", seek)
+            return nil
+        }
         avcodec_flush_buffers(codec)
         swr_init(resampler)
         var packetPointer = av_packet_alloc()
@@ -298,7 +359,12 @@ final class AudioSnippetReader: @unchecked Sendable {
         var output: [Float] = []
         var firstTime: Double?
         let rate = Double(Self.sampleRate)
-        reading: while av_read_frame(format, packet) >= 0 {
+        var readStatus: Int32 = 0
+        var packets = 0
+        reading: while true {
+            readStatus = av_read_frame(format, packet)
+            if readStatus < 0 { break }
+            packets += 1
             defer { av_packet_unref(packet) }
             guard packet.pointee.stream_index == streamIndex, avcodec_send_packet(codec, packet) >= 0 else { continue }
             while true {
@@ -323,7 +389,14 @@ final class AudioSnippetReader: @unchecked Sendable {
                 if Double(output.count) / rate > end - start + 1 { break reading }
             }
         }
-        guard let firstTime, !output.isEmpty else { return nil }
+        guard let firstTime, !output.isEmpty else {
+            if readStatus < 0, readStatus != Self.errorEOF {
+                fail("čtení (\(packets) paketů)", readStatus)
+            } else {
+                fail("žádný zvuk v úseku (\(packets) paketů)")
+            }
+            return nil
+        }
         // Oříznutí na úsek titulku (rámce začínají před ním).
         let skip = max(0, Int((start - firstTime) * rate))
         let length = Int((end - start) * rate)
