@@ -1,7 +1,7 @@
 name: Voice gender model
 
-# Převede JaesungHuh/voice-gender-classifier (MIT) do Core ML a nahraje ho jako vydání,
-# odkud si ho aplikace stáhne (rozpoznání, jestli titulek říká muž, nebo žena).
+# Převede JaesungHuh/voice-gender-classifier (MIT, muž/žena) a TaoRuijie/ECAPA-TDNN (MIT, otisk hlasu)
+# do jednoho modelu Core ML a nahraje ho jako vydání, odkud si ho aplikace stáhne.
 on:
   # Při změně skriptu jen převod a kontrola, bez nahrání.
   push:
@@ -11,13 +11,13 @@ on:
   workflow_dispatch:
     inputs:
       precision:
-        description: Přesnost vah (fp16 asi 31 MB, int8 asi 16 MB)
+        description: Přesnost vah (fp16 asi 60 MB, int8 asi 31 MB)
         type: choice
         options: [fp16, int8]
         default: fp16
       tag:
         description: Značka vydání
-        default: voice-gender-v1
+        default: voice-gender-v2
       publish:
         description: Nahrát do vydání
         type: boolean
@@ -38,6 +38,7 @@ jobs:
         run: |
           pip install "torch==2.5.0" "torchaudio==2.5.0" "coremltools==8.3.0" huggingface_hub safetensors soundfile "numpy<2"
           git clone --depth 1 https://github.com/JaesungHuh/voice-gender-classifier.git
+          git clone --depth 1 https://github.com/TaoRuijie/ECAPA-TDNN.git
       - name: Convert
         env:
           VOICE_PRECISION: ${{ inputs.precision || 'fp16' }}
@@ -56,6 +57,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Rozpoznání hlasu: JaesungHuh/voice-gender-classifier" \
-            --notes "ECAPA-TDNN (MIT, JaesungHuh/voice-gender-classifier) převedený do Core ML: jestli titulek říká muž, nebo žena." --prerelease
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Rozpoznání hlasu: muž/žena a otisk hlasu" \
+            --notes "JaesungHuh/voice-gender-classifier (MIT, jestli titulek říká muž, nebo žena) a TaoRuijie/ECAPA-TDNN (MIT, otisk hlasu: stejný, nebo jiný člověk) v jednom modelu Core ML." --prerelease
           gh release upload "$TAG" model.tar model.tar.sha256 --clobber

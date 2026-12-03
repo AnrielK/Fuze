@@ -257,14 +257,6 @@ struct PlayerSettingsView: View {
     @AppStorage(P.defaultPlayerKey) private var defaultPlayer = P.Player.fuze.rawValue
     @AppStorage(P.audioKey) private var audio = ""
     @AppStorage(P.audioFallbackKey) private var audioFallback = ""
-    @AppStorage(P.subtitleKey) private var subtitle = ""
-    @AppStorage(P.subtitleFallbackKey) private var subtitleFallback = ""
-    @AppStorage(P.translateKey) private var translate = false
-    @AppStorage(P.translateTargetKey) private var translateTarget = ""
-    @AppStorage(P.translateEngineKey) private var translateEngine = P.TranslationEngine.google.rawValue
-    @State private var deeplConnected = OnlineTranslator.deeplKey != nil
-    /// Umí překladač v iOS cílový jazyk? (Z angličtiny, nejčastější jazyk titulků.)
-    @State private var appleStatus: LanguageAvailability.Status?
 
     var body: some View {
         Form {
@@ -300,12 +292,71 @@ struct PlayerSettingsView: View {
             Section {
                 languageLink("Preferovaný zvuk", $audio)
                 languageLink("Záložní zvuk", $audioFallback).disabled(audio.isEmpty)
+                NavigationLink { SubtitleLanguageSettingsView() } label: {
+                    Text("Jazyk a překlad titulků")
+                }
+            } header: {
+                Text("Výchozí zvuk")
+            } footer: {
+                Text("Vybere se zvuková stopa v preferovaném jazyce, když chybí, tak v záložním, a pak podle jazyků zařízení. Změna platí od dalšího spuštění videa.")
+            }
+
+            Section {
+                Toggle("HDR passthrough", isOn: $hdr)
+                NavigationLink {
+                    ChoiceList(title: "Vyrovnávací paměť",
+                               options: MPVCore.bufferOptions.map { ($0, Self.size($0)) },
+                               selection: $bufferMB)
+                } label: {
+                    LabeledContent("Vyrovnávací paměť", value: Self.size(bufferMB))
+                }
+            } header: {
+                Text("Obraz")
+            } footer: {
+                Text((UIScreen.main.potentialEDRHeadroom > 1
+                      ? "HDR10 a HLG se pošlou na displej v plném rozsahu jasu, po vypnutí se převedou do SDR. "
+                      : "Tento displej HDR neumí, HDR video se převede do SDR. ")
+                     + "Vyrovnávací paměť se plní dopředu i během pauzy, třetina zůstává pro skok zpátky a obraz v obraze.")
+            }
+        }
+        .navigationTitle("Přehrávač")
+    }
+
+    private func languageLink(_ title: String, _ binding: Binding<String>, empty: String = "Bez preference") -> some View {
+        NavigationLink {
+            ChoiceList(title: title, options: [("", empty)] + P.languages.map { ($0.code, $0.name) }, selection: binding)
+        } label: {
+            LabeledContent(title, value: P.language(binding.wrappedValue)?.name ?? empty)
+        }
+    }
+
+    private static func size(_ mb: Int) -> String { mb >= 1024 ? "\(mb / 1024) GB" : "\(mb) MB" }
+
+    private static func remaining(_ seconds: Int) -> String { "\(seconds) s před koncem" }
+}
+
+/// Jazyk titulků a jejich překlad.
+struct SubtitleLanguageSettingsView: View {
+    typealias P = PlaybackPreferences
+    @AppStorage(P.subtitleKey) private var subtitle = ""
+    @AppStorage(P.subtitleFallbackKey) private var subtitleFallback = ""
+    @AppStorage(P.translateKey) private var translate = false
+    @AppStorage(P.translateTargetKey) private var translateTarget = ""
+    @AppStorage(P.translateEngineKey) private var translateEngine = P.TranslationEngine.google.rawValue
+    @AppStorage(P.showOriginalKey) private var showOriginal = false
+    @State private var deeplConnected = OnlineTranslator.deeplKey != nil
+    /// Umí překladač v iOS cílový jazyk? (Z angličtiny, nejčastější jazyk titulků.)
+    @State private var appleStatus: LanguageAvailability.Status?
+
+    var body: some View {
+        Form {
+            Section {
                 languageLink("Preferované titulky", $subtitle)
                 languageLink("Záložní titulky", $subtitleFallback).disabled(subtitle.isEmpty)
             } header: {
-                Text("Výchozí zvuk a titulky")
+                Text("Výchozí titulky")
             } footer: {
-                Text("Vybere se zvuková stopa a titulky v preferovaném jazyce, když chybí, tak v záložním, a pak podle jazyků zařízení. Změna platí od dalšího spuštění videa.")
+                Text("Vyberou se titulky v preferovaném jazyce, když chybí, tak v záložním, a pak podle jazyků zařízení. Změna platí od dalšího spuštění videa.")
             }
 
             Section {
@@ -338,6 +389,8 @@ struct PlayerSettingsView: View {
                 } else {
                     languageLink("Přeložit do", $translateTarget, empty: "Vybrat jazyk")
                 }
+                Toggle("Pod překladem ukázat originál", isOn: $showOriginal)
+                    .disabled(!translate)
                 if translate && translateTarget.isEmpty {
                     Text("Není vybraný cílový jazyk.").foregroundStyle(.secondary)
                 }
@@ -347,25 +400,8 @@ struct PlayerSettingsView: View {
                 Text(translationFooter)
             }
 
-            Section {
-                Toggle("HDR passthrough", isOn: $hdr)
-                NavigationLink {
-                    ChoiceList(title: "Vyrovnávací paměť",
-                               options: MPVCore.bufferOptions.map { ($0, Self.size($0)) },
-                               selection: $bufferMB)
-                } label: {
-                    LabeledContent("Vyrovnávací paměť", value: Self.size(bufferMB))
-                }
-            } header: {
-                Text("Obraz")
-            } footer: {
-                Text((UIScreen.main.potentialEDRHeadroom > 1
-                      ? "HDR10 a HLG se pošlou na displej v plném rozsahu jasu, po vypnutí se převedou do SDR. "
-                      : "Tento displej HDR neumí, HDR video se převede do SDR. ")
-                     + "Vyrovnávací paměť se plní dopředu i během pauzy, třetina zůstává pro skok zpátky a obraz v obraze.")
-            }
         }
-        .navigationTitle("Přehrávač")
+        .navigationTitle("Jazyk a překlad titulků")
         .onAppear { deeplConnected = OnlineTranslator.deeplKey != nil }
         .task(id: translateTarget) {
             appleStatus = nil
@@ -376,14 +412,14 @@ struct PlayerSettingsView: View {
     }
 
     private var translationFooter: String {
-        let common = "Titulky se čtou s 8s předstihem a překládají dopředu, takže se rovnou ukazují přeložené. Věta rozdělená do více titulků se přeloží vcelku a pak se zase rozdělí; repliky dialogu, popisy zvuků a jména mluvčích se překládají zvlášť. Jazyk titulků se pozná sám. Funguje u textových titulků (SRT, ASS), ne u obrázkových (PGS). Po spuštění nebo přeskočení chybí prvních pár sekund titulků."
+        let common = "Titulky se čtou s 8s předstihem a překládají dopředu, takže se rovnou ukazují přeložené. Věta rozdělená do více titulků se přeloží vcelku a pak se zase rozdělí; repliky dialogu, popisy zvuků a jména mluvčích se překládají zvlášť. Jazyk titulků se pozná sám. Funguje u textových titulků (SRT, ASS), ne u obrázkových (PGS). Po spuštění nebo přeskočení chybí prvních pár sekund titulků. Pod překladem se může ukazovat menším písmem i originál."
         switch P.TranslationEngine(rawValue: translateEngine) ?? .google {
         case .google:
             return common + "\n\nGoogle nepotřebuje klíč. Spolu s replikou se posílají dvě předchozí jako kontext. Text titulků jde na servery Googlu a jde o neoficiální rozhraní, které může přestat fungovat."
         case .deepl:
             return common + "\n\nDeepL překládá nejlépe. Předchozí repliky se posílají jako kontext (nepočítá se do limitu), takže lépe drží rod a tykání/vykání. Jeden film má zhruba 50–80 tisíc znaků, limit bezplatného klíče najdeš v Účty → DeepL."
         case .offline:
-            return common + "\n\nOffline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Překládá z angličtiny, takže zapni anglické titulky: malý do češtiny, velký (tc-big) do češtiny i slovenštiny a výrazně kvalitněji, ale je pomalejší. Z několika variant překladu vybírá tu, která ve scéně drží stejné tykání nebo vykání. Když navazuje na předchozí repliku, vidí model i ji a lépe drží číslo, rod a oslovení („Hectore, Parisi, pojďte.“ → „Napijte se se mnou.“); překlad pak trvá asi o polovinu déle. Rod mluvčího a oslovených pozná z oslovení v replikách („Helen, …“, „…, sir“), z popisků pro neslyšící a z postav v TMDB (potřebuje klíč TMDB); pak píše „Přišla jsem sama“ místo „Přišel jsem sám“. Rozpoznání hlasu pozná muže a ženu ze zvuku titulku (model voice-gender-classifier, MIT); zvuk čte ze zdroje druhým spojením, takže u streamu stáhne víc dat. Jména postav z TMDB skloňuje podle českých pravidel a rodu postavy („s Parisem“, ne „s Paříží“; „Briseis byla“, ne „Briseis byl“). Externí titulky (z addonu nebo WebDAV) přeloží celé dopředu od místa, kde zrovna jsi, takže nechybí ani po přeskočení. Kvalita je slabší než u DeepL."
+            return common + "\n\nOffline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Překládá z angličtiny, takže zapni anglické titulky: malý do češtiny, velký (tc-big) do češtiny i slovenštiny a výrazně kvalitněji, ale je pomalejší. Z několika variant překladu vybírá tu, která ve scéně drží stejné tykání nebo vykání. Když navazuje na předchozí repliku, vidí model i ji a lépe drží číslo, rod a oslovení („Hectore, Parisi, pojďte.“ → „Napijte se se mnou.“); překlad pak trvá asi o polovinu déle. Rod mluvčího a oslovených pozná z oslovení v replikách („Helen, …“, „…, sir“), z popisků pro neslyšící a z postav v TMDB (potřebuje klíč TMDB); pak píše „Přišla jsem sama“ místo „Přišel jsem sám“. Rozpoznání hlasu pozná muže a ženu ze zvuku titulku (model voice-gender-classifier, MIT); zvuk bere z mezipaměti přehrávače, takže nic navíc nestahuje. Jména postav z TMDB skloňuje podle českých pravidel a rodu postavy („s Parisem“, ne „s Paříží“; „Briseis byla“, ne „Briseis byl“). Externí titulky (z addonu nebo WebDAV) přeloží celé dopředu od místa, kde zrovna jsi, takže nechybí ani po přeskočení. Kvalita je slabší než u DeepL."
         case .onDevice:
             let status = switch appleStatus {
             case .installed: "Jazykový balíček pro tento jazyk je stažený."
@@ -402,10 +438,6 @@ struct PlayerSettingsView: View {
             LabeledContent(title, value: P.language(binding.wrappedValue)?.name ?? empty)
         }
     }
-
-    private static func size(_ mb: Int) -> String { mb >= 1024 ? "\(mb / 1024) GB" : "\(mb) MB" }
-
-    private static func remaining(_ seconds: Int) -> String { "\(seconds) s před koncem" }
 }
 
 /// Vzhled titulků.
@@ -416,6 +448,8 @@ struct SubtitleSettingsView: View {
     @AppStorage(P.subtitleBackgroundKey) private var background = false
     @AppStorage(P.subtitleBoldKey) private var bold = true
     @AppStorage(P.subtitlePositionKey) private var position = 100
+    @State private var cacheUsage = TranslationCache.usage()
+    @State private var confirmingClear = false
 
     var body: some View {
         Form {
@@ -454,12 +488,29 @@ struct SubtitleSettingsView: View {
                 Text("Vzhled platí pro všechny titulky včetně stylovaných (ASS) i pro přeložené. Změna platí od dalšího spuštění videa.")
             }
             Section {
-                NavigationLink { PlayerSettingsView() } label: {
+                NavigationLink { SubtitleLanguageSettingsView() } label: {
                     Text("Jazyk a překlad titulků")
                 }
             }
+            Section {
+                LabeledContent("Uložené překlady", value: cacheUsage.videos == 0 ? "žádné"
+                    : "\(cacheUsage.videos) \(cacheUsage.videos == 1 ? "video" : cacheUsage.videos < 5 ? "videa" : "videí"), \(ByteCountFormatter.string(fromByteCount: cacheUsage.bytes, countStyle: .file))")
+                Button("Vymazat přeložené titulky", systemImage: "trash", role: .destructive) { confirmingClear = true }
+                    .disabled(cacheUsage.videos == 0)
+                    .confirmationDialog("Vymazat všechny uložené překlady titulků?", isPresented: $confirmingClear,
+                                        titleVisibility: .visible) {
+                        Button("Vymazat", role: .destructive) {
+                            TranslationCache.clear()
+                            Task { await OfflineTranslator.shared.clearCache() }
+                            cacheUsage = TranslationCache.usage()
+                        }
+                    }
+            } footer: {
+                Text("Přeložené titulky se ukládají na 7 dní, aby se při dalším přehrání nepřekládaly znovu. Po vymazání se přeloží znovu s aktuálním nastavením překladu.")
+            }
         }
         .navigationTitle("Titulky")
+        .onAppear { cacheUsage = TranslationCache.usage() }
     }
 }
 
@@ -778,6 +829,7 @@ private struct OfflineModelRow: View {
     @AppStorage(OfflineTranslator.genderKey) private var usesGenderHints = true
     @AppStorage(VoiceGenderSettings.key) private var voiceGender = false
     @AppStorage(OfflineTranslator.namesKey) private var declinesNames = true
+    @AppStorage(SpeakerDiagnostics.key) private var diagnostics = false
     @State private var voiceStore = VoiceModelStore.shared
 
     var body: some View {
@@ -815,11 +867,17 @@ private struct OfflineModelRow: View {
                         .onChange(of: voiceGender) {
                             if voiceGender, !voiceStore.isInstalled { Task { await voiceStore.download() } }
                         }
+                    Toggle("Ukazovat rozpoznání pod titulkem", isOn: $diagnostics)
                     if voiceGender {
                         if voiceStore.progress != nil {
                             LabeledContent("Stahuji model hlasu") { ProgressView() }
                         } else if !voiceStore.isInstalled {
-                            Button("Stáhnout model hlasu (asi 31 MB)", systemImage: "arrow.down.circle") {
+                            Button("Stáhnout model hlasu (asi 60 MB)", systemImage: "arrow.down.circle") {
+                                Task { await voiceStore.download() }
+                            }
+                        } else if voiceStore.isOutdated {
+                            Button("Aktualizovat model hlasu (rozliší i dva muže nebo dvě ženy)",
+                                   systemImage: "arrow.triangle.2.circlepath") {
                                 Task { await voiceStore.download() }
                             }
                         }

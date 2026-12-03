@@ -14,6 +14,10 @@ enum Gender: String, Sendable, Hashable {
 struct GenderHint: Hashable, Sendable {
     var speaker: Gender?
     var addressee: Gender?
+    /// Rod je jistý (popisek, hlas, oslovení), ne jen odhad z návaznosti replik; jen jistý rod
+    /// smí přepsat tvary v hotovém překladu (GenderAgreement).
+    var speakerCertain = false
+    var addresseeCertain = false
 
     var isEmpty: Bool { speaker == nil && addressee == nil }
 
@@ -90,16 +94,51 @@ struct CastGenders: Sendable {
 struct SpeakerTracker {
     var cast: CastGenders
 
-    private struct Previous {
+    /// Poslední replika, na kterou se navazuje. Přehrávač ji nastavuje sám (živý překlad a předpřeklad
+    /// se střídají), jinak ji drží `hint`.
+    struct Previous: Sendable {
         let end: Double
         let speaker: Gender?
         let addressee: Gender?
         let addresseeName: String?
+        let speakerCertain: Bool
+        let addresseeCertain: Bool
+        /// Otisk hlasu (VoiceAnalyzer), podle kterého se pozná, jestli mluví stejný člověk.
+        var voicePrint: [Float]? = nil
     }
-    private var previous: Previous?
+    var previous: Previous?
+
+    /// Stejný člověk podle otisků hlasu; nil, když se to z otisků poznat nedá.
+    enum Person: Sendable { case same, different }
+    /// Otisky z kratších úseků kolísají: podobnost pod 0,15 = jiný člověk, nad 0,45 = stejný.
+    static let differentBelow: Float = 0.15
+    static let sameAbove: Float = 0.45
+
+    static func similarity(_ a: [Float]?, _ b: [Float]?) -> Float? {
+        guard let a, let b, a.count == b.count, !a.isEmpty else { return nil }
+        return zip(a, b).reduce(0) { $0 + $1.0 * $1.1 }
+    }
+
+    static func person(_ a: [Float]?, _ b: [Float]?) -> Person? {
+        guard let value = similarity(a, b) else { return nil }
+        if value < differentBelow { return .different }
+        if value > sameAbove { return .same }
+        return nil
+    }
+
+    /// Podobnost hlasu s předchozí a následující replikou (diagnostika).
+    private(set) var similarities: (previous: Float?, next: Float?) = (nil, nil)
+
+    /// Odkud je poslední odhad (diagnostika v přehrávači).
+    enum Source: String, Sendable {
+        case label = "popisek", voice = "hlas", reply = "odpověď", vocative = "oslovení", next = "kdo odpoví"
+    }
+    private(set) var speakerSource: Source?
+    private(set) var addresseeSource: Source?
 
     /// Rychlá odpověď: do takové pauzy se další replika bere jako reakce na předchozí.
     static let replyGap = 2.5
+    static let voicedReplyGap = 8.0
 
     init(cast: CastGenders = CastGenders()) {
         self.cast = cast
@@ -108,33 +147,79 @@ struct SpeakerTracker {
     mutating func reset() { previous = nil }
 
     /// Nápověda pro skupinu titulků (jedna věta); zároveň si ji zapamatuje pro další repliku.
-    mutating func hint(for group: [SubtitleCue], voice: Gender? = nil) -> GenderHint {
-        guard let first = group.first, let last = group.last else { return GenderHint() }
+    /// - `voice`: rod z hlasu této repliky; `next`: rod z hlasu hned následující repliky (kdo odpovídá,
+    ///   bývá oslovený).
+    /// - `voicePrint`, `nextPrint`: otisky hlasu této a následující repliky; rozliší dva lidi stejného rodu.
+    mutating func hint(for group: [SubtitleCue], voice: Gender? = nil, voicePrint: [Float]? = nil,
+                       next: Gender? = nil, nextPrint: [Float]? = nil) -> GenderHint {
+        similarities = (Self.similarity(voicePrint, previous?.voicePrint), Self.similarity(voicePrint, nextPrint))
+        guard let first = group.first, let last = group.last else {
+            speakerSource = nil
+            addresseeSource = nil
+            return GenderHint()
+        }
         let text = SubtitleText.flatten(SubtitleText.normalize(group.map(\.text).joined(separator: "\n")))
         // Dialog dvou mluvčích v jednom titulku: kdo je kdo, se neví.
         let lines = SubtitleText.normalize(first.text).split(whereSeparator: \.isNewline)
         if group.count == 1, lines.dropFirst().contains(where: { SubtitleText.isDialogLine(String($0)) }) {
             previous = nil
+            speakerSource = nil
+            addresseeSource = nil
             return GenderHint()
         }
-        let isReply = previous.map { first.start - $0.end <= Self.replyGap && first.start >= $0.end - 1 } ?? false
+        // Mluvčí poznaní z hlasu, kteří se střídají, spolu mluví i po delší pauze.
+        let voiced = voice != nil && previous?.speakerCertain == true
+        let gap = voiced ? Self.voicedReplyGap : Self.replyGap
+        let isReply = previous.map { first.start - $0.end <= gap && first.start >= $0.end - 1 } ?? false
         let vocative = vocatives(in: text)
 
         // Popisek je jistý, hlas skoro jistý, odpověď na oslovení jen odhad.
-        var speaker = label(in: text) ?? voice
+        var speaker = label(in: text)
+        speakerSource = speaker != nil ? .label : nil
+        if speaker == nil, let voice {
+            speaker = voice
+            speakerSource = .voice
+        }
         if speaker == nil, isReply, let previous, previous.addressee != nil,
            previous.addresseeName.map({ !vocative.names.contains($0) }) ?? true {
             // Na oslovení odpovídá oslovený.
             speaker = previous.addressee
+            speakerSource = .reply
         }
+        let speakerCertain = speakerSource == .label || speakerSource == .voice
         var addressee = vocative.gender
-        if addressee == nil, isReply, vocative.names.isEmpty, let previous, previous.speaker != nil {
-            // Rozhovor dvou: odpovídá se tomu, kdo mluvil předtím.
-            addressee = previous.speaker
+        var addresseeCertain = addressee != nil
+        addresseeSource = addressee != nil ? .vocative : nil
+        if addressee == nil, isReply, vocative.names.isEmpty, let previous, let previousSpeaker = previous.speaker {
+            if let speaker, speaker == previousSpeaker, speakerCertain, previous.speakerCertain,
+               Self.person(voicePrint, previous.voicePrint) == .different {
+                // Dva lidé stejného rodu (podle otisku hlasu): odpovídá se tomu, kdo mluvil předtím.
+                addressee = previousSpeaker
+                addresseeCertain = true
+            } else if let speaker, speaker == previousSpeaker, speakerCertain, previous.speakerCertain {
+                // Mluví dál stejný člověk: oslovuje pořád stejného.
+                addressee = previous.addressee
+                addresseeCertain = previous.addresseeCertain
+            } else {
+                // Rozhovor dvou: odpovídá se tomu, kdo mluvil předtím.
+                addressee = previousSpeaker
+                addresseeCertain = previous.speakerCertain && speakerCertain && speaker != previousSpeaker
+            }
+            addresseeSource = addressee != nil ? .reply : nil
+        }
+        if addressee == nil, vocative.names.isEmpty, speakerCertain, let speaker, let next,
+           next != speaker || Self.person(voicePrint, nextPrint) == .different {
+            // Hned odpovídá jiný hlas (jiného rodu, nebo podle otisku jiný člověk): k němu replika mířila.
+            addressee = next
+            addresseeCertain = true
+            addresseeSource = .next
         }
         previous = Previous(end: last.end, speaker: speaker, addressee: addressee,
-                            addresseeName: vocative.names.count == 1 ? vocative.names.first : nil)
-        return GenderHint(speaker: speaker, addressee: addressee)
+                            addresseeName: vocative.names.count == 1 ? vocative.names.first : nil,
+                            speakerCertain: speakerCertain, addresseeCertain: addresseeCertain,
+                            voicePrint: speakerSource == .voice ? voicePrint : nil)
+        return GenderHint(speaker: speaker, addressee: addressee, speakerCertain: speakerCertain,
+                          addresseeCertain: addresseeCertain)
     }
 
     // MARK: Rozpoznání
@@ -207,4 +292,24 @@ struct SpeakerTracker {
         "good", "dr", "doctor", "captain", "general", "officer", "please", "thanks", "thank", "you", "come",
         "on", "well", "okay", "ok", "wait", "listen", "look", "god", "dearest", "beloved", "noble",
     ]
+}
+
+/// Co se zjistilo o replikách jednoho přehrávání (podle konce repliky). Živý překlad a předpřeklad se
+/// u sousedních replik střídají, tak aby navazovaly na stejné údaje.
+final class SpeakerMemory: @unchecked Sendable {
+    private let lock = NSLock()
+    private var records: [Int: SpeakerTracker.Previous] = [:]
+
+    private static func key(_ end: Double) -> Int { Int((end * 100).rounded()) }
+
+    func store(_ record: SpeakerTracker.Previous) {
+        lock.withLock {
+            if records.count > 2000 { records.removeAll() }
+            records[Self.key(record.end)] = record
+        }
+    }
+
+    func record(endingAt end: Double) -> SpeakerTracker.Previous? {
+        lock.withLock { records[Self.key(end)] }
+    }
 }

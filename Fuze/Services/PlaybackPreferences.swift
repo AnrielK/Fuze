@@ -21,11 +21,13 @@ enum PlaybackPreferences {
     static let translateKey = "subtitleTranslate"
     static let translateTargetKey = "subtitleTranslateTarget"
     static let translateEngineKey = "subtitleTranslateEngine"
+    /// Pod přeloženým titulkem menším písmem i originál.
+    static let showOriginalKey = "subtitleShowOriginal"
 
     static let keys = [
         autoplayNextKey, nextSecondsKey, defaultPlayerKey, audioKey, audioFallbackKey, subtitleKey,
         subtitleFallbackKey, subtitleSizeKey, subtitleColorKey, subtitleBackgroundKey, subtitlePositionKey,
-        subtitleBoldKey, translateKey, translateTargetKey, translateEngineKey,
+        subtitleBoldKey, translateKey, translateTargetKey, translateEngineKey, showOriginalKey,
     ]
 
     private static var defaults: UserDefaults { .standard }
@@ -103,6 +105,7 @@ enum PlaybackPreferences {
     ]
     static var subtitleColor: String { defaults.string(forKey: subtitleColorKey) ?? "#FFFFFF" }
     static var subtitleBackground: Bool { defaults.bool(forKey: subtitleBackgroundKey) }
+    static var showOriginal: Bool { defaults.bool(forKey: showOriginalKey) }
     static var subtitleBold: Bool { defaults.object(forKey: subtitleBoldKey) as? Bool ?? true }
 
     /// Výška od spodního okraje v procentech (100 = úplně dole).
@@ -325,6 +328,18 @@ enum TranslationCache {
         guard !kept.isEmpty, let data = try? JSONEncoder().encode(kept) else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: directory.appending(path: "\(key).json"), options: .atomic)
+    }
+
+    /// Velikost uložených překladů a počet videí.
+    static func usage() -> (bytes: Int64, videos: Int) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        let bytes = files.reduce(Int64(0)) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        return (bytes, files.count)
+    }
+
+    /// Smaže všechny uložené překlady titulků; příště se přeloží znovu.
+    static func clear() {
+        try? FileManager.default.removeItem(at: directory)
     }
 
     private static func prune() {

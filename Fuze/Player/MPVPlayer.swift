@@ -30,7 +30,25 @@ final class MPVPlayer {
         return wanted && UIScreen.main.potentialEDRHeadroom > 1
     }
 
-    @ObservationIgnored private var core: MPVCore?
+    @ObservationIgnored private var core: MPVCore? {
+        didSet { cacheAccess.core = core }
+    }
+    /// Přístup k mezipaměti mpv z pozadí (rozpoznání hlasu čte zvuk úseků titulků z ní).
+    nonisolated let cacheAccess = CacheAccess()
+
+    final class CacheAccess: @unchecked Sendable {
+        private let lock = NSLock()
+        private weak var _core: MPVCore?
+        var core: MPVCore? {
+            get { lock.withLock { _core } }
+            set { lock.withLock { _core = newValue } }
+        }
+
+        func dump(from start: Double, to end: Double, path: String) -> String? {
+            guard let core else { return "přehrávač neběží" }
+            return core.dumpCache(from: start, to: end, path: path)
+        }
+    }
     @ObservationIgnored private var isStopped = false
     @ObservationIgnored private var pending: (url: URL, headers: [String: String], start: Double)?
     @ObservationIgnored private var layer: CAMetalLayer?

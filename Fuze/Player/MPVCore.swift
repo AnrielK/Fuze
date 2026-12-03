@@ -39,6 +39,13 @@ enum VideoOutput {
 /// Instanci mpv ničí výhradně vlákno událostí po události shutdown.
 final class MPVCore {
     private var handle: OpaquePointer?
+    /// Synchronní příkazy z jiných vláken (výpis mezipaměti) nesmí běžet souběžně se zničením jádra.
+    private let lifetime = Lifetime()
+
+    private final class Lifetime: @unchecked Sendable {
+        let lock = NSLock()
+        var mpv: OpaquePointer?
+    }
     private var renderer: SampleBufferRenderer?
 
     /// Volá se na hlavním vlákně.
@@ -103,6 +110,7 @@ final class MPVCore {
             self.renderer = nil
         }
         handle = mpv
+        lifetime.mpv = mpv
 
         mpv_observe_property(mpv, 0, "time-pos", MPV_FORMAT_DOUBLE)
         mpv_observe_property(mpv, 0, "duration", MPV_FORMAT_DOUBLE)
@@ -118,8 +126,9 @@ final class MPVCore {
         if extra["sub-visibility"] == "no" { mpv_observe_property(mpv, 0, "sub-text", MPV_FORMAT_NONE) }
 
         // Vrstva musí žít, dokud běží mpv, proto ji vlákno drží.
+        let lifetime = self.lifetime
         Thread.detachNewThread {
-            Self.eventLoop(mpv, onEvent: onEvent)
+            Self.eventLoop(mpv, lifetime: lifetime, onEvent: onEvent)
             withExtendedLifetime(keepAlive) {}
         }
 
@@ -136,6 +145,20 @@ final class MPVCore {
         pointers.append(nil)
         defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
         mpv_command_async(handle, 0, &pointers)
+    }
+
+    /// Zapíše úsek mezipaměti (čas videa v sekundách) do souboru, formát podle přípony (.mkv).
+    /// Synchronní, volá se z pozadí; vrací popis chyby, nebo nil.
+    func dumpCache(from start: Double, to end: Double, path: String) -> String? {
+        lifetime.lock.withLock {
+            guard let mpv = lifetime.mpv else { return "přehrávač skončil" }
+            let args = ["dump-cache", String(format: "%.3f", start), String(format: "%.3f", end), path]
+            var pointers: [UnsafePointer<CChar>?] = args.map { UnsafePointer(strdup($0)) }
+            pointers.append(nil)
+            defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
+            let status = mpv_command(mpv, &pointers)
+            return status < 0 ? String(cString: mpv_error_string(status)) : nil
+        }
     }
 
     func set(_ name: String, _ value: String) {
@@ -171,7 +194,8 @@ final class MPVCore {
         handle = nil
     }
 
-    private static func eventLoop(_ mpv: OpaquePointer, onEvent: @escaping @MainActor (PlayerEvent) -> Void) {
+    private static func eventLoop(_ mpv: OpaquePointer, lifetime: Lifetime,
+                                  onEvent: @escaping @MainActor (PlayerEvent) -> Void) {
         func send(_ event: PlayerEvent) {
             DispatchQueue.main.async { MainActor.assumeIsolated { onEvent(event) } }
         }
@@ -182,7 +206,10 @@ final class MPVCore {
 
             switch event.event_id {
             case MPV_EVENT_SHUTDOWN:
-                mpv_terminate_destroy(mpv)
+                lifetime.lock.withLock {
+                    lifetime.mpv = nil
+                    mpv_terminate_destroy(mpv)
+                }
                 return
             case MPV_EVENT_FILE_LOADED:
                 send(.loaded)
