@@ -114,7 +114,9 @@ actor VoiceClassifier {
         do {
             if model == nil {
                 let configuration = MLModelConfiguration()
-                configuration.computeUnits = .all
+                // Bez GPU: Metal s proměnnou délkou vstupu u tohoto modelu padá (MPSGraph, ExpandDims
+                // při přidělování paměti). Na CPU a neural engine trvá úsek desítky milisekund.
+                configuration.computeUnits = .cpuAndNeuralEngine
                 model = try MLModel(contentsOf: VoiceModelStore.modelURL, configuration: configuration)
             }
             guard let model else { return nil }
