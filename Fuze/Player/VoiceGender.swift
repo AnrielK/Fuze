@@ -8,10 +8,8 @@ import Libswresample
 import Observation
 import SoundAnalysis
 
-/// Rozpoznání, jestli titulek říká muž, nebo žena: zvuk úseku titulku (FFmpeg, 16 kHz mono)
-/// a model JaesungHuh/voice-gender-classifier (ECAPA-TDNN, MIT) v Core ML.
-/// Zvuk se čte druhým spojením ze stejného zdroje, jen úseky s titulky; u streamu to znamená
-/// víc stažených dat, proto je to v Nastavení zvlášť a ve výchozím stavu vypnuté.
+/// Rozpoznání, jestli titulek říká muž, nebo žena: zvuk úseku titulku z mezipaměti mpv
+/// (FFmpeg, 16 kHz mono) a model JaesungHuh/voice-gender-classifier (ECAPA-TDNN, MIT) v Core ML.
 enum VoiceGenderSettings {
     static let key = "offlineVoiceGender"
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: key) }
@@ -134,8 +132,8 @@ final class VoiceAnalyzer: @unchecked Sendable {
     /// Pod touto jistotou se hlas nepoužije (hudba, víc lidí, šum).
     static let minimumConfidence = 0.8
 
-    init(url: URL, headers: [String: String]) {
-        reader = AudioSnippetReader(url: url, headers: headers)
+    init(dump: @escaping AudioSnippetReader.Dump) {
+        reader = AudioSnippetReader(dump: dump)
     }
 
     /// Výsledek rozpoznání jednoho úseku (i proč se nepovedlo; ukazuje ho diagnostika).
@@ -229,154 +227,97 @@ enum SpeechDetector {
 
 // MARK: Zvuk
 
-/// Dekóduje zvuk vybraných úseků zdroje do 16 kHz mono (FFmpeg z MPVKit).
+/// Zvuk úseků titulků jako 16 kHz mono. Úsek se vezme z mezipaměti mpv (`dump-cache` do dočasného
+/// souboru) a dekóduje FFmpegem z MPVKit: žádné druhé spojení na zdroj (některé zdroje ho odmítnou)
+/// a žádná data navíc. Úsek musí být v mezipaměti, tj. kousek dopředu nebo nedávno přehraný.
 final class AudioSnippetReader: @unchecked Sendable {
-    private let url: URL
-    private let headers: [String: String]
+    /// Zapíše úsek mezipaměti do souboru; vrací popis chyby, nebo nil.
+    typealias Dump = @Sendable (_ start: Double, _ end: Double, _ path: String) -> String?
+
+    private let dump: Dump
     private let queue = DispatchQueue(label: "fuze.audio-snippets", qos: .utility)
-    private var format: UnsafeMutablePointer<AVFormatContext>?
-    private var codec: UnsafeMutablePointer<AVCodecContext>?
-    private var resampler: OpaquePointer?
-    private var streamIndex: Int32 = -1
-    private var failed = false
-    private var openError: String?
 
     static let sampleRate: Int32 = 16_000
     /// AVERROR_EOF a AVERROR(EAGAIN) jsou v C makra, Swift je nevidí.
     private static let errorEOF: Int32 = -0x2046_4F45
     private static let errorAgain: Int32 = -EAGAIN
 
-    init(url: URL, headers: [String: String]) {
-        self.url = url
-        self.headers = headers
+    init(dump: @escaping Dump) {
+        self.dump = dump
     }
 
-    deinit {
-        avcodec_free_context(&codec)
-        swr_free(&resampler)
-        avformat_close_input(&format)
-    }
-
-    /// Vzorky úseku, nebo popis chyby (který krok FFmpeg selhal a proč).
+    /// Vzorky úseku, nebo popis chyby.
     func samples(from start: Double, to end: Double) async -> (samples: [Float]?, error: String?) {
         await withCheckedContinuation { continuation in
             queue.async {
-                self.lastError = nil
-                let samples = self.read(from: start, to: end)
-                continuation.resume(returning: (samples, samples == nil ? self.lastError ?? "žádný zvuk v úseku" : nil))
+                let file = FileManager.default.temporaryDirectory.appending(path: "fuze-voice-\(UUID().uuidString).mkv")
+                defer { try? FileManager.default.removeItem(at: file) }
+                if let error = self.dump(start, end, file.path) {
+                    continuation.resume(returning: (nil, "mezipaměť: \(error)"))
+                    return
+                }
+                continuation.resume(returning: Self.decode(file.path, maxSeconds: end - start + 0.5))
             }
         }
     }
 
-    private var lastError: String?
-
-    /// Zapamatuje chybu kroku i s textem chyby FFmpeg.
-    @discardableResult
-    private func fail(_ step: String, _ code: Int32? = nil) -> Bool {
-        if let code {
-            var buffer = [CChar](repeating: 0, count: 256)
-            av_strerror(code, &buffer, buffer.count)
-            lastError = "\(step): \(String(cString: buffer))"
-        } else {
-            lastError = step
-        }
-        return false
+    private static func message(_ step: String, _ code: Int32) -> String {
+        var buffer = [CChar](repeating: 0, count: 256)
+        av_strerror(code, &buffer, buffer.count)
+        return "\(step): \(String(cString: buffer))"
     }
 
-    private func open() -> Bool {
-        if resampler != nil { return true }
-        // Otevření se nezkouší pořád dokola; chyba z prvního pokusu zůstane.
-        if failed { return fail(openError ?? "otevření selhalo") }
-        failed = true
-        defer { if resampler == nil { openError = lastError } }
-        var options: OpaquePointer?
-        let headerText = headers.filter { !($0.key + $0.value).contains(where: \.isNewline) }
-            .map { "\($0.key): \($0.value)\r\n" }.joined()
-        if !headerText.isEmpty { av_dict_set(&options, "headers", headerText, 0) }
-        // Stejný User-Agent jako mpv, ať server nerozlišuje druhé spojení (hlavička z addonu má přednost).
-        if !headers.keys.contains(where: { $0.lowercased() == "user-agent" }) {
-            av_dict_set(&options, "user_agent", "libmpv", 0)
-        }
-        av_dict_set(&options, "reconnect", "1", 0)
-        av_dict_set(&options, "rw_timeout", "15000000", 0)
-        defer { av_dict_free(&options) }
-        var context: UnsafeMutablePointer<AVFormatContext>?
-        let path = url.isFileURL ? url.path : url.absoluteString
-        let opened = avformat_open_input(&context, path, nil, &options)
-        guard opened >= 0, let context else { return fail("otevření", opened) }
-        format = context
+    /// Všechen zvuk první zvukové stopy souboru (úsek z mezipaměti je jen kousek kolem titulku).
+    private static func decode(_ path: String, maxSeconds: Double) -> (samples: [Float]?, error: String?) {
+        var format: UnsafeMutablePointer<AVFormatContext>?
+        let opened = avformat_open_input(&format, path, nil, nil)
+        guard opened >= 0, let context = format else { return (nil, message("otevření úseku", opened)) }
+        defer { avformat_close_input(&format) }
         let info = avformat_find_stream_info(context, nil)
-        guard info >= 0 else { return fail("čtení stop", info) }
+        guard info >= 0 else { return (nil, message("čtení stop", info)) }
         var decoder: UnsafePointer<AVCodec>?
         let index = av_find_best_stream(context, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0)
-        guard index >= 0, let decoder else { return fail("zvuková stopa", index) }
-        streamIndex = index
-        // Ostatní stopy se nedekódují (u prokládaného souboru se ale stejně čtou).
+        guard index >= 0, let decoder, let stream = context.pointee.streams[Int(index)] else {
+            return (nil, message("zvuková stopa", index))
+        }
         for i in 0..<Int(context.pointee.nb_streams) where Int32(i) != index {
             context.pointee.streams[i]?.pointee.discard = AVDISCARD_ALL
         }
-        guard let stream = context.pointee.streams[Int(index)], let codec = avcodec_alloc_context3(decoder) else {
-            return fail("dekodér")
-        }
-        self.codec = codec
+        var codecContext = avcodec_alloc_context3(decoder)
+        defer { avcodec_free_context(&codecContext) }
+        guard let codec = codecContext else { return (nil, "dekodér") }
         let parameters = avcodec_parameters_to_context(codec, stream.pointee.codecpar)
-        guard parameters >= 0 else { return fail("parametry dekodéru", parameters) }
+        guard parameters >= 0 else { return (nil, message("parametry dekodéru", parameters)) }
         let codecOpened = avcodec_open2(codec, decoder, nil)
-        guard codecOpened >= 0 else { return fail("dekodér \(String(cString: decoder.pointee.name))", codecOpened) }
+        guard codecOpened >= 0 else { return (nil, message("dekodér \(String(cString: decoder.pointee.name))", codecOpened)) }
         var mono = AVChannelLayout()
         av_channel_layout_default(&mono, 1)
-        var swr: OpaquePointer?
-        guard swr_alloc_set_opts2(&swr, &mono, AV_SAMPLE_FMT_FLT, Self.sampleRate,
+        var resamplerContext: OpaquePointer?
+        defer { swr_free(&resamplerContext) }
+        guard swr_alloc_set_opts2(&resamplerContext, &mono, AV_SAMPLE_FMT_FLT, sampleRate,
                                   &codec.pointee.ch_layout, codec.pointee.sample_fmt, codec.pointee.sample_rate,
-                                  0, nil) >= 0, let swr, swr_init(swr) >= 0 else { return fail("převzorkování") }
-        resampler = swr
-        failed = false
-        return true
-    }
-
-    private func read(from start: Double, to end: Double) -> [Float]? {
-        guard open(), let format, let codec, let resampler,
-              let stream = format.pointee.streams[Int(streamIndex)] else { return nil }
-        let timeBase = av_q2d(stream.pointee.time_base)
-        guard timeBase > 0 else {
-            fail("časová základna")
-            return nil
+                                  0, nil) >= 0, let resampler = resamplerContext, swr_init(resampler) >= 0 else {
+            return (nil, "převzorkování")
         }
-        let seek = av_seek_frame(format, streamIndex, Int64(start / timeBase), AVSEEK_FLAG_BACKWARD)
-        guard seek >= 0 else {
-            fail("přeskok na \(Int(start)) s", seek)
-            return nil
-        }
-        avcodec_flush_buffers(codec)
-        swr_init(resampler)
         var packetPointer = av_packet_alloc()
         var framePointer = av_frame_alloc()
         defer {
             av_packet_free(&packetPointer)
             av_frame_free(&framePointer)
         }
-        guard let packet = packetPointer, let frame = framePointer else { return nil }
+        guard let packet = packetPointer, let frame = framePointer else { return (nil, "paměť") }
         var output: [Float] = []
-        var firstTime: Double?
-        let rate = Double(Self.sampleRate)
+        let limit = Int(maxSeconds * Double(sampleRate))
         var readStatus: Int32 = 0
-        var packets = 0
         reading: while true {
-            readStatus = av_read_frame(format, packet)
+            readStatus = av_read_frame(context, packet)
             if readStatus < 0 { break }
-            packets += 1
             defer { av_packet_unref(packet) }
-            guard packet.pointee.stream_index == streamIndex, avcodec_send_packet(codec, packet) >= 0 else { continue }
+            guard packet.pointee.stream_index == index, avcodec_send_packet(codec, packet) >= 0 else { continue }
             while true {
                 let status = avcodec_receive_frame(codec, frame)
-                if status == Self.errorAgain || status == Self.errorEOF || status < 0 { break }
+                if status == errorAgain || status == errorEOF || status < 0 { break }
                 defer { av_frame_unref(frame) }
-                let pts = frame.pointee.best_effort_timestamp
-                let time = pts == Int64.min ? (firstTime ?? start) : Double(pts) * timeBase
-                let duration = Double(frame.pointee.nb_samples) / Double(max(frame.pointee.sample_rate, 1))
-                if time + duration < start { continue }
-                if time > end { break reading }
-                if firstTime == nil { firstTime = time }
                 let capacity = swr_get_out_samples(resampler, frame.pointee.nb_samples)
                 guard capacity > 0, let data = frame.pointee.extended_data else { continue }
                 var buffer = [Float](repeating: 0, count: Int(capacity))
@@ -386,21 +327,13 @@ final class AudioSnippetReader: @unchecked Sendable {
                     return swr_convert(resampler, &out, capacity, input, frame.pointee.nb_samples)
                 }
                 if converted > 0 { output += buffer.prefix(Int(converted)) }
-                if Double(output.count) / rate > end - start + 1 { break reading }
+                if output.count >= limit { break reading }
             }
         }
-        guard let firstTime, !output.isEmpty else {
-            if readStatus < 0, readStatus != Self.errorEOF {
-                fail("čtení (\(packets) paketů)", readStatus)
-            } else {
-                fail("žádný zvuk v úseku (\(packets) paketů)")
-            }
-            return nil
+        guard !output.isEmpty else {
+            if readStatus < 0, readStatus != errorEOF { return (nil, message("čtení úseku", readStatus)) }
+            return (nil, "v úseku není zvuk")
         }
-        // Oříznutí na úsek titulku (rámce začínají před ním).
-        let skip = max(0, Int((start - firstTime) * rate))
-        let length = Int((end - start) * rate)
-        guard skip < output.count else { return nil }
-        return Array(output[skip..<min(output.count, skip + length)])
+        return (Array(output.prefix(limit)), nil)
     }
 }

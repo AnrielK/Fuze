@@ -121,7 +121,8 @@ struct PlayerView: View {
             }
             if player.translating, PlaybackPreferences.translateEngine == .offline, OfflineTranslator.usesGenderHints,
                VoiceGenderSettings.isEnabled, VoiceModelStore.isInstalledOnDisk {
-                voice = VoiceAnalyzer(url: playback.url, headers: playback.headers)
+                let cache = player.cacheAccess
+                voice = VoiceAnalyzer { start, end, path in cache.dump(from: start, to: end, path: path) }
             }
             if player.translating, PlaybackPreferences.translateEngine == .onDevice,
                let target = PlaybackPreferences.translateTarget {
@@ -269,10 +270,10 @@ struct PlayerView: View {
             pretranslation = (pretranslationKeys.filter { translated[$0] != nil }.count, total)
             guard let group = SubtitleGrouping.nextGroup(cues, time: player.time, isDone: { translated[$0] != nil },
                                                          complete: true, from: player.time - 1) else { break }
-            // S rozpoznáním hlasu jen pár minut dopředu: zvuk se čte ze zdroje a daleko dopředu
-            // by se stahovalo zbytečně (a po přeskoku by se zahodilo).
-            if voice != nil, group[0].start > player.time + 240 {
-                try? await Task.sleep(for: .seconds(2))
+            // S rozpoznáním hlasu jen tak daleko dopředu, kam sahá mezipaměť přehrávače
+            // (zvuk úseku se bere z ní).
+            if voice != nil, group[0].start > player.time + 15 {
+                try? await Task.sleep(for: .seconds(1))
                 continue
             }
             var newScene = group[0].start - lastEnd > 20 || group[0].start < lastEnd - 1
