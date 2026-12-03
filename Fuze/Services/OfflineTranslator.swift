@@ -253,7 +253,6 @@ actor OfflineTranslator {
             contexts[scene] = nil
             throw TranslatorError.badOutput
         }
-        let preference = Self.formalityPreference
         var text = Formality.choose(variants.map { $0.text }, scores: variants.map { $0.score },
                                     scene: preference != 0 ? preference * 3 : scenes[scene, default: 0],
                                     margin: preference != 0 ? 0.6 : 0.25, verbs: preference != 0)
