@@ -386,6 +386,9 @@ check(Formality.choose(["Chápete to?", "Chápeš to?"], scores: [-1.0, -1.5], s
       "raději tykat")
 check(Formality.choose(["Chápete to?", "Chápeš to?"], scores: [-1.0, -1.5], scene: -3), "Chápete to?",
       "podle scény jen o málo horší varianta")
+check(SubtitleText.trimLeakedStart("... Ona... připravte mou loď.", source: "Get my ship ready."),
+      "Připravte mou loď.", "zbytek předchozí repliky se ořízne")
+check(SubtitleText.trimLeakedStart("…a pak odešel.", source: "…and then he left."), "…a pak odešel.", "výpustka v originálu zůstane")
 let memory = SpeakerMemory()
 var injected = SpeakerTracker(cast: troy)
 injected.previous = SpeakerTracker.Previous(end: 2, speaker: .female, addressee: nil, addresseeName: nil,

@@ -374,8 +374,11 @@ struct PlayerView: View {
             parts.append("k: \(name(addressee)) (\(speakers.addresseeSource?.rawValue ?? "?"))")
         }
         // Podobnost otisku hlasu s předchozí a následující replikou (1 = stejný hlas).
-        let similarity = [("předtím", speakers.similarities.previous), ("další", speakers.similarities.next)]
+        var similarity = [("předtím", speakers.similarities.previous), ("další", speakers.similarities.next)]
             .compactMap { label, value in value.map { "\(label) \(String(format: "%.2f", $0))" } }
+        if let contrast = speakers.previousContrast {
+            similarity.append("rozdíl \(String(format: "%.2f", contrast))")
+        }
         if !similarity.isEmpty { parts.append("shoda hlasu: " + similarity.joined(separator: ", ")) }
         // Proč se nepoužil hlas následující repliky (kdo odpoví).
         if let next, next.recognized == nil, hint.addressee == nil {

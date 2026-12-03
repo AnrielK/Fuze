@@ -114,8 +114,6 @@ struct SpeakerTracker {
     /// to jistě jiný člověk, nad 0,7 stejný, mezi tím rozhodne srovnání s dřívějšími replikami scény.
     static let differentBelow: Float = 0.4
     static let sameAbove: Float = 0.7
-    /// O kolik víc se hlas musí podobat dřívější replice než té porovnávané, aby šlo o jiného člověka.
-    static let closerMargin: Float = 0.12
 
     /// Otisky dřívějších replik scény (bez té předchozí); přehrávač je nastavuje ze sdílené paměti.
     var earlierPrints: [[Float]] = []
@@ -125,24 +123,36 @@ struct SpeakerTracker {
         return zip(a, b).reduce(0) { $0 + $1.0 * $1.1 }
     }
 
-    /// Stejný člověk? `earlier`: otisky dřívějších replik scény. Když se hlas víc podobá některé z nich
-    /// než porovnávané replice, mluví tu jiný člověk (rozhovor A–B–A: A se podobá A víc než B).
+    /// Jak jinak se `a` a `b` podobají dřívějším replikám scény (průměr rozdílů podobností). Je-li to
+    /// týž člověk, podobají se každé dřívější replice zhruba stejně (rozdíl ~0,03); jsou-li to dva lidé,
+    /// replikám jednoho z nich se jeden podobá víc (rozdíl ~0,15). Průměr přes víc replik je stálejší
+    /// než samotná podobnost dvou replik, kterou ve filmu ovlivní hudba a ruch.
+    static func contrast(_ a: [Float]?, _ b: [Float]?, earlier: [[Float]]) -> (value: Float, count: Int)? {
+        var differences: [Float] = []
+        for print in earlier {
+            guard let toA = similarity(a, print), let toB = similarity(b, print),
+                  max(toA, toB) >= 0.45, toA < 0.995, toB < 0.995 else { continue }
+            differences.append(abs(toA - toB))
+        }
+        guard !differences.isEmpty else { return nil }
+        return (differences.reduce(0, +) / Float(differences.count), differences.count)
+    }
+
+    /// Stejný člověk? `earlier`: otisky dřívějších replik scény.
     static func person(_ a: [Float]?, _ b: [Float]?, earlier: [[Float]] = []) -> Person? {
         guard let value = similarity(a, b) else { return nil }
         if value < differentBelow { return .different }
-        // Dřívější replika, které se hlas podobá zřetelně víc než porovnávané, a která sama je zřetelně
-        // jiná než porovnávaná (jinak by šlo o tři repliky téhož člověka s kolísavým otiskem).
-        let otherSpeaker = earlier.contains { print in
-            guard let close = similarity(a, print), let toB = similarity(b, print) else { return false }
-            return close >= 0.6 && close >= value + closerMargin && toB <= close - closerMargin
-        }
-        if otherSpeaker { return .different }
+        let contrast = contrast(a, b, earlier: earlier)
+        if let contrast, contrast.value >= 0.1, value < 0.75 { return .different }
         if value > sameAbove { return .same }
+        if let contrast, contrast.count >= 2, contrast.value <= 0.04, value >= 0.55 { return .same }
         return nil
     }
 
     /// Podobnost hlasu s předchozí a následující replikou (diagnostika).
     private(set) var similarities: (previous: Float?, next: Float?) = (nil, nil)
+    /// Rozdíl podobností k dřívějším replikám (`contrast`) vůči předchozí replice (diagnostika).
+    private(set) var previousContrast: Float?
 
     /// Odkud je poslední odhad (diagnostika v přehrávači).
     enum Source: String, Sendable {
@@ -168,6 +178,7 @@ struct SpeakerTracker {
     mutating func hint(for group: [SubtitleCue], voice: Gender? = nil, voicePrint: [Float]? = nil,
                        next: Gender? = nil, nextPrint: [Float]? = nil) -> GenderHint {
         similarities = (Self.similarity(voicePrint, previous?.voicePrint), Self.similarity(voicePrint, nextPrint))
+        previousContrast = Self.contrast(voicePrint, previous?.voicePrint, earlier: earlierPrints)?.value
         guard let first = group.first, let last = group.last else {
             speakerSource = nil
             addresseeSource = nil
