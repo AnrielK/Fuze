@@ -105,6 +105,8 @@ struct SpeakerTracker {
         let addresseeCertain: Bool
         /// Otisk hlasu (VoiceAnalyzer), podle kterého se pozná, jestli mluví stejný člověk.
         var voicePrint: [Float]? = nil
+        /// Začátek textu repliky (diagnostika: na kterou repliku se navazovalo).
+        var text: String? = nil
     }
     var previous: Previous?
 
@@ -244,7 +246,8 @@ struct SpeakerTracker {
         previous = Previous(end: last.end, speaker: speaker, addressee: addressee,
                             addresseeName: vocative.names.count == 1 ? vocative.names.first : nil,
                             speakerCertain: speakerCertain, addresseeCertain: addresseeCertain,
-                            voicePrint: speakerSource == .voice ? voicePrint : nil)
+                            voicePrint: speakerSource == .voice ? voicePrint : nil,
+                            text: String(text.prefix(24)))
         return GenderHint(speaker: speaker, addressee: addressee, speakerCertain: speakerCertain,
                           addresseeCertain: addresseeCertain)
     }
