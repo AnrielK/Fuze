@@ -131,6 +131,9 @@ final class VoiceAnalyzer: @unchecked Sendable {
     private let reader: AudioSnippetReader
     /// Pod touto jistotou se hlas nepoužije (hudba, víc lidí, šum).
     static let minimumConfidence = 0.8
+    /// Výsledky podle času úseku: následující replika se rozpoznává dopředu a pak znovu.
+    private let lock = NSLock()
+    private var results: [String: Result] = [:]
 
     init(dump: @escaping AudioSnippetReader.Dump) {
         reader = AudioSnippetReader(dump: dump)
@@ -170,6 +173,19 @@ final class VoiceAnalyzer: @unchecked Sendable {
     }
 
     func analyze(from start: Double, to end: Double) async -> Result {
+        let key = String(format: "%.2f-%.2f", start, end)
+        if let known = lock.withLock({ results[key] }) { return known }
+        let result = await recognize(from: start, to: end)
+        // Chyby mezipaměti se nepamatují (úsek tam může být později).
+        if case .noAudio = result.status { return result }
+        lock.withLock {
+            if results.count > 500 { results.removeAll() }
+            results[key] = result
+        }
+        return result
+    }
+
+    private func recognize(from start: Double, to end: Double) async -> Result {
         // Krátké repliky („Yes.“) mívají časy titulku těsně kolem slova; trochu se rozšíří.
         let short = end - start < 1.2
         let from = max(0, start - (short ? 0.25 : 0))

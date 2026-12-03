@@ -235,7 +235,8 @@ struct PlayerView: View {
             speakers.cast = cast
             await waitForCache(group)
             let heard = await voice?.analyze(from: group[0].start, to: group[group.count - 1].end)
-            let hint = speakers.hint(for: group, voice: heard?.recognized)
+            let next = await nextVoice(after: group, in: player.subtitleLines)
+            let hint = speakers.hint(for: group, voice: heard?.recognized, next: next)
             describe(group, heard: heard, hint: hint, speakers: speakers)
             let results = await SubtitleGrouping.translate(group) { text in
                 defer { newScene = false }
@@ -285,7 +286,8 @@ struct PlayerView: View {
             if newScene { speakers.reset() }
             await waitForCache(group)
             let heard = await voice?.analyze(from: group[0].start, to: group[group.count - 1].end)
-            let hint = speakers.hint(for: group, voice: heard?.recognized)
+            let next = await nextVoice(after: group, in: cues)
+            let hint = speakers.hint(for: group, voice: heard?.recognized, next: next)
             describe(group, heard: heard, hint: hint, speakers: speakers)
             let results = await SubtitleGrouping.translate(group) { text in
                 defer { newScene = false }
@@ -312,6 +314,14 @@ struct PlayerView: View {
         while !Task.isCancelled, group[0].start - player.time > 5, group[0].start - player.time < 60 {
             try? await Task.sleep(for: .milliseconds(250))
         }
+    }
+
+    /// Hlas repliky, která hned následuje (do 4 s): kdo odpovídá, bývá oslovený.
+    private func nextVoice(after group: [SubtitleCue], in lines: [SubtitleCue]) async -> Gender? {
+        guard let voice, let end = group.last?.end,
+              let next = lines.filter({ $0.start >= end - 0.1 && $0.start - end <= 4 && !group.contains($0) })
+                .min(by: { $0.start < $1.start }) else { return nil }
+        return await voice.analyze(from: next.start, to: next.end).recognized
     }
 
     /// Diagnostika pod titulkem: co se rozpoznalo a odkud.

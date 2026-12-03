@@ -265,6 +265,7 @@ check(forms("Paris", .male), ["Parise", "Parisovi", "Parisi", "Parisem", "Paris�
 check(forms("Hector", .male), ["Hectora", "Hectorovi", "Hectore", "Hectorem", "Hectorův"], "Hector")
 check(forms("Jack", .male), ["Jacka", "Jackovi", "Jacku", "Jackem", "Jackův"], "Jack")
 check(forms("Odysseus", .male), ["Odyssea", "Odysseovi", "Odyssee", "Odysseem", "Odysseův"], "Odysseus")
+check(NameDeclension.form(of: "Menelaus", gender: .male, case: .nominative), "Menelaus", "1. pád jména na -us")
 check(forms("Achilles", .male), ["Achilla", "Achillovi", "Achille", "Achillem", "Achillův"], "Achilles")
 check(forms("Charles", .male), ["Charlese", "Charlesovi", "Charlesi", "Charlesem", "Charlesův"], "Charles není řecké")
 check(forms("Bruno", .male), ["Bruna", "Brunovi", "Bruno", "Brunem", "Brunův"], "Bruno")
@@ -313,6 +314,10 @@ check(agree("Byl jsem v hotelu a šel jsem dál.", .female, nil), "Byla jsem v h
 check(agree("Byla to síla, kterou jsem měla.", .male, nil), "Byla to síla, kterou jsem měl.", "síla zůstane, věta bez jsem taky")
 check(agree("Viděl jsem Paris.", .female, nil), "Viděla jsem Paris.", "jméno se nemění")
 check(agree("Šel jsem domů.", nil, .female), "Šel jsem domů.", "bez rodu mluvčího beze změny")
+check(agree("Než jsi přišel do Sparty, byl jsem duch.", .female, nil), "Než jsi přišel do Sparty, byla jsem duch.",
+      "obě osoby: rozdělení po čárce")
+check(agree("Než jsi přišel do Sparty, byl jsem duch.", .female, .male), "Než jsi přišel do Sparty, byla jsem duch.",
+      "obě osoby, oba rody")
 
 var duo = SpeakerTracker(cast: troy)
 _ = duo.hint(for: [SubtitleCue(text: "Where are you going?", start: 0, end: 1)], voice: .male)
@@ -321,6 +326,14 @@ check([helenFirst.addressee], [.male], "odpověď muži")
 check(helenFirst.addresseeCertain, true, "obojí z hlasu = jisté")
 let helenAgain = duo.hint(for: [SubtitleCue(text: "Far away.", start: 2.5, end: 3)], voice: .female)
 check([helenAgain.addressee], [.male], "stejná mluvčí oslovuje stále muže")
+var later = SpeakerTracker(cast: troy)
+_ = later.hint(for: [SubtitleCue(text: "Last night was a mistake.", start: 0, end: 2)], voice: .female)
+let paris = later.hint(for: [SubtitleCue(text: "That's what you said last night.", start: 6, end: 8)], voice: .male)
+check([paris.addressee], [.female], "hlasy se střídají i po pauze 4 s")
+var opening = SpeakerTracker(cast: troy)
+let first = opening.hint(for: [SubtitleCue(text: "You shouldn't be here.", start: 0, end: 2)], voice: .female, next: .male)
+check([first.addressee], [.male], "oslovený podle toho, kdo hned odpoví")
+check(first.addresseeCertain, true, "odpovídající hlas je jistý")
 
 print(failures == 0 ? "✓ všech \(passed) testů prošlo" : "✗ \(failures) selhalo, \(passed) prošlo")
 exit(failures == 0 ? 0 : 1)

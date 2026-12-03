@@ -106,13 +106,14 @@ struct SpeakerTracker {
 
     /// Odkud je poslední odhad (diagnostika v přehrávači).
     enum Source: String, Sendable {
-        case label = "popisek", voice = "hlas", reply = "odpověď", vocative = "oslovení"
+        case label = "popisek", voice = "hlas", reply = "odpověď", vocative = "oslovení", next = "kdo odpoví"
     }
     private(set) var speakerSource: Source?
     private(set) var addresseeSource: Source?
 
     /// Rychlá odpověď: do takové pauzy se další replika bere jako reakce na předchozí.
     static let replyGap = 2.5
+    static let voicedReplyGap = 8.0
 
     init(cast: CastGenders = CastGenders()) {
         self.cast = cast
@@ -121,7 +122,9 @@ struct SpeakerTracker {
     mutating func reset() { previous = nil }
 
     /// Nápověda pro skupinu titulků (jedna věta); zároveň si ji zapamatuje pro další repliku.
-    mutating func hint(for group: [SubtitleCue], voice: Gender? = nil) -> GenderHint {
+    /// - `voice`: rod z hlasu této repliky; `next`: rod z hlasu hned následující repliky (kdo odpovídá,
+    ///   bývá oslovený).
+    mutating func hint(for group: [SubtitleCue], voice: Gender? = nil, next: Gender? = nil) -> GenderHint {
         guard let first = group.first, let last = group.last else {
             speakerSource = nil
             addresseeSource = nil
@@ -136,7 +139,10 @@ struct SpeakerTracker {
             addresseeSource = nil
             return GenderHint()
         }
-        let isReply = previous.map { first.start - $0.end <= Self.replyGap && first.start >= $0.end - 1 } ?? false
+        // Mluvčí poznaní z hlasu, kteří se střídají, spolu mluví i po delší pauze.
+        let voiced = voice != nil && previous?.speakerCertain == true
+        let gap = voiced ? Self.voicedReplyGap : Self.replyGap
+        let isReply = previous.map { first.start - $0.end <= gap && first.start >= $0.end - 1 } ?? false
         let vocative = vocatives(in: text)
 
         // Popisek je jistý, hlas skoro jistý, odpověď na oslovení jen odhad.
@@ -167,6 +173,12 @@ struct SpeakerTracker {
                 addresseeCertain = previous.speakerCertain && speakerCertain && speaker != previousSpeaker
             }
             addresseeSource = addressee != nil ? .reply : nil
+        }
+        if addressee == nil, vocative.names.isEmpty, speakerCertain, let speaker, let next, next != speaker {
+            // Hned odpovídá hlas jiného rodu: k němu replika nejspíš mířila.
+            addressee = next
+            addresseeCertain = true
+            addresseeSource = .next
         }
         previous = Previous(end: last.end, speaker: speaker, addressee: addressee,
                             addresseeName: vocative.names.count == 1 ? vocative.names.first : nil,

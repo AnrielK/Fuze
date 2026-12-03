@@ -39,6 +39,7 @@ enum NameDeclension {
         // Řecká a latinská -us/-eus: Odysseus → Odyssea, Odysseovi, Odyssee, Odysseem, Odysseův.
         if lower.hasSuffix("us"), lower.count > 4 {
             let stem = String(name.dropLast(2))
+            if c == .nominative { return name }
             return regular(stem, c, genitive: "a", vocative: "e", possessive: possessiveSuffix)
         }
         switch last {

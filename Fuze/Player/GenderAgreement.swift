@@ -67,6 +67,19 @@ enum GenderAgreement {
         let lowers = range.map { words[$0].text.lowercased() }
         let first = lowers.contains(where: firstPerson.contains)
         let second = lowers.contains(where: secondPerson.contains)
+        if first, second {
+            // „Než jsi přišel do Sparty, byl jsem duch.“: obě osoby, rozdělí se po čárkách.
+            let commas = range.filter { !words[$0].isWord && words[$0].text.contains(",") }
+            guard !commas.isEmpty else { return }
+            var start = range.lowerBound
+            for comma in commas + [range.upperBound] {
+                if comma > start {
+                    fix(&words, start..<comma, speaker: speaker, addressee: addressee, protected: protected)
+                }
+                start = comma + 1
+            }
+            return
+        }
         guard first != second, let target = first ? speaker : addressee else { return }
         let auxiliaries = first ? firstPerson : secondPerson
         let wordIndices = range.filter { words[$0].isWord }
