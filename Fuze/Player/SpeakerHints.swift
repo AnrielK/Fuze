@@ -131,7 +131,7 @@ struct SpeakerTracker {
         var differences: [Float] = []
         for print in earlier {
             guard let toA = similarity(a, print), let toB = similarity(b, print),
-                  max(toA, toB) >= 0.45, toA < 0.995, toB < 0.995 else { continue }
+                  max(toA, toB) >= 0.45, toA < 0.9999, toB < 0.9999 else { continue }
             differences.append(abs(toA - toB))
         }
         guard !differences.isEmpty else { return nil }
