@@ -38,6 +38,27 @@ enum SubtitleText {
 
     static func hasLetters(_ text: String) -> Bool { text.contains(where: \.isLetter) }
 
+    /// Text paketu titulků z videa bez formátování: u ASS za osmou čárkou (ReadOrder, Layer, Style,
+    /// Name, okraje, Effect), bez {\značek}; u SRT bez HTML značek.
+    static func packetText(_ packet: String, ass: Bool) -> String {
+        var text = packet
+        if ass {
+            let fields = text.split(separator: ",", maxSplits: 8, omittingEmptySubsequences: false)
+            if fields.count == 9 { text = String(fields[8]) }
+            text = text.replacingOccurrences(of: #"\{[^}]*\}"#, with: "", options: .regularExpression)
+            text = text.replacingOccurrences(of: "\\N", with: "\n").replacingOccurrences(of: "\\n", with: "\n")
+                .replacingOccurrences(of: "\\h", with: " ")
+        }
+        text = text.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Volné porovnání textu titulku (jen písmena a číslice, malými): titulky z mezipaměti
+    /// a z přehrávače se můžou lišit formátováním.
+    static func looseKey(_ text: String) -> String {
+        String(text.lowercased().filter { $0.isLetter || $0.isNumber })
+    }
+
     /// Řádek celý velkými písmeny (titulky pro neslyšící, křik).
     static func isAllCaps(_ text: String) -> Bool {
         let letters = text.filter(\.isLetter)

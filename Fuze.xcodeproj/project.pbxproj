@@ -53,6 +53,7 @@
 		6A1F0C2E9B7D4E5F8A3C1D30 /* LLMPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1F0C2E9B7D4E5F8A3C1D31 /* LLMPrompt.swift */; };
 		117F6E75B9E967918B43312D /* SpeakerHints.swift in Sources */ = {isa = PBXBuildFile; fileRef = F44128EDE3649CA731EE5281 /* SpeakerHints.swift */; };
 		19BFFFF6D1A6BBDC04563CBA /* VoiceGender.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF006944384C0DF62A25DCB /* VoiceGender.swift */; };
+		6A1F0C2E9B7D4E5F8A3C1D40 /* SubtitleCacheReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1F0C2E9B7D4E5F8A3C1D41 /* SubtitleCacheReader.swift */; };
 		4795EA2C584CDF1BC94E9A39 /* NameDeclension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 868BBA1A370FFBB43376B28E /* NameDeclension.swift */; };
 		2F99C4050ED09E1A5A685D08 /* GenderAgreement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85719CBEDDC6FC3C764C4F25 /* GenderAgreement.swift */; };
 /* End PBXBuildFile section */
@@ -106,6 +107,7 @@
 		6A1F0C2E9B7D4E5F8A3C1D31 /* LLMPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLMPrompt.swift; sourceTree = "<group>"; };
 		F44128EDE3649CA731EE5281 /* SpeakerHints.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeakerHints.swift; sourceTree = "<group>"; };
 		5EF006944384C0DF62A25DCB /* VoiceGender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceGender.swift; sourceTree = "<group>"; };
+		6A1F0C2E9B7D4E5F8A3C1D41 /* SubtitleCacheReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleCacheReader.swift; sourceTree = "<group>"; };
 		868BBA1A370FFBB43376B28E /* NameDeclension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NameDeclension.swift; sourceTree = "<group>"; };
 		85719CBEDDC6FC3C764C4F25 /* GenderAgreement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenderAgreement.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -147,6 +149,7 @@
 				85719CBEDDC6FC3C764C4F25 /* GenderAgreement.swift */,
 				868BBA1A370FFBB43376B28E /* NameDeclension.swift */,
 				5EF006944384C0DF62A25DCB /* VoiceGender.swift */,
+				6A1F0C2E9B7D4E5F8A3C1D41 /* SubtitleCacheReader.swift */,
 				F44128EDE3649CA731EE5281 /* SpeakerHints.swift */,
 				2AF3147E4BB316615C9649BF /* SubtitleFile.swift */,
 				3E5C21E3113B3AFF1D3F2D00 /* SubtitleText.swift */,
@@ -317,6 +320,7 @@
 				2F99C4050ED09E1A5A685D08 /* GenderAgreement.swift in Sources */,
 				4795EA2C584CDF1BC94E9A39 /* NameDeclension.swift in Sources */,
 				19BFFFF6D1A6BBDC04563CBA /* VoiceGender.swift in Sources */,
+				6A1F0C2E9B7D4E5F8A3C1D40 /* SubtitleCacheReader.swift in Sources */,
 				117F6E75B9E967918B43312D /* SpeakerHints.swift in Sources */,
 				335AE8319007487F374C45A2 /* SubtitleFile.swift in Sources */,
 				DC6899589BAC04A2412B509D /* SubtitleText.swift in Sources */,

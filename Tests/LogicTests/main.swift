@@ -410,6 +410,10 @@ check(LLMPrompt.parse("```json\n[\"Ano.\"]\n```", count: 1) ?? [], ["Ano."], "od
 check(LLMPrompt.parse("{\"lines\": [\"Ano.\"]}", count: 2) == nil, true, "nesedí počet řádků")
 check(LLMPrompt.parse("{\"lines\": [{\"id\": 1, \"text\": \"Ano.\"}]}", count: 1) ?? [], ["Ano."], "řádky jako objekty")
 check(LLMPrompt.system(target: "cs").contains("Czech"), true, "cílový jazyk v zadání")
+check(SubtitleText.packetText("0,0,Default,,0,0,0,,{\\i1}Do you love me,\\Nbrother?{\\i0}", ass: true),
+      "Do you love me,\nbrother?", "text paketu ASS")
+check(SubtitleText.packetText("<i>Drop sail!</i>", ass: false), "Drop sail!", "text paketu SRT")
+check(SubtitleText.looseKey("- Yes.\n- No!"), SubtitleText.looseKey("-Yes. -No"), "volné porovnání")
 let memory = SpeakerMemory()
 var injected = SpeakerTracker(cast: troy)
 injected.previous = SpeakerTracker.Previous(end: 2, speaker: .female, addressee: nil, addresseeName: nil,
