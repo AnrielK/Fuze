@@ -71,12 +71,15 @@ actor LLMTranslator {
     private var memory: [String: String] = [:]
     private var recent: [(source: String, translation: String)] = []
     private var busy = false
+    /// Název filmu nebo dílu („Troja (2004)“): model pak zná postavy a vztahy mezi nimi.
+    private var work = ""
 
     func cached(_ text: String) -> String? { memory[text] }
 
-    func reset() {
+    func reset(work: String = "") {
         memory = [:]
         recent = []
+        self.work = work
     }
 
     /// Přeloží repliku; spolu s ní pošle `upcoming` (další ještě nepřeložené repliky), aby se
@@ -128,7 +131,7 @@ actor LLMTranslator {
                          characters: [(name: String, gender: Gender)], maxAttempts: Int = 5) async throws -> [String] {
         guard let key = provider.key else { throw LLMError.noKey(provider.name) }
         let system = LLMPrompt.system(target: target)
-        let user = LLMPrompt.user(lines: lines, previous: recent, characters: characters)
+        let user = LLMPrompt.user(lines: lines, previous: recent, characters: characters, work: work)
         var attempt = 0
         while true {
             attempt += 1

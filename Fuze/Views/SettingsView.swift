@@ -848,6 +848,7 @@ private struct OfflineModelRow: View {
     @AppStorage(VoiceGenderSettings.key) private var voiceGender = false
     @AppStorage(OfflineTranslator.namesKey) private var declinesNames = true
     @AppStorage(OfflineTranslator.formalityKey) private var formality = 0
+    @AppStorage(AddressPlanner.enabledKey) private var aiAddress = true
     @AppStorage(SpeakerDiagnostics.key) private var diagnostics = false
     @State private var voiceStore = VoiceModelStore.shared
 
@@ -885,6 +886,14 @@ private struct OfflineModelRow: View {
                         Text("Podle scény").tag(0)
                         Text("Raději tykat").tag(-1)
                         Text("Raději vykat").tag(1)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Oslovení a rod podle AI", isOn: $aiAddress)
+                            .disabled(!usesGenderHints)
+                        Text(AddressPlanner.provider.map {
+                            "\($0.name) jednou projde titulky a určí, kdo komu tyká, vyká a jakého je rodu. Překládá offline model, rozpis se uloží k filmu."
+                        } ?? "Potřebuje API klíč pro Gemini, Claude nebo ChatGPT (Účty).")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Toggle("Rozpoznávat hlas (muž, nebo žena)", isOn: $voiceGender)
                         .disabled(!usesGenderHints)

@@ -23,7 +23,7 @@ jobs:
         run: |
           xcrun swiftc -swift-version 5 -o logic-tests \
             Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleFile.swift Fuze/Player/SpeakerHints.swift Fuze/Player/NameDeclension.swift Fuze/Player/GenderAgreement.swift \
-            Fuze/Services/TarReader.swift Fuze/Services/SentencePiece.swift Fuze/Services/Glossary.swift Fuze/Services/LLMPrompt.swift \
+            Fuze/Services/TarReader.swift Fuze/Services/SentencePiece.swift Fuze/Services/Glossary.swift Fuze/Services/LLMPrompt.swift Fuze/Services/AddressPrompt.swift \
             Tests/LogicTests/main.swift
           ./logic-tests
 

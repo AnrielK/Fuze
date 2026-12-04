@@ -7,8 +7,13 @@ import Foundation
 /// 2. kdo odpovídá: na oslovení obvykle reaguje oslovený (jen při rychlé odpovědi),
 /// 3. popisky mluvčího v titulcích pro neslyšící („HELEN:“, „WOMAN:“),
 /// 4. hlas v úseku titulku (VoiceAnalyzer), je-li zapnutý.
-enum Gender: String, Sendable, Hashable {
+enum Gender: String, Sendable, Hashable, Codable {
     case female, male
+}
+
+/// Jak replika oslovuje: tykání, vykání jedné osobě, nebo množné číslo (skupina).
+enum Addressing: String, Sendable, Hashable, Codable {
+    case informal = "T", formal = "V", plural = "P"
 }
 
 /// Projeví se rod mluvčího / osloveného v češtině? Jen když anglická věta obsahuje minulý čas,
@@ -54,6 +59,8 @@ struct GenderHint: Hashable, Sendable {
     /// smí přepsat tvary v hotovém překladu (GenderAgreement).
     var speakerCertain = false
     var addresseeCertain = false
+    /// Oslovení z rozpisu od jazykového modelu (AddressPlanner); nil = podle scény.
+    var address: Addressing?
 
     var isEmpty: Bool { speaker == nil && addressee == nil }
 

@@ -17,7 +17,8 @@ enum LLMPrompt {
         You translate film and TV subtitles into \(language). The input is JSON:
         "lines" are consecutive subtitle lines to translate (a line may contain a line break, or two speakers \
         each starting with "-"); "previous" are earlier lines with their existing translations, only for \
-        continuity, do not translate them again; "characters" lists the cast with their gender.
+        continuity, do not translate them again; "characters" lists the cast with their gender; "film" names \
+        the film or episode: use what you know about its characters and their relationships.
         Rules:
         - Translate every line. Keep the order and the number of lines; never merge, split or skip lines. \
         Keep line breaks and leading dashes where they are.
@@ -34,8 +35,9 @@ enum LLMPrompt {
 
     /// Obsah zprávy: JSON s replikami, předchozími překlady a postavami.
     static func user(lines: [String], previous: [(source: String, translation: String)],
-                     characters: [(name: String, gender: Gender)]) -> String {
+                     characters: [(name: String, gender: Gender)], work: String = "") -> String {
         var payload: [String: Any] = ["lines": lines]
+        if !work.isEmpty { payload["film"] = work }
         if !previous.isEmpty {
             payload["previous"] = previous.map { ["source": $0.source, "translation": $0.translation] }
         }

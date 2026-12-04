@@ -1,7 +1,7 @@
 // Testy logiky titulků a offline překladu, které nepotřebují UIKit ani Core ML.
 // CI je zkompiluje spolu se soubory aplikace (viz .github/workflows/build.yml):
 //   swiftc -o logic-tests Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleFile.swift Fuze/Player/SpeakerHints.swift Fuze/Player/NameDeclension.swift Fuze/Player/GenderAgreement.swift \
-//     Fuze/Services/TarReader.swift Fuze/Services/SentencePiece.swift Tests/LogicTests/main.swift
+//     Fuze/Services/TarReader.swift Fuze/Services/SentencePiece.swift Fuze/Services/AddressPrompt.swift Tests/LogicTests/main.swift
 import Foundation
 
 var failures = 0
@@ -378,6 +378,20 @@ _ = boat.hint(for: [SubtitleCue(text: "You think you know something about love."
 let spat = boat.hint(for: [SubtitleCue(text: "You spat on him!", start: 4.5, end: 6)], voice: .male,
                      voicePrint: unit([1, 0.1, 1.2]))
 check([spat.addressee], [.male], "loď: Hektor odpovídá Parisovi")
+check(AddressPrompt.note("TMM Agamemnon>Achilles"), AddressNote(address: .informal, speaker: .male, addressee: .male), "kód s jmény")
+check(AddressPrompt.note("VMM Boy>Achilles"), AddressNote(address: .formal, speaker: .male, addressee: .male), "vykání")
+check(AddressPrompt.note("PM- Priam>princes"), AddressNote(address: .plural, speaker: .male, addressee: nil), "skupina")
+check(AddressPrompt.note("-F- ?"), AddressNote(address: nil, speaker: .female, addressee: nil), "bez oslovení")
+check(AddressPrompt.note("T, F, M"), AddressNote(address: .informal, speaker: .female, addressee: .male), "s čárkami")
+check(AddressPrompt.note("nonsense"), AddressNote(), "nesmysl")
+check(AddressPrompt.parse("```json\n{\"lines\": [\"TMM a>b\", \"--- ?\"]}\n```", count: 2) ?? [], ["TMM a>b", "--- ?"], "odpověď v bloku")
+check(AddressPrompt.parse("{\"lines\": [\"TMM\"]}", count: 2) == nil, true, "nesedí počet")
+let heardMale = GenderHint(speaker: .male, addressee: .female, speakerCertain: true, addresseeCertain: false)
+let mergedHint = heardMale.merged(with: AddressNote(address: .formal, speaker: .female, addressee: .male))
+check([mergedHint.speaker, mergedHint.addressee], [.male, .male], "hlas mluvčího má přednost, oslovený podle AI")
+check(mergedHint.address, .formal, "oslovení podle AI")
+check(AddressNote.merged([nil, AddressNote(speaker: .male), AddressNote(address: .plural)]),
+      AddressNote(address: .plural, speaker: .male), "poznámka pro skupinu titulků")
 check(SubtitleText.sentenceCount("Hector, Paris, young princes, come. Stand."), 2, "dvě věty")
 check(SubtitleText.sentenceCount("...he's the biggest man I've ever seen. I wouldn't want to fight him."), 2, "výpustka na začátku se nepočítá")
 check(SubtitleText.sentenceCount("Princes of Troy, on our last night together..."), 1, "výpustka na konci")

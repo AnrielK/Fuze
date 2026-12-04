@@ -201,12 +201,15 @@ actor OfflineTranslator {
         // Značky pro dotrénovaný model: jen jistý rod (hlas, popisek, oslovení) a oslovení podle volby
         // nebo scény. Nejistý odhad by model poslechl a zkazil rod, který by jinak trefil.
         // Oslovení skupiny platí pro tuto a další dvě repliky; pak množné číslo (vy) přebije tykání.
-        if SubtitleText.addressesGroup(source) {
+        // Rozpis od jazykového modelu (hint.address) má přednost: zná postavy a vztahy mezi nimi.
+        if hint.address == nil, SubtitleText.addressesGroup(source) {
             groupLines[scene] = 3
         }
-        let group = groupLines[scene, default: 0] > 0
+        let group = hint.address == .plural || hint.address == nil && groupLines[scene, default: 0] > 0
         groupLines[scene] = max(0, groupLines[scene, default: 0] - 1)
-        let preference = group ? 1 : Self.formalityPreference
+        // Volba v nastavení (tykat/vykat všem) platí; „Podle scény“ nechá rozhodnout rozpis.
+        let planned = hint.address == .formal ? 1 : hint.address == .informal ? -1 : 0
+        let preference = group ? 1 : Self.formalityPreference != 0 ? Self.formalityPreference : planned
         let sceneFormality = scenes[scene, default: 0]
         var tagNames: [String] = []
         if Self.usesGenderHints {
