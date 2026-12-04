@@ -184,6 +184,25 @@ actor LLMTranslator {
 
     /// Jeden požadavek na API; vrací text odpovědi modelu.
     static func send(system: String, user: String, provider: Provider, model: String, key: String) async throws -> String {
+        do {
+            return try await send(system: system, user: user, provider: provider, model: model, key: key, thinking: true)
+        } catch LLMError.http(400, let message) where provider == .gemini && message.lowercased().contains("think") {
+            // Starší nebo jiný model nastavení přemýšlení nezná: znovu bez něj.
+            return try await send(system: system, user: user, provider: provider, model: model, key: key, thinking: false)
+        }
+    }
+
+    /// Nízké přemýšlení pro Gemini: na překlad titulků stačí, odpověď je rychlejší a levnější
+    /// (přemýšlení se platí jako výstup). Gemini 3 má úrovně, 2.5 rozpočet tokenů.
+    static func geminiThinking(model: String) -> [String: Any]? {
+        let id = model.lowercased()
+        if id.contains("gemini-2.5") { return ["thinkingBudget": id.contains("pro") ? 128 : 0] }
+        if id.contains("gemini-2.0") || id.contains("gemini-1.") || id.contains("gemma") { return nil }
+        return ["thinkingLevel": "low"]
+    }
+
+    private static func send(system: String, user: String, provider: Provider, model: String, key: String,
+                             thinking: Bool) async throws -> String {
         var request: URLRequest
         let body: [String: Any]
         switch provider {
@@ -192,10 +211,12 @@ actor LLMTranslator {
             request = URLRequest(url: URL(string:
                 "https://generativelanguage.googleapis.com/v1beta/models/\(escaped):generateContent")!)
             request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+            var config: [String: Any] = ["responseMimeType": "application/json"]
+            if thinking, let level = geminiThinking(model: model) { config["thinkingConfig"] = level }
             body = [
                 "systemInstruction": ["parts": [["text": system]]],
                 "contents": [["role": "user", "parts": [["text": user]]]],
-                "generationConfig": ["responseMimeType": "application/json"],
+                "generationConfig": config,
             ]
         case .openai:
             // Responses API: nejnovější modely (GPT-6) jsou dělané hlavně pro ni.
