@@ -43,6 +43,14 @@ jobs:
           python-version: "3.11"
       - name: Install
         run: pip install "torch==2.5.0" "transformers==4.46.3" "coremltools==8.3.0" "scikit-learn==1.5.1" sentencepiece sacremoses "numpy<2"
+      - name: Check inputs
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          # Název modelu (uživatel/model) omylem do značky: převedl by se výchozí model pod špatnou značkou.
+          case "$TAG" in
+            */*) echo "::error::Do pole tag patří značka vydání, ne model. Model „$TAG“ zadej do custom_model a tag nech prázdný."; exit 1 ;;
+          esac
       - name: Convert
         env:
           OPUS_MODEL: ${{ inputs.custom_model || inputs.model }}
@@ -69,6 +77,9 @@ jobs:
           PRECISION: ${{ inputs.precision }}
           TAG: ${{ inputs.tag }}
         run: |
+          case "$TAG" in
+            */*) echo "::error::Značka vydání nesmí obsahovat „/“ ($TAG). Model z Hugging Face patří do pole custom_model, značku nech prázdnou."; exit 1 ;;
+          esac
           if [ -z "$TAG" ]; then
             # Stejné značky jako OfflineModelStore.Variant.url(version: 3).
             case "$MODEL" in

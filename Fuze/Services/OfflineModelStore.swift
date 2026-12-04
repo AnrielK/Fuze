@@ -11,7 +11,7 @@ final class OfflineModelStore {
     static let shared = OfflineModelStore()
 
     enum Variant: String, CaseIterable, Identifiable {
-        case standard, precise, big, bigCompact, bigPrecise, tagged
+        case standard, precise, big, bigCompact, bigPrecise, tagged, taggedCompact
         var id: String { rawValue }
 
         var name: String {
@@ -22,6 +22,7 @@ final class OfflineModelStore {
             case .bigCompact: "Velký úsporný, CZ i SK (asi 230 MB)"
             case .bigPrecise: "Velký přesnější, CZ i SK (asi 590 MB)"
             case .tagged: "Velký se značkami rodu a oslovení, CZ i SK (asi 590 MB)"
+            case .taggedCompact: "Velký se značkami, menší, CZ i SK (asi 300 MB)"
             }
         }
 
@@ -34,6 +35,7 @@ final class OfflineModelStore {
             case .bigCompact: "Velký úsporný"
             case .bigPrecise: "Velký přesnější"
             case .tagged: "Velký se značkami"
+            case .taggedCompact: "Velký se značkami, menší"
             }
         }
 
@@ -42,18 +44,18 @@ final class OfflineModelStore {
             switch self {
             case .standard: 115_000_000
             case .precise: 215_000_000
-            case .big: 305_000_000
+            case .big, .taggedCompact: 305_000_000
             case .bigCompact: 235_000_000
             case .bigPrecise, .tagged: 595_000_000
             }
         }
 
         /// Velký model umí i slovenštinu.
-        var languages: [String] { [.big, .bigCompact, .bigPrecise, .tagged].contains(self) ? ["cs", "sk"] : ["cs"] }
+        var languages: [String] { [.big, .bigCompact, .bigPrecise, .tagged, .taggedCompact].contains(self) ? ["cs", "sk"] : ["cs"] }
 
         private var family: String {
             switch self {
-            case .tagged: "opus-mt-tc-big-en-ces-slk-tagged"
+            case .tagged, .taggedCompact: "opus-mt-tc-big-en-ces-slk-tagged"
             case .big, .bigCompact, .bigPrecise: "opus-mt-tc-big-en-ces-slk"
             case .standard, .precise: "opus-mt-en-cs"
             }
@@ -61,7 +63,7 @@ final class OfflineModelStore {
 
         private var suffix: String {
             switch self {
-            case .standard, .big: ""
+            case .standard, .big, .taggedCompact: ""
             case .precise, .bigPrecise, .tagged: "-fp16"
             case .bigCompact: "-p6"
             }
@@ -74,7 +76,7 @@ final class OfflineModelStore {
             case 3: tag = "\(family)-v3\(suffix)"
             default:
                 // Verze 2: dekodér bez cache. Úsporná varianta ve starém formátu neexistuje.
-                guard self != .bigCompact, self != .tagged else { return nil }
+                guard ![.bigCompact, .tagged, .taggedCompact].contains(self) else { return nil }
                 tag = family == "opus-mt-en-cs" ? "opus-mt-en-cs-v2\(suffix)" : "opus-mt-tc-big-en-ces-slk-v1\(suffix)"
             }
             return URL(string: "https://github.com/AnrielK/Fuze/releases/download/\(tag)/model.tar")
