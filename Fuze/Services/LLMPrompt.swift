@@ -1,6 +1,8 @@
 import Foundation
 
-/// Zadání a čtení odpovědi pro překlad titulků jazykovým modelem (Gemini, ChatGPT).
+/// Zadání a čtení odpovědi pro překlad titulků jazykovým modelem (Gemini, ChatGPT, Claude, OpenRouter).
+/// Model ke každé replice nejdřív napíše, kdo mluví a ke komu („who“), a teprve pak překlad: i menší
+/// modely pak drží rod mluvčího a osloveného.
 /// Posílá se dávka replik najednou: model vidí celou scénu, takže pozná, kdo s kým mluví
 /// (rod, tykání/vykání), a z předchozích už přeložených replik drží návaznost.
 enum LLMPrompt {
@@ -23,23 +25,33 @@ enum LLMPrompt {
         - Translate every line. Keep the order and the number of lines; never merge, split or skip lines. \
         Keep line breaks and leading dashes where they are.
         - Write natural spoken \(language) as in professional subtitles, concise and idiomatic, not word for word.
-        - Work out from the dialogue who is speaking and to whom. Use the correct grammatical gender of the \
-        speaker and of the person addressed (past tense, adjectives), and singular or plural "you".
+        - Before translating each line decide who says it and to whom, from the film, the cast, names used \
+        in the dialogue and who answers whom (a reply usually goes back to the previous speaker). Write it in \
+        "who" as "Speaker (m/f) > Listener (m/f/group)", using "?" only when it really cannot be told.
+        - Then make the translation agree with "who": the speaker's gender in first person past tense, \
+        conditional and adjectives ("I was tired"), the listener's gender in second person forms ("you were \
+        right", "would you"), plural "you" for a group. Keep each character's gender the same in every line.
         - Choose informal or formal address by the relationship (family, friends, lovers and soldiers among \
         themselves informal; strangers, servants to masters, subjects to kings formal) and keep it consistent.
         - Use the usual \(language) form of names and decline them correctly.
         - Translate sound descriptions in brackets; keep music symbols and formatting marks.
-        Reply with JSON only: {"lines": [...]} with exactly one translated string per input line.
+        Reply with JSON only: {"lines": [{"who": "Helen (f) > Paris (m)", "text": "…"}, …]} with exactly one \
+        object per input line, in order; "text" is the translation.
         """
     }
 
     /// Obsah zprávy: JSON s replikami, předchozími překlady a postavami.
-    static func user(lines: [String], previous: [(source: String, translation: String)],
+    static func user(lines: [String], previous: [(source: String, translation: String, who: String)],
                      characters: [(name: String, gender: Gender)], work: String = "") -> String {
         var payload: [String: Any] = ["lines": lines]
         if !work.isEmpty { payload["film"] = work }
         if !previous.isEmpty {
-            payload["previous"] = previous.map { ["source": $0.source, "translation": $0.translation] }
+            // I s tím, kdo mluvil: další dávka pak drží rod postav.
+            payload["previous"] = previous.map { item -> [String: String] in
+                var entry = ["source": item.source, "translation": item.translation]
+                if !item.who.isEmpty { entry["who"] = item.who }
+                return entry
+            }
         }
         if !characters.isEmpty {
             payload["characters"] = characters.prefix(40).map {
@@ -53,6 +65,16 @@ enum LLMPrompt {
 
     /// Překlady z odpovědi; nil, když odpověď není JSON se stejným počtem řádků.
     static func parse(_ reply: String, count: Int) -> [String]? {
+        parseLines(reply, count: count)?.map(\.text)
+    }
+
+    /// Překlad repliky a kdo ji říká komu („Helen (f) > Paris (m)“, může chybět).
+    struct Line: Equatable, Sendable {
+        var text: String
+        var who: String = ""
+    }
+
+    static func parseLines(_ reply: String, count: Int) -> [Line]? {
         var text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         // Některé modely obalí JSON do bloku ```json … ```.
         if text.hasPrefix("```") {
@@ -66,10 +88,12 @@ enum LLMPrompt {
         }
         let lines = (json as? [String: Any])?["lines"] ?? json
         guard let array = lines as? [Any] else { return nil }
-        let strings = array.compactMap { item -> String? in
-            if let string = item as? String { return string }
-            // {"id": 1, "text": "…"} místo prostého textu.
-            return (item as? [String: Any]).flatMap { ($0["text"] ?? $0["translation"]) as? String }
+        let strings = array.compactMap { item -> Line? in
+            if let string = item as? String { return Line(text: string) }
+            // {"who": "…", "text": "…"} (případně {"id": 1, "text": "…"}).
+            guard let object = item as? [String: Any],
+                  let text = (object["text"] ?? object["translation"]) as? String else { return nil }
+            return Line(text: text, who: object["who"] as? String ?? "")
         }
         guard strings.count == count, strings.count == array.count else { return nil }
         return strings

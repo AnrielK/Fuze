@@ -73,7 +73,7 @@ actor LLMTranslator {
 
     /// Přeložené repliky (přesný text titulku → překlad) a posledních pár pro návaznost.
     private var memory: [String: String] = [:]
-    private var recent: [(source: String, translation: String)] = []
+    private var recent: [(source: String, translation: String, who: String)] = []
     private var busy = false
     /// Název filmu nebo dílu („Troja (2004)“): model pak zná postavy a vztahy mezi nimi.
     private var work = ""
@@ -122,9 +122,9 @@ actor LLMTranslator {
             let chunk = Array(pending[start..<min(start + Self.batchSize, pending.count)])
             let results = try await request(chunk, provider: provider, target: target, characters: characters,
                                             maxAttempts: maxAttempts)
-            for (source, translation) in zip(chunk, results) {
-                memory[source] = translation
-                recent.append((SubtitleText.flatten(source), SubtitleText.flatten(translation)))
+            for (source, line) in zip(chunk, results) {
+                memory[source] = line.text
+                recent.append((SubtitleText.flatten(source), SubtitleText.flatten(line.text), line.who))
             }
             recent = Array(recent.suffix(8))
         }
@@ -132,7 +132,7 @@ actor LLMTranslator {
     }
 
     private func request(_ lines: [String], provider: Provider, target: String,
-                         characters: [(name: String, gender: Gender)], maxAttempts: Int = 5) async throws -> [String] {
+                         characters: [(name: String, gender: Gender)], maxAttempts: Int = 5) async throws -> [LLMPrompt.Line] {
         guard let key = provider.key else { throw LLMError.noKey(provider.name) }
         let system = LLMPrompt.system(target: target)
         let user = LLMPrompt.user(lines: lines, previous: recent, characters: characters, work: work)
@@ -142,7 +142,7 @@ actor LLMTranslator {
             do {
                 let reply = try await Self.send(system: system, user: user, provider: provider, model: provider.model,
                                                 key: key)
-                if let parsed = LLMPrompt.parse(reply, count: lines.count) { return parsed }
+                if let parsed = LLMPrompt.parseLines(reply, count: lines.count) { return parsed }
                 // Nesedí počet řádků: menší dávku zvládne model spolehlivěji.
                 guard lines.count > 1 else { throw LLMError.badReply }
                 if attempt >= 2 {

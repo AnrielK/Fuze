@@ -149,16 +149,19 @@ check(glossary.apply("Troyeville"), "Troyeville", "jen celá slova")
 check(glossary.entries.count, 3, "prázdná náhrada se nepoužije, ale zůstane v seznamu")
 // Jazykový model: zadání a čtení odpovědi.
 let userJSON = LLMPrompt.user(lines: ["Do you love me, brother?", "- Yes.\n- No."],
-                              previous: [("Drop sail!", "Spusťte plachtu!")],
+                              previous: [("Drop sail!", "Spusťte plachtu!", "Paris (m) > crew (group)")],
                               characters: [("Helen", .female), ("Paris", .male)])
 check(userJSON.contains("\"gender\":\"female\""), true, "postavy v zadání")
 check(userJSON.contains("Spusťte plachtu!"), true, "předchozí překlad v zadání")
+check(userJSON.contains("Paris (m) > crew (group)"), true, "kdo mluvil v předchozích replikách")
 check(LLMPrompt.parse("{\"lines\": [\"Miluješ mě, bratře?\", \"- Ano.\\n- Ne.\"]}", count: 2) ?? [],
       ["Miluješ mě, bratře?", "- Ano.\n- Ne."], "odpověď JSON")
 check(LLMPrompt.parse("```json\n[\"Ano.\"]\n```", count: 1) ?? [], ["Ano."], "odpověď v bloku kódu")
 check(LLMPrompt.parse("{\"lines\": [\"Ano.\"]}", count: 2) == nil, true, "nesedí počet řádků")
 check(LLMPrompt.parse("{\"lines\": [{\"id\": 1, \"text\": \"Ano.\"}]}", count: 1) ?? [], ["Ano."], "řádky jako objekty")
 check(LLMPrompt.system(target: "cs").contains("Czech"), true, "cílový jazyk v zadání")
+check(LLMPrompt.parse("{\"lines\": [{\"who\": \"Helen (f) > Paris (m)\", \"text\": \"Byl jsi statečný.\"}]}", count: 1) ?? [],
+      ["Byl jsi statečný."], "řádek s určením mluvčího")
 check(SubtitleText.packetText("0,0,Default,,0,0,0,,{\\i1}Do you love me,\\Nbrother?{\\i0}", ass: true),
       "Do you love me,\nbrother?", "text paketu ASS")
 check(SubtitleText.packetText("<i>Drop sail!</i>", ass: false), "Drop sail!", "text paketu SRT")
