@@ -31,6 +31,8 @@ struct PlayerView: View {
     @State private var lookaheadCues: [SubtitleCue] = []
     @State private var lookaheadKeys: Set<String> = []
     @State private var looseTranslated: [String: String] = [:]
+    /// Repliky, jejichž překlad selhal: zkusí se znovu až po tomto čase (zatím se ukazuje originál).
+    @State private var retryAt: [String: Double] = [:]
     @State private var pretranslation: (done: Int, total: Int)?
     @State private var reportedTranslationError = false
     /// Postavy a jejich rod z TMDB (pro překlad jazykovým modelem).
@@ -101,7 +103,8 @@ struct PlayerView: View {
                                                                         target: target, characters: cast.characters)
                     } catch {
                         // Přetížený model nebo limit: replika se přeloží DeepL (je-li klíč), ať nezůstane v originále.
-                        reportTranslationFailure(error)
+                        // Replika, která se právě překládá v dávce dopředu, není chyba.
+                        if (error as? LLMTranslator.LLMError)?.isBusy != true { reportTranslationFailure(error) }
                         return try await OnlineTranslator.fallback(text, to: target, context: context)
                     }
                 }
@@ -229,7 +232,8 @@ struct PlayerView: View {
             }
             // Řádky ze souboru překládá předpřeklad; tady jen ty, které by jinak nestihl.
             guard let group = SubtitleGrouping.nextGroup(player.subtitleLines, time: now, isDone: { text in
-                translated[text] != nil || (pretranslationKeys.contains(text) || lookaheadKeys.contains(text))
+                translated[text] != nil || (retryAt[text] ?? 0) > now
+                    || (pretranslationKeys.contains(text) || lookaheadKeys.contains(text))
                     && (player.subtitleLines.first { $0.text == text }?.start ?? 0) - now > 3
             }) else {
                 try? await Task.sleep(for: .milliseconds(60))
@@ -255,9 +259,13 @@ struct PlayerView: View {
             }
             history = Array((history + group.map { SubtitleText.flatten($0.text) }).suffix(3))
             lastEnd = group.last?.end ?? lastEnd
-            // Když překlad selže, zůstane původní text a znovu se nezkouší.
-            if results == nil { reportTranslationFailure() }
-            for (line, part) in zip(group, results ?? group.map(\.text)) where translated[line.text] == nil {
+            // Když překlad selže, ukazuje se zatím originál a za chvíli se zkusí znovu
+            // (mezitím ho může doplnit překlad dopředu).
+            guard let results else {
+                for line in group { retryAt[line.text] = player.time + 3 }
+                continue
+            }
+            for (line, part) in zip(group, results) where translated[line.text] == nil {
                 translated[line.text] = part
             }
         }
@@ -307,25 +315,55 @@ struct PlayerView: View {
             let ahead = ordered.filter { $0.start >= now && translated[$0.text] == nil }
             let behind = ordered.filter { $0.start < now && translated[$0.text] == nil }
             var seen = Set<String>()
-            let batch = (ahead + behind).map(\.text).filter { seen.insert($0).inserted }
-                .prefix(LLMTranslator.batchSize)
-            guard !batch.isEmpty else { break }
-            do {
-                let results = try await LLMTranslator.shared.translate(batch: Array(batch), provider: provider,
-                                                                       target: target, characters: cast.characters)
-                for (text, result) in zip(batch, results) where translated[text] == nil {
-                    translated[text] = result
+            let queue = (ahead + behind).map(\.text).filter { seen.insert($0).inserted }
+            guard !queue.isEmpty else { break }
+            // Nejbližší repliky malou dávkou (odpověď za pár sekund), další velkou souběžně.
+            let urgent = ahead.first.map { $0.start - player.time < 60 } ?? false
+            let firstSize = urgent ? 15 : LLMTranslator.batchSize
+            let first = Array(queue.prefix(firstSize))
+            let second = Array(queue.dropFirst(firstSize).prefix(LLMTranslator.batchSize))
+            let characters = cast.characters
+            async let one = Self.translateBatch(first, provider: provider, target: target, characters: characters)
+            async let two = Self.translateBatch(second, provider: provider, target: target, characters: characters)
+            var failure: Error?
+            for result in [await one, await two] {
+                switch result {
+                case .success(let pairs):
+                    for (text, translation) in pairs where translated[text] == nil { translated[text] = translation }
+                case .failure(let error): failure = failure ?? error
                 }
-            } catch {
-                reportTranslationFailure(error)
-                // Dočasná chyba (přetížení, limit): počká a zkusí znovu, blízké repliky zatím přeloží Google.
-                guard (error as? LLMTranslator.LLMError)?.isTemporary == true else { break }
-                try? await Task.sleep(for: .seconds(30))
+            }
+            if let failure {
+                reportTranslationFailure(failure)
+                // Dočasná chyba (přetížení, limit): počká a zkusí znovu.
+                guard (failure as? LLMTranslator.LLMError)?.isTemporary == true else { break }
+                try? await Task.sleep(for: .seconds(20))
                 continue
             }
             if let translationKey { TranslationCache.save(translationKey, translated) }
         }
         if !Task.isCancelled, showsProgress { pretranslation = nil }
+    }
+
+    private static func translateBatch(_ lines: [String], provider: LLMTranslator.Provider, target: String,
+                                       characters: [(name: String, gender: Gender)]) async -> Result<[(String, String)], Error> {
+        guard !lines.isEmpty else { return .success([]) }
+        do {
+            try await LLMTranslator.shared.translate(batch: lines, provider: provider, target: target,
+                                                     characters: characters)
+            // Jen opravdu přeložené (repliku bez písmen nechá, jak je); zbytek se zkusí v další dávce.
+            var pairs: [(String, String)] = []
+            for line in lines {
+                if !SubtitleText.hasLetters(line) {
+                    pairs.append((line, line))
+                } else if let translation = await LLMTranslator.shared.cached(line) {
+                    pairs.append((line, translation))
+                }
+            }
+            return .success(pairs)
+        } catch {
+            return .failure(error)
+        }
     }
 
     // MARK: Titulky vložené ve videu dopředu z mezipaměti
@@ -352,7 +390,7 @@ struct PlayerView: View {
             let now = player.time
             if until < now - 5 || until > now + 1800 { until = now }
             guard let cacheEnd = cache.cacheEnd(), cacheEnd - until >= 15 else { continue }
-            let end = min(cacheEnd - 0.5, until + 60)
+            let end = min(cacheEnd - 0.5, until + 180)
             guard let cues = await reader.cues(from: max(until - 1, 0), to: end), !Task.isCancelled else { continue }
             until = end
             var added = false

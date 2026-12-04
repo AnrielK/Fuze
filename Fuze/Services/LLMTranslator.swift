@@ -49,6 +49,13 @@ actor LLMTranslator {
 
     enum LLMError: LocalizedError {
         case noKey(String), http(Int, String), badReply
+        /// Replika se právě překládá v jiném požadavku a živý překlad nečeká.
+        case busy
+
+        var isBusy: Bool {
+            if case .busy = self { return true }
+            return false
+        }
 
         /// Chyba na straně služby (přetížení, limit), ne špatný klíč.
         var isTemporary: Bool {
@@ -64,6 +71,7 @@ actor LLMTranslator {
             case .http(503, _), .http(529, _): "Model je teď přetížený, zkus to za chvíli nebo jiný model."
             case .http(let status, let message): "Chyba \(status): \(message)"
             case .badReply: "Model vrátil odpověď v nečekaném tvaru."
+            case .busy: "Replika se ještě překládá."
             }
         }
     }
@@ -74,7 +82,10 @@ actor LLMTranslator {
     /// Přeložené repliky (přesný text titulku → překlad) a posledních pár pro návaznost.
     private var memory: [String: String] = [:]
     private var recent: [(source: String, translation: String, who: String)] = []
-    private var busy = false
+    /// Repliky v rozběhnutých požadavcích a jejich počet.
+    private var inFlight = Set<String>()
+    private var running = 0
+    static let maxRunning = 2
     /// Název filmu nebo dílu („Troja (2004)“): model pak zná postavy a vztahy mezi nimi.
     private var work = ""
 
@@ -99,34 +110,46 @@ actor LLMTranslator {
     }
 
     /// Přeloží repliky (už přeložené přeskočí) a vrátí překlady ve stejném pořadí.
+    /// Najednou běží nejvýš dva požadavky (malá dávka nejbližších replik souběžně s velkou dopředu);
+    /// repliky, které už jsou v jiném požadavku, se znovu neposílají, jen se na ně počká.
     @discardableResult
     func translate(batch texts: [String], provider: Provider, target: String,
                    characters: [(name: String, gender: Gender)], maxAttempts: Int = 5,
                    maxWait: Double = .infinity) async throws -> [String] {
-        // Jeden požadavek najednou: limity API a ať se stejné repliky neposílají dvakrát.
+        func missing() -> [String] { texts.filter { memory[$0] == nil && SubtitleText.hasLetters($0) } }
         var waited = 0.0
-        while busy {
+        func wait() async throws {
             try await Task.sleep(for: .milliseconds(100))
             waited += 0.1
-            if waited > maxWait {
-                if texts.allSatisfy({ memory[$0] != nil }) { break }
-                throw LLMError.http(503, "čeká se na předchozí dávku")
+            if waited > maxWait { throw LLMError.busy }
+        }
+        // Volné místo pro požadavek, nebo už jen čekání na repliky v jiném požadavku.
+        while !missing().isEmpty, missing().allSatisfy({ inFlight.contains($0) }) || running >= Self.maxRunning {
+            try await wait()
+        }
+        var seen = Set<String>()
+        let pending = missing().filter { !inFlight.contains($0) && seen.insert($0).inserted }
+        if !pending.isEmpty {
+            running += 1
+            inFlight.formUnion(pending)
+            defer {
+                running -= 1
+                inFlight.subtract(pending)
+            }
+            for start in stride(from: 0, to: pending.count, by: Self.batchSize) {
+                let chunk = Array(pending[start..<min(start + Self.batchSize, pending.count)])
+                let results = try await request(chunk, provider: provider, target: target, characters: characters,
+                                                maxAttempts: maxAttempts)
+                for (source, line) in zip(chunk, results) {
+                    memory[source] = line.text
+                    recent.append((SubtitleText.flatten(source), SubtitleText.flatten(line.text), line.who))
+                }
+                recent = Array(recent.suffix(8))
             }
         }
-        if busy { return texts.map { memory[$0] ?? $0 } }
-        busy = true
-        defer { busy = false }
-        var seen = Set<String>()
-        let pending = texts.filter { memory[$0] == nil && SubtitleText.hasLetters($0) && seen.insert($0).inserted }
-        for start in stride(from: 0, to: pending.count, by: Self.batchSize) {
-            let chunk = Array(pending[start..<min(start + Self.batchSize, pending.count)])
-            let results = try await request(chunk, provider: provider, target: target, characters: characters,
-                                            maxAttempts: maxAttempts)
-            for (source, line) in zip(chunk, results) {
-                memory[source] = line.text
-                recent.append((SubtitleText.flatten(source), SubtitleText.flatten(line.text), line.who))
-            }
-            recent = Array(recent.suffix(8))
+        // Zbylé repliky překládá souběžný požadavek.
+        while missing().contains(where: { inFlight.contains($0) }) {
+            try await wait()
         }
         return texts.map { memory[$0] ?? $0 }
     }
