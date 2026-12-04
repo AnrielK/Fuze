@@ -299,7 +299,9 @@ enum TranslationCache {
 
     /// Klíč podle videa, překladače a cílového jazyka.
     static func key(video: String, engine: PlaybackPreferences.TranslationEngine, target: String) -> String {
-        let raw = "\(video)|\(engine.rawValue)|\(target)"
+        // U jazykového modelu i název modelu a verze zadání: jiný model nebo nové zadání přeloží znovu.
+        let model = engine.llm.map { "|\($0.model)|p2" } ?? ""
+        let raw = "\(video)|\(engine.rawValue)|\(target)\(model)"
         return SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
