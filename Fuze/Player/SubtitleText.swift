@@ -82,29 +82,6 @@ enum SubtitleText {
         return result.replacingOccurrences(of: #"\bi\b"#, with: "I", options: .regularExpression)
     }
 
-    /// Velké první písmeno překladu, když ho má originál. Překlad navazující na předchozí repliku
-    /// model píše jako pokračování textu, takže někdy začne malým („odpustíte mi?“).
-    static func matchCapitalization(_ translation: String, to source: String) -> String {
-        guard let sourceFirst = source.first(where: \.isLetter), sourceFirst.isUppercase,
-              let index = translation.firstIndex(where: \.isLetter), translation[index].isLowercase else { return translation }
-        return translation.replacingCharacters(in: index...index, with: translation[index].uppercased())
-    }
-
-    /// Zacyklený nebo nesmyslný výstup modelu („. . . . .“, opakování, bez písmen, mnohem delší než originál).
-    static func looksBroken(_ translation: String, source: String) -> Bool {
-        if hasLetters(source), !hasLetters(translation) { return true }
-        if translation.count > source.count * 3 + 20 { return true }
-        // Stejné slovo nebo znak čtyřikrát za sebou.
-        var previous = ""
-        var run = 0
-        for word in translation.lowercased().split(separator: " ") {
-            run = word == previous ? run + 1 : 1
-            previous = String(word)
-            if run >= 4 { return true }
-        }
-        return false
-    }
-
     /// Překlad s kontextem začíná zbytkem předchozí repliky („Get my ship ready.“ → „… Ona… připravte
     /// mou loď.“): výpustka na začátku, i když ji originál nemá.
     static func leaksContext(_ translation: String, source: String) -> Bool {
@@ -137,49 +114,6 @@ enum SubtitleText {
             text = first.uppercased() + text.dropFirst()
         }
         return text
-    }
-
-    /// Počet vět podle koncové interpunkce („Come. Stand.“ = 2). Výpustka na začátku repliky
-    /// („...he's“) se nepočítá, výpustka na konci ano.
-    static func sentenceCount(_ text: String) -> Int {
-        text.matches(of: #/[.!?…]+(?=\s|$|["“”»])/#).filter { match in
-            match.range.lowerBound != text.startIndex
-                && text[..<match.range.lowerBound].contains(where: \.isLetter)
-        }.count
-    }
-
-    /// Model občas vynechá mezeru za čárkou („Hectore,Paříži,mladí“); čísla („3,5“) zůstanou.
-    static func fixSpacing(_ text: String) -> String {
-        text.replacing(#/([,;])(?=\p{L})/#) { "\($0.1) " }
-    }
-
-    /// Replika oslovuje skupinu („Princes of Troy, …“, „you two“, „all of you“): česky pak
-    /// množné číslo („vás“), ne „tě“.
-    static func addressesGroup(_ text: String) -> Bool {
-        let lower = text.lowercased()
-        if lower.contains(#/\b(you|ye) (all|two|three|both|guys|people|men|boys|girls|lot|lads|ladies|gentlemen)\b/#)
-            || lower.contains(#/\b(all|both|each|every one|some|none|any|most|many) of you\b|\by'all\b|\byou-all\b/#) {
-            return true
-        }
-        // Oslovení množným číslem na začátku věty nebo na konci za čárkou („Hector, Paris, young princes, come.“).
-        let group = #"(princes|lords|my lords|gentlemen|ladies|ladies and gentlemen|men|boys|girls|guys|friends|brothers|sisters|soldiers|warriors|children|kids|everyone|everybody|people|folks|comrades|citizens|fellas|lads|sirs|elders|myrmidons|greeks|trojans|spartans|brethren|captains|knights|my friends|my brothers|my children|my sons|my lady and lords)"#
-        let leading = "(^|[.!?…]\\s+|,\\s*)(young |dear |noble |brave |good |my )?" + group + "( of [a-z ]+)?\\s*[,!.]"
-        let trailing = ",\\s*(my |dear |young )?" + group + "\\s*[.!?…]"
-        return lower.range(of: leading, options: .regularExpression) != nil
-            || lower.range(of: trailing, options: .regularExpression) != nil
-    }
-
-    /// „Yes.“ → „Ano, ano.“: model jednoslovnou repliku rád zdvojí. Zdvojené slovo se zkrátí,
-    /// interpunkce podle originálu.
-    static func collapseEcho(_ translation: String, source: String) -> String {
-        let sourceWords = source.split(separator: " ")
-        guard sourceWords.count == 1,
-              let match = translation.wholeMatch(of: #/(\p{L}+)[,!]?\s+(\p{L}+)([.!?…]*)/#),
-              match.1.lowercased() == match.2.lowercased(),
-              source.lowercased().filter(\.isLetter) != String(match.1).lowercased() + String(match.2).lowercased()
-        else { return translation }
-        let punctuation = String(source.reversed().prefix { ".!?…".contains($0) }.reversed())
-        return String(match.1) + (punctuation.isEmpty ? String(match.3) : punctuation)
     }
 
     // MARK: Rozdělení na části k překladu

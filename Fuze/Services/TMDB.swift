@@ -176,7 +176,7 @@ struct TMDBClient {
         return nil
     }
 
-    /// Postavy a rod herců (offline překlad podle nich pozná rod oslovených a mluvčích).
+    /// Postavy a rod herců (jazykový model podle nich pozná rod oslovených a mluvčích).
     /// U seriálu postavy ze všech řad.
     func characters(id: String, type: String, name: String? = nil, year: String? = nil) async throws
         -> [(name: String, gender: Gender)] {

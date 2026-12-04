@@ -188,7 +188,7 @@ enum PlaybackPreferences {
 
     /// Čím se titulky překládají. Jestli překladač v iOS umí cílový jazyk, zjišťuje Nastavení za běhu.
     enum TranslationEngine: String, CaseIterable, Identifiable {
-        case google, deepl, gemini, openai, claude, offline, onDevice
+        case deepl, gemini, openai, claude, onDevice
         var id: String { rawValue }
 
         /// Jazykový model přes API: překládá po dávkách celé scény.
@@ -203,23 +203,21 @@ enum PlaybackPreferences {
 
         var name: String {
             switch self {
-            case .google: "Google (online)"
             case .deepl: "DeepL (API klíč)"
             case .gemini: "Gemini (API klíč)"
             case .openai: "ChatGPT (API klíč)"
             case .claude: "Claude (API klíč)"
-            case .offline: "Offline model (z angličtiny)"
             case .onDevice: "V zařízení (Apple)"
             }
         }
     }
 
     static var translateEngine: TranslationEngine {
-        TranslationEngine(rawValue: defaults.string(forKey: translateEngineKey) ?? "") ?? .google
+        TranslationEngine(rawValue: defaults.string(forKey: translateEngineKey) ?? "") ?? .onDevice
     }
 }
 
-/// Online překlad titulků (Google bez klíče nebo DeepL s vlastním klíčem).
+/// Online překlad titulků: DeepL s vlastním klíčem, nebo jazykový model (Gemini, ChatGPT, Claude).
 enum OnlineTranslator {
     static let deeplKeychainKey = "deeplKey"
 
@@ -231,45 +229,17 @@ enum OnlineTranslator {
     static func translate(_ text: String, to target: String,
                           engine: PlaybackPreferences.TranslationEngine, context: [String] = []) async throws -> String {
         switch engine {
-        case .deepl: try await deepl(text, to: target, context: context)
         case .gemini, .openai, .claude:
             try await LLMTranslator.shared.translate(text, upcoming: [], provider: engine.llm ?? .gemini, target: target,
                                                      characters: [])
-        case .offline: try await OfflineTranslator.shared.translate(text, to: target, scene: "live",
-                                                                     newScene: context.isEmpty, urgent: true)
-        default: try await googleWithContext(text, to: target, context: context)
+        default: try await deepl(text, to: target, context: context)
         }
     }
 
-    /// Google nemá parametr pro kontext: předchozí repliky se pošlou na samostatných řádcích
-    /// a z překladu se vezme poslední řádek. Když počet řádků nesedí, přeloží se replika sama.
-    private static func googleWithContext(_ text: String, to target: String, context: [String]) async throws -> String {
-        let previous = context.suffix(2).map { $0.replacingOccurrences(of: "\n", with: " ") }
-        guard !previous.isEmpty else { return try await google(text, to: target) }
-        let source = (previous + [text.replacingOccurrences(of: "\n", with: " ")]).joined(separator: "\n")
-        let result = try await google(source, to: target)
-        let lines = result.split(separator: "\n", omittingEmptySubsequences: true)
-        guard lines.count == previous.count + 1, let last = lines.last else { return try await google(text, to: target) }
-        return last.trimmingCharacters(in: .whitespaces)
-    }
-
-    /// Veřejné rozhraní webového Překladače Google (bez klíče, neoficiální).
-    private static func google(_ text: String, to target: String) async throws -> String {
-        var components = URLComponents(string: "https://translate.googleapis.com/translate_a/single")!
-        components.queryItems = [
-            URLQueryItem(name: "client", value: "gtx"), URLQueryItem(name: "sl", value: "auto"),
-            URLQueryItem(name: "tl", value: target), URLQueryItem(name: "dt", value: "t"),
-            URLQueryItem(name: "q", value: text),
-        ]
-        var request = URLRequest(url: components.url!, timeoutInterval: 10)
-        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let root = try JSONSerialization.jsonObject(with: data) as? [Any],
-              let parts = root.first as? [Any] else { throw URLError(.badServerResponse) }
-        let result = parts.compactMap { ($0 as? [Any])?.first as? String }.joined()
-        guard !result.isEmpty else { throw URLError(.cannotParseResponse) }
-        return result
+    /// Náhrada, když jazykový model nepřeloží (přetížení, limit): DeepL, je-li zadaný klíč.
+    static func fallback(_ text: String, to target: String, context: [String]) async throws -> String {
+        guard deeplKey != nil else { throw URLError(.cannotConnectToHost) }
+        return try await deepl(text, to: target, context: context)
     }
 
     /// Spotřeba znaků z účtu DeepL (ověří i klíč).

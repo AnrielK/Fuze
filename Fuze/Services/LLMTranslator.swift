@@ -84,7 +84,7 @@ actor LLMTranslator {
 
     /// Přeloží repliku; spolu s ní pošle `upcoming` (další ještě nepřeložené repliky), aby se
     /// nemusel posílat požadavek na každou zvlášť.
-    /// Živý překlad nečeká dlouho: po pár sekundách vzdá, ať se replika přeloží jinak (Google).
+    /// Živý překlad nečeká dlouho: po pár sekundách vzdá, ať se replika přeloží jinak (DeepL).
     func translate(_ text: String, upcoming: [String], provider: Provider, target: String,
                    characters: [(name: String, gender: Gender)]) async throws -> String {
         if let hit = memory[text] { return hit }
