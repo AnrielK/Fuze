@@ -1,19 +1,20 @@
 import Foundation
 
-/// Překlad titulků jazykovým modelem přes API (Gemini, ChatGPT, Claude) s vlastním klíčem.
+/// Překlad titulků jazykovým modelem přes API (Gemini, ChatGPT, Claude, OpenRouter) s vlastním klíčem.
 /// Repliky se posílají po dávkách (jeden požadavek na desítky replik), takže se vejde i do
 /// bezplatných limitů: dvouhodinový film je zhruba 15–30 požadavků.
 actor LLMTranslator {
     static let shared = LLMTranslator()
 
     enum Provider: String, CaseIterable, Sendable {
-        case gemini, openai, claude
+        case gemini, openai, claude, openrouter
 
         var name: String {
             switch self {
             case .gemini: "Gemini"
             case .openai: "ChatGPT"
             case .claude: "Claude"
+            case .openrouter: "OpenRouter"
             }
         }
         var keychainKey: String { rawValue + "Key" }
@@ -24,6 +25,8 @@ actor LLMTranslator {
             case .gemini: "gemini-3.6-flash"
             case .openai: "gpt-6-luna"
             case .claude: "claude-haiku-5-5"
+            // Náhodný bezplatný model; pro stálou kvalitu je lepší zadat konkrétní (třeba google/gemini-…).
+            case .openrouter: "openrouter/free"
             }
         }
         var keyURL: URL {
@@ -31,6 +34,7 @@ actor LLMTranslator {
             case .gemini: URL(string: "https://aistudio.google.com/apikey")!
             case .openai: URL(string: "https://platform.openai.com/api-keys")!
             case .claude: URL(string: "https://platform.claude.com/settings/keys")!
+            case .openrouter: URL(string: "https://openrouter.ai/settings/keys")!
             }
         }
 
@@ -196,6 +200,19 @@ actor LLMTranslator {
                 "system": system,
                 "messages": [["role": "user", "content": user]],
             ]
+        case .openrouter:
+            // Rozhraní jako OpenAI Chat Completions; model ve tvaru „výrobce/model“.
+            request = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!)
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            request.setValue("https://github.com/AnrielK/Fuze", forHTTPHeaderField: "HTTP-Referer")
+            request.setValue("Fuze", forHTTPHeaderField: "X-Title")
+            body = [
+                "model": model,
+                "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
+                // Modely, které JSON režim neumí, ho ignorují; odpověď se čte i z textu.
+                "response_format": ["type": "json_object"],
+                "reasoning": ["effort": "low"],
+            ]
         }
         request.httpMethod = "POST"
         request.timeoutInterval = 180
@@ -204,6 +221,10 @@ actor LLMTranslator {
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        // OpenRouter vrací chybu poskytovatele někdy i se stavem 200.
+        if status == 200, let error = json?["error"] as? [String: Any] {
+            throw LLMError.http(error["code"] as? Int ?? 502, error["message"] as? String ?? "chyba poskytovatele")
+        }
         guard status == 200, let json else {
             let message = ((json?["error"] as? [String: Any])?["message"] as? String)
                 ?? String(decoding: data.prefix(200), as: UTF8.self)
@@ -230,6 +251,14 @@ actor LLMTranslator {
             // content: [{type: text, text}] (případně i jiné bloky, ty se vynechají)
             let blocks = json["content"] as? [[String: Any]] ?? []
             let text = blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
+            guard !text.isEmpty else { throw LLMError.badReply }
+            return text
+        case .openrouter:
+            // choices: [{message: {content: "…"}}]; obsah může být i pole částí.
+            let message = (json["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]
+            let content = message?["content"]
+            let text = (content as? String)
+                ?? (content as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined()
             guard !text.isEmpty else { throw LLMError.badReply }
             return text
         }

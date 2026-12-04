@@ -188,7 +188,7 @@ enum PlaybackPreferences {
 
     /// Čím se titulky překládají. Jestli překladač v iOS umí cílový jazyk, zjišťuje Nastavení za běhu.
     enum TranslationEngine: String, CaseIterable, Identifiable {
-        case deepl, gemini, openai, claude, onDevice
+        case deepl, gemini, openai, claude, openrouter, onDevice
         var id: String { rawValue }
 
         /// Jazykový model přes API: překládá po dávkách celé scény.
@@ -197,6 +197,7 @@ enum PlaybackPreferences {
             case .gemini: .gemini
             case .openai: .openai
             case .claude: .claude
+            case .openrouter: .openrouter
             default: nil
             }
         }
@@ -207,6 +208,7 @@ enum PlaybackPreferences {
             case .gemini: "Gemini (API klíč)"
             case .openai: "ChatGPT (API klíč)"
             case .claude: "Claude (API klíč)"
+            case .openrouter: "OpenRouter (API klíč)"
             case .onDevice: "V zařízení (Apple)"
             }
         }
@@ -217,7 +219,7 @@ enum PlaybackPreferences {
     }
 }
 
-/// Online překlad titulků: DeepL s vlastním klíčem, nebo jazykový model (Gemini, ChatGPT, Claude).
+/// Online překlad titulků: DeepL s vlastním klíčem, nebo jazykový model (Gemini, ChatGPT, Claude, OpenRouter).
 enum OnlineTranslator {
     static let deeplKeychainKey = "deeplKey"
 
@@ -229,7 +231,7 @@ enum OnlineTranslator {
     static func translate(_ text: String, to target: String,
                           engine: PlaybackPreferences.TranslationEngine, context: [String] = []) async throws -> String {
         switch engine {
-        case .gemini, .openai, .claude:
+        case .gemini, .openai, .claude, .openrouter:
             try await LLMTranslator.shared.translate(text, upcoming: [], provider: engine.llm ?? .gemini, target: target,
                                                      characters: [])
         default: try await deepl(text, to: target, context: context)

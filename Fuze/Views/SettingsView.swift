@@ -416,8 +416,8 @@ struct SubtitleLanguageSettingsView: View {
         switch P.TranslationEngine(rawValue: translateEngine) ?? .onDevice {
         case .deepl:
             return common + "\n\nDeepL překládá nejlépe. Předchozí repliky se posílají jako kontext (nepočítá se do limitu), takže lépe drží rod a tykání/vykání. Jeden film má zhruba 50–80 tisíc znaků, limit bezplatného klíče najdeš v Účty → DeepL."
-        case .gemini, .openai, .claude:
-            return common + "\n\nJazykový model (Gemini, ChatGPT nebo Claude) s vlastním API klíčem překládá nejpřirozeněji: titulky posílá po dávkách desítek replik, takže vidí celou scénu a sám pozná, kdo s kým mluví (rod, tykání a vykání), a drží návaznost. Dostane i seznam postav z TMDB. Externí titulky přeloží celé dopředu, vložené po blocích, jak je přehrávač načítá. Film je zhruba 15–30 požadavků, takže stačí i bezplatný limit Gemini; text titulků jde na servery Googlu, OpenAI nebo Anthropicu."
+        case .gemini, .openai, .claude, .openrouter:
+            return common + "\n\nJazykový model (Gemini, ChatGPT, Claude nebo model přes OpenRouter) s vlastním API klíčem překládá nejpřirozeněji: titulky posílá po dávkách desítek replik, takže vidí celou scénu a sám pozná, kdo s kým mluví (rod, tykání a vykání), a drží návaznost. Dostane i seznam postav z TMDB. Externí titulky přeloží celé dopředu, vložené po blocích, jak je přehrávač načítá. Film je zhruba 15–30 požadavků, takže stačí i bezplatný limit Gemini; text titulků jde na servery Googlu, OpenAI, Anthropicu, nebo přes OpenRouter k poskytovateli zvoleného modelu."
         case .onDevice:
             let status = switch appleStatus {
             case .installed: "Jazykový balíček pro tento jazyk je stažený."
@@ -1007,6 +1007,11 @@ struct LLMSettingsView: View {
         case .claude:
             return empty + "Haiku je levný a rychlý (film vyjde pod korunu), claude-sonnet-5-5 překládá lépe "
                 + "a dráž. API se platí předplaceným kreditem; předplatné Max a Team zahrnuje měsíční kredit."
+        case .openrouter:
+            return empty + "Jeden klíč pro stovky modelů; název je ve tvaru výrobce/model (seznam na openrouter.ai/models). "
+                + "openrouter/free vybírá náhodně z bezplatných modelů, takže kvalita kolísá a bezplatné modely mají denní limit; "
+                + "s bezplatnými modely se texty můžou použít k jejich zlepšování. Pro stálou kvalitu zadej konkrétní model, "
+                + "třeba Gemini Flash nebo Claude Haiku (přesný název zkopíruj ze stránky modelu, platí se kreditem OpenRouteru)."
         }
     }
 
