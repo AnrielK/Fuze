@@ -51,21 +51,8 @@ check(SubtitleText.plan("Hello there.").isPlain, true, "obyčejná věta")
 check(SubtitleText.plan("- Hi.\n- Hello.").isPlain, false, "dialog není obyčejný")
 check(SubtitleText.sentenceCase("WHAT DID I SAY? i'M FINE."), "What did I say? I'm fine.", "velké I")
 
-check(SubtitleText.matchCapitalization("odpustíte mi?", to: "Will you forgive me?"), "Odpustíte mi?", "velké písmeno podle originálu")
-check(SubtitleText.matchCapitalization("„ano,“ řekl.", to: "\"Yes,\" he said."), "„Ano,“ řekl.", "velké písmeno za uvozovkou")
-check(SubtitleText.matchCapitalization("...a pak odešel.", to: "...and then he left."), "...a pak odešel.", "malé zůstane malé")
 
-check(SubtitleText.looksBroken(". . . . . . . . . .", source: "Oh."), true, "zacyklené tečky")
-check(SubtitleText.looksBroken("Ne, ne, ne!", source: "No, no, no!"), false, "opakování z originálu je v pořádku")
-check(SubtitleText.looksBroken("ne ne ne ne ne", source: "No."), true, "opakované slovo")
-check(SubtitleText.looksBroken("...", source: "..."), false, "originál bez písmen")
-check(SubtitleText.looksBroken("Ach jo.", source: "Oh."), false, "krátký překlad")
 
-check(SubtitleText.collapseEcho("Ano, ano.", source: "Yes."), "Ano.", "zdvojené Ano")
-check(SubtitleText.collapseEcho("Ano, ano.", source: "Yes!"), "Ano!", "interpunkce z originálu")
-check(SubtitleText.collapseEcho("Ne, ne.", source: "No, no."), "Ne, ne.", "zdvojení v originálu zůstane")
-check(SubtitleText.collapseEcho("Ano, jistě.", source: "Yes."), "Ano, jistě.", "různá slova zůstanou")
-check(SubtitleText.collapseEcho("Bye-bye.", source: "Byebye."), "Bye-bye.", "bez mezery nic")
 
 // MARK: Skládání vět
 

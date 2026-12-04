@@ -33,7 +33,7 @@ final class MPVPlayer {
     @ObservationIgnored private var core: MPVCore? {
         didSet { cacheAccess.core = core }
     }
-    /// Přístup k mezipaměti mpv z pozadí (rozpoznání hlasu čte zvuk úseků titulků z ní).
+    /// Přístup k mezipaměti mpv z pozadí (titulky vložené ve videu se z ní čtou dopředu).
     nonisolated let cacheAccess = CacheAccess()
 
     final class CacheAccess: @unchecked Sendable {

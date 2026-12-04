@@ -5,13 +5,16 @@ import Libavutil
 
 /// Titulky vložené ve videu (MKV) na minuty dopředu: přehrávač čte video s velkým předstihem
 /// do vyrovnávací paměti a titulková stopa je v ní taky. Úsek mezipaměti se vypíše do souboru
-/// (mpv `dump-cache`, stejně jako zvuk pro rozpoznání hlasu) a přečtou se z něj pakety titulků.
+/// (mpv `dump-cache`) a přečtou se z něj pakety titulků.
 /// Druhé spojení na server ani data navíc to nepotřebuje.
 final class SubtitleCacheReader: @unchecked Sendable {
-    private let dump: AudioSnippetReader.Dump
+    /// Zapíše úsek mezipaměti do souboru; vrací popis chyby, nebo nil.
+    typealias Dump = @Sendable (_ start: Double, _ end: Double, _ path: String) -> String?
+
+    private let dump: Dump
     private let queue = DispatchQueue(label: "fuze.subtitle-cache", qos: .utility)
 
-    init(dump: @escaping AudioSnippetReader.Dump) {
+    init(dump: @escaping Dump) {
         self.dump = dump
     }
 
