@@ -434,8 +434,8 @@ struct SubtitleLanguageSettingsView: View {
             return common + "\n\nGoogle nepotřebuje klíč. Spolu s replikou se posílají dvě předchozí jako kontext. Text titulků jde na servery Googlu a jde o neoficiální rozhraní, které může přestat fungovat."
         case .deepl:
             return common + "\n\nDeepL překládá nejlépe. Předchozí repliky se posílají jako kontext (nepočítá se do limitu), takže lépe drží rod a tykání/vykání. Jeden film má zhruba 50–80 tisíc znaků, limit bezplatného klíče najdeš v Účty → DeepL."
-        case .gemini, .openai:
-            return common + "\n\nJazykový model (Gemini nebo ChatGPT) s vlastním API klíčem překládá nejpřirozeněji: titulky posílá po dávkách desítek replik, takže vidí celou scénu a sám pozná, kdo s kým mluví (rod, tykání a vykání), a drží návaznost. Dostane i seznam postav z TMDB. Externí titulky přeloží celé dopředu, vložené po blocích, jak je přehrávač načítá. Film je zhruba 15–30 požadavků, takže stačí i bezplatný limit Gemini; text titulků jde na servery Googlu nebo OpenAI."
+        case .gemini, .openai, .claude:
+            return common + "\n\nJazykový model (Gemini, ChatGPT nebo Claude) s vlastním API klíčem překládá nejpřirozeněji: titulky posílá po dávkách desítek replik, takže vidí celou scénu a sám pozná, kdo s kým mluví (rod, tykání a vykání), a drží návaznost. Dostane i seznam postav z TMDB. Externí titulky přeloží celé dopředu, vložené po blocích, jak je přehrávač načítá. Film je zhruba 15–30 požadavků, takže stačí i bezplatný limit Gemini; text titulků jde na servery Googlu, OpenAI nebo Anthropicu."
         case .offline:
             return common + "\n\nOffline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Překládá z angličtiny, takže zapni anglické titulky: malý do češtiny, velký (tc-big) do češtiny i slovenštiny a výrazně kvalitněji, ale je pomalejší. Z několika variant překladu vybírá tu, která ve scéně drží stejné tykání nebo vykání. Když navazuje na předchozí repliku, vidí model i ji a lépe drží číslo, rod a oslovení („Hectore, Parisi, pojďte.“ → „Napijte se se mnou.“); překlad pak trvá asi o polovinu déle. Rod mluvčího a oslovených pozná z oslovení v replikách („Helen, …“, „…, sir“), z popisků pro neslyšící a z postav v TMDB (potřebuje klíč TMDB); pak píše „Přišla jsem sama“ místo „Přišel jsem sám“. Rozpoznání hlasu pozná muže a ženu ze zvuku titulku (model voice-gender-classifier, MIT); zvuk bere z mezipaměti přehrávače, takže nic navíc nestahuje. Jména postav z TMDB skloňuje podle českých pravidel a rodu postavy („s Parisem“, ne „s Paříží“; „Briseis byla“, ne „Briseis byl“). Externí titulky (z addonu nebo WebDAV) přeloží celé dopředu od místa, kde zrovna jsi, takže nechybí ani po přeskočení. Kvalita je slabší než u DeepL."
         case .onDevice:
@@ -1132,9 +1132,7 @@ struct LLMSettingsView: View {
             } header: {
                 Text("Model")
             } footer: {
-                Text(provider == .gemini
-                     ? "Prázdné = \(provider.defaultModel) Když je přetížený, zkus jiný, třeba gemini-flash-latest nebo gemini-flash-lite-latest. Bezplatný limit platí pro modely Flash a Flash-Lite; přesná čísla ukazuje Google AI Studio v Rate limit."
-                     : "Prázdné = \(provider.defaultModel). Použije se jakýkoli model z účtu OpenAI, API se platí podle spotřeby.")
+                Text(modelFooter)
             }
             Section {
                 Link("Získat klíč", destination: provider.keyURL).foregroundStyle(.primary)
@@ -1144,6 +1142,20 @@ struct LLMSettingsView: View {
         .onAppear {
             connected = provider.key != nil
             model = UserDefaults.standard.string(forKey: provider.modelKey) ?? ""
+        }
+    }
+
+    private var modelFooter: String {
+        let empty = "Prázdné = \(provider.defaultModel). "
+        switch provider {
+        case .gemini:
+            return empty + "Když je přetížený, zkus jiný, třeba gemini-flash-latest nebo gemini-flash-lite-latest. "
+                + "Bezplatný limit platí pro modely Flash a Flash-Lite; přesná čísla ukazuje Google AI Studio."
+        case .openai:
+            return empty + "Použije se jakýkoli model z účtu OpenAI, API se platí podle spotřeby."
+        case .claude:
+            return empty + "Haiku je levný a rychlý (film vyjde pod korunu), claude-sonnet-5-5 překládá lépe "
+                + "a dráž. API se platí předplaceným kreditem; předplatné Max a Team zahrnuje měsíční kredit."
         }
     }
 

@@ -1,21 +1,37 @@
 import Foundation
 
-/// Překlad titulků jazykovým modelem přes API (Gemini, ChatGPT) s vlastním klíčem.
+/// Překlad titulků jazykovým modelem přes API (Gemini, ChatGPT, Claude) s vlastním klíčem.
 /// Repliky se posílají po dávkách (jeden požadavek na desítky replik), takže se vejde i do
 /// bezplatných limitů: dvouhodinový film je zhruba 15–30 požadavků.
 actor LLMTranslator {
     static let shared = LLMTranslator()
 
     enum Provider: String, CaseIterable, Sendable {
-        case gemini, openai
+        case gemini, openai, claude
 
-        var name: String { self == .gemini ? "Gemini" : "ChatGPT" }
-        var keychainKey: String { self == .gemini ? "geminiKey" : "openaiKey" }
+        var name: String {
+            switch self {
+            case .gemini: "Gemini"
+            case .openai: "ChatGPT"
+            case .claude: "Claude"
+            }
+        }
+        var keychainKey: String { rawValue + "Key" }
         var modelKey: String { "llmModel." + rawValue }
         /// Výchozí model; názvy se mění, v nastavení jde zadat jiný.
-        var defaultModel: String { self == .gemini ? "gemini-3.6-flash" : "gpt-6-luna" }
+        var defaultModel: String {
+            switch self {
+            case .gemini: "gemini-3.6-flash"
+            case .openai: "gpt-6-luna"
+            case .claude: "claude-haiku-5-5"
+            }
+        }
         var keyURL: URL {
-            URL(string: self == .gemini ? "https://aistudio.google.com/apikey" : "https://platform.openai.com/api-keys")!
+            switch self {
+            case .gemini: URL(string: "https://aistudio.google.com/apikey")!
+            case .openai: URL(string: "https://platform.openai.com/api-keys")!
+            case .claude: URL(string: "https://platform.claude.com/settings/keys")!
+            }
         }
 
         var key: String? {
@@ -32,7 +48,7 @@ actor LLMTranslator {
 
         /// Chyba na straně služby (přetížení, limit), ne špatný klíč.
         var isTemporary: Bool {
-            if case .http(let status, _) = self { return [429, 500, 502, 503, 504].contains(status) }
+            if case .http(let status, _) = self { return [429, 500, 502, 503, 504, 529].contains(status) }
             return false
         }
 
@@ -41,7 +57,7 @@ actor LLMTranslator {
             case .noKey(let name): "Chybí API klíč pro \(name)."
             case .http(401, _), .http(403, _): "Neplatný API klíč nebo model není dostupný."
             case .http(429, let message): "Vyčerpaný limit nebo kredit (429): \(message)"
-            case .http(503, _): "Model je teď přetížený (chyba 503), zkus to za chvíli nebo jiný model."
+            case .http(503, _), .http(529, _): "Model je teď přetížený, zkus to za chvíli nebo jiný model."
             case .http(let status, let message): "Chyba \(status): \(message)"
             case .badReply: "Model vrátil odpověď v nečekaném tvaru."
             }
@@ -128,7 +144,7 @@ actor LLMTranslator {
                                              characters: characters)
                         + request(Array(lines[half...]), provider: provider, target: target, characters: characters)
                 }
-            } catch LLMError.http(let status, let message) where [429, 500, 502, 503, 504].contains(status) {
+            } catch LLMError.http(let status, let message) where [429, 500, 502, 503, 504, 529].contains(status) {
                 // Limit za minutu nebo přetížený model: počká a zkusí znovu.
                 guard attempt < maxAttempts else { throw LLMError.http(status, message) }
                 try await Task.sleep(for: .seconds(status == 429 ? 20 * attempt : 4 * attempt))
@@ -167,6 +183,16 @@ actor LLMTranslator {
                 || id.hasPrefix("gpt-5") && id.contains("chat")
             if !classic { payload["reasoning"] = ["effort": "low"] }
             body = payload
+        case .claude:
+            request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+            request.setValue(key, forHTTPHeaderField: "x-api-key")
+            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            body = [
+                "model": model,
+                "max_tokens": 16_000,
+                "system": system,
+                "messages": [["role": "user", "content": user]],
+            ]
         }
         request.httpMethod = "POST"
         request.timeoutInterval = 180
@@ -197,6 +223,12 @@ actor LLMTranslator {
                 .compactMap { $0["text"] as? String }.joined()
             guard !text.isEmpty else { throw LLMError.badReply }
             return text
+        case .claude:
+            // content: [{type: text, text}] (případně i jiné bloky, ty se vynechají)
+            let blocks = json["content"] as? [[String: Any]] ?? []
+            let text = blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
+            guard !text.isEmpty else { throw LLMError.badReply }
+            return text
         }
     }
 
@@ -211,7 +243,7 @@ actor LLMTranslator {
                                        user: LLMPrompt.user(lines: ["Hello, how are you?"], previous: [], characters: []),
                                        provider: provider, model: model, key: key)
                 break
-            } catch LLMError.http(let status, let message) where [500, 502, 503, 504].contains(status) {
+            } catch LLMError.http(let status, let message) where [500, 502, 503, 504, 529].contains(status) {
                 // Přetížený model bývá jen chvilku.
                 guard attempt < 3 else { throw LLMError.http(status, message) }
                 try await Task.sleep(for: .seconds(2 * attempt))

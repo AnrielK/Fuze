@@ -188,7 +188,7 @@ enum PlaybackPreferences {
 
     /// Čím se titulky překládají. Jestli překladač v iOS umí cílový jazyk, zjišťuje Nastavení za běhu.
     enum TranslationEngine: String, CaseIterable, Identifiable {
-        case google, deepl, gemini, openai, offline, onDevice
+        case google, deepl, gemini, openai, claude, offline, onDevice
         var id: String { rawValue }
 
         /// Jazykový model přes API: překládá po dávkách celé scény.
@@ -196,6 +196,7 @@ enum PlaybackPreferences {
             switch self {
             case .gemini: .gemini
             case .openai: .openai
+            case .claude: .claude
             default: nil
             }
         }
@@ -206,6 +207,7 @@ enum PlaybackPreferences {
             case .deepl: "DeepL (API klíč)"
             case .gemini: "Gemini (API klíč)"
             case .openai: "ChatGPT (API klíč)"
+            case .claude: "Claude (API klíč)"
             case .offline: "Offline model (z angličtiny)"
             case .onDevice: "V zařízení (Apple)"
             }
@@ -230,7 +232,7 @@ enum OnlineTranslator {
                           engine: PlaybackPreferences.TranslationEngine, context: [String] = []) async throws -> String {
         switch engine {
         case .deepl: try await deepl(text, to: target, context: context)
-        case .gemini, .openai:
+        case .gemini, .openai, .claude:
             try await LLMTranslator.shared.translate(text, upcoming: [], provider: engine.llm ?? .gemini, target: target,
                                                      characters: [])
         case .offline: try await OfflineTranslator.shared.translate(text, to: target, scene: "live",
