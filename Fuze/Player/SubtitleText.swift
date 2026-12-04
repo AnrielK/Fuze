@@ -139,6 +139,36 @@ enum SubtitleText {
         return text
     }
 
+    /// Počet vět podle koncové interpunkce („Come. Stand.“ = 2). Výpustka na začátku repliky
+    /// („...he's“) se nepočítá, výpustka na konci ano.
+    static func sentenceCount(_ text: String) -> Int {
+        text.matches(of: #/[.!?…]+(?=\s|$|["“”»])/#).filter { match in
+            match.range.lowerBound != text.startIndex
+                && text[..<match.range.lowerBound].contains(where: \.isLetter)
+        }.count
+    }
+
+    /// Model občas vynechá mezeru za čárkou („Hectore,Paříži,mladí“); čísla („3,5“) zůstanou.
+    static func fixSpacing(_ text: String) -> String {
+        text.replacing(#/([,;])(?=\p{L})/#) { "\($0.1) " }
+    }
+
+    /// Replika oslovuje skupinu („Princes of Troy, …“, „you two“, „all of you“): česky pak
+    /// množné číslo („vás“), ne „tě“.
+    static func addressesGroup(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        if lower.contains(#/\b(you|ye) (all|two|three|both|guys|people|men|boys|girls|lot|lads|ladies|gentlemen)\b/#)
+            || lower.contains(#/\b(all|both|each|every one|some|none|any|most|many) of you\b|\by'all\b|\byou-all\b/#) {
+            return true
+        }
+        // Oslovení množným číslem na začátku věty nebo na konci za čárkou („Hector, Paris, young princes, come.“).
+        let group = #"(princes|lords|my lords|gentlemen|ladies|ladies and gentlemen|men|boys|girls|guys|friends|brothers|sisters|soldiers|warriors|children|kids|everyone|everybody|people|folks|comrades|citizens|fellas|lads|sirs|elders|myrmidons|greeks|trojans|spartans|brethren|captains|knights|my friends|my brothers|my children|my sons|my lady and lords)"#
+        let leading = "(^|[.!?…]\\s+|,\\s*)(young |dear |noble |brave |good |my )?" + group + "( of [a-z ]+)?\\s*[,!.]"
+        let trailing = ",\\s*(my |dear |young )?" + group + "\\s*[.!?…]"
+        return lower.range(of: leading, options: .regularExpression) != nil
+            || lower.range(of: trailing, options: .regularExpression) != nil
+    }
+
     /// „Yes.“ → „Ano, ano.“: model jednoslovnou repliku rád zdvojí. Zdvojené slovo se zkrátí,
     /// interpunkce podle originálu.
     static func collapseEcho(_ translation: String, source: String) -> String {

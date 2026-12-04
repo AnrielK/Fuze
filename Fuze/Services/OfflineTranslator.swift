@@ -113,6 +113,8 @@ actor OfflineTranslator {
     private var scenes: [String: Int] = [:]
     /// Předchozí replika každého proudu: zdroj a tokeny jejího překladu.
     private var contexts: [String: Context] = [:]
+    /// Kolik dalších replik ve scéně ještě oslovuje skupinu („Princes of Troy, …“ → „… vás zdravíme“).
+    private var groupLines: [String: Int] = [:]
     /// Přeložené věty-nápovědy rodu („I am a woman.“ → tokeny „Jsem žena.“).
     private var primes: [String: [Int]] = [:]
 
@@ -178,6 +180,7 @@ actor OfflineTranslator {
         if newScene {
             scenes[scene] = 0
             contexts[scene] = nil
+            groupLines[scene] = nil
         }
         // Dva řádky titulků bývají jedna věta, překládají se spolu.
         let original = SubtitleText.flatten(text)
@@ -197,7 +200,13 @@ actor OfflineTranslator {
         let agreement = "\(hint.speakerCertain ? hint.speaker?.rawValue ?? "" : "")/\(hint.addresseeCertain ? hint.addressee?.rawValue ?? "" : "")"
         // Značky pro dotrénovaný model: jen jistý rod (hlas, popisek, oslovení) a oslovení podle volby
         // nebo scény. Nejistý odhad by model poslechl a zkazil rod, který by jinak trefil.
-        let preference = Self.formalityPreference
+        // Oslovení skupiny platí pro tuto a další dvě repliky; pak množné číslo (vy) přebije tykání.
+        if SubtitleText.addressesGroup(source) {
+            groupLines[scene] = 3
+        }
+        let group = groupLines[scene, default: 0] > 0
+        groupLines[scene] = max(0, groupLines[scene, default: 0] - 1)
+        let preference = group ? 1 : Self.formalityPreference
         let sceneFormality = scenes[scene, default: 0]
         var tagNames: [String] = []
         if Self.usesGenderHints {
@@ -212,14 +221,14 @@ actor OfflineTranslator {
         }
         if preference < 0 || (preference == 0 && sceneFormality <= -2) { tagNames.append("inf") }
         if preference > 0 || (preference == 0 && sceneFormality >= 2) { tagNames.append("frm") }
-        let key = [language, prime, agreement, "\(preference)", tagNames.joined(separator: ","), context?.source ?? "",
+        let key = [language, prime, agreement, "\(preference)\(group ? "g" : "")", tagNames.joined(separator: ","), context?.source ?? "",
                    original, source].joined(separator: "|")
         let heard = hint.speakerCertain ? hint.speaker : nil
-        if let hit = cache[key] { return finish(hit, source: source, scene: scene, speaker: heard) }
+        if let hit = cache[key] { return finish(hit, source: source, scene: scene, speaker: heard, group: group) }
         guard Self.isInstalled else { throw TranslatorError.notInstalled }
         await acquire(urgent: urgent)
         defer { release() }
-        if let hit = cache[key] { return finish(hit, source: source, scene: scene, speaker: heard) }
+        if let hit = cache[key] { return finish(hit, source: source, scene: scene, speaker: heard, group: group) }
         try load()
         // Dotrénovaný model dostane značky místo vnucené věty („Jsem žena.“).
         activeTags = supportsTags ? tagNames.compactMap { tagIDs[$0] } : []
@@ -248,10 +257,31 @@ actor OfflineTranslator {
         // Zacyklené a prázdné varianty pryč; když nezbyde nic, přeloží se replika bez kontextu,
         // a když ani to ne, zůstane originál (chyba se ukáže jednou).
         let first = try await candidates(for: source, language: language, context: prior)
-        var variants = usable(first)
+        var variants = complete(usable(first), source: source)
+        if prior != nil, let best = variants.first {
+            // S kontextem model někdy dopřeloží zbytek předchozí repliky („Nechtěl bych s ním bojovat,
+            // proto…“) nebo část vynechá („Stand.“). Podezřelá délka nebo méně vět → porovnat s překladem bez kontextu.
+            let sourceWords = source.split(separator: " ").count
+            let words = best.text.split(separator: " ").count
+            let suspicious = Double(words) > Double(sourceWords) * 1.2 + 2 || Double(words) < Double(sourceWords) * 0.5
+                || SubtitleText.sentenceCount(best.text) != SubtitleText.sentenceCount(source)
+            if suspicious {
+                let plain = complete(usable(try await candidates(for: source, language: language, context: nil)), source: source)
+                if let alone = plain.first {
+                    let aloneWords = alone.text.split(separator: " ").count
+                    let tooLong = Double(words) > Double(aloneWords) * 1.35 + 2
+                    let tooShort = Double(words) < Double(aloneWords) * 0.65 - 1
+                    let fewerSentences = SubtitleText.sentenceCount(best.text) < SubtitleText.sentenceCount(alone.text)
+                    if tooLong || tooShort || fewerSentences {
+                        variants = plain
+                        context = nil
+                    }
+                }
+            }
+        }
         if variants.isEmpty, prior != nil {
             let plain = try await candidates(for: source, language: language, context: nil)
-            variants = usable(plain)
+            variants = complete(usable(plain), source: source)
         }
         guard !variants.isEmpty else {
             contexts[scene] = nil
@@ -297,7 +327,15 @@ actor OfflineTranslator {
         if cache.count > 5000 { cache.removeAll() }
         cache[key] = chosen
         return finish(chosen, source: contextSource, scene: scene,
-                      speaker: hint.speakerCertain ? hint.speaker : nil)
+                      speaker: hint.speakerCertain ? hint.speaker : nil, group: group)
+    }
+
+    /// Varianty, které přeložily všechny věty originálu, mají přednost („Come. Stand.“ → obě).
+    private func complete(_ list: [Candidate], source: String) -> [Candidate] {
+        let needed = SubtitleText.sentenceCount(source)
+        guard needed > 1 else { return list }
+        let whole = list.filter { SubtitleText.sentenceCount($0.text) >= needed }
+        return whole.isEmpty ? list : whole
     }
 
     /// Tokeny přeložené věty-nápovědy; přeloží se jednou a pamatují se.
@@ -311,9 +349,13 @@ actor OfflineTranslator {
     }
 
     /// Zapamatuje si oslovení a repliku jako kontext pro další.
-    private func finish(_ translation: Translation, source: String, scene: String, speaker: Gender? = nil) -> String {
-        remember(translation.text, scene: scene)
-        contexts[scene] = translation.tokens.isEmpty ? nil
+    private func finish(_ translation: Translation, source: String, scene: String, speaker: Gender? = nil,
+                        group: Bool = false) -> String {
+        // Vykání skupině neznamená vykání ve scéně.
+        if !group { remember(translation.text, scene: scene) }
+        // Překlad s chybějící větou jako kontext nepoužít: další replika by ji dopřeložila a vše by se posunulo.
+        let covers = SubtitleText.sentenceCount(translation.text) >= SubtitleText.sentenceCount(source)
+        contexts[scene] = translation.tokens.isEmpty || !covers ? nil
             : Context(source: source, tokens: translation.tokens, speaker: speaker)
         return translation.text
     }
@@ -486,7 +528,7 @@ actor OfflineTranslator {
             beams = try await beamSearchLegacy(decoder: decoder, hidden: hidden, mask: mask, prefix: forced, maxNew: maxNew)
         }
         return beams.map { beam in
-            var text = SubtitleText.collapseEcho(tokenizer.decode(beam.tokens), source: source)
+            var text = SubtitleText.fixSpacing(SubtitleText.collapseEcho(tokenizer.decode(beam.tokens), source: source))
             if !forced.isEmpty { text = SubtitleText.matchCapitalization(text, to: source) }
             return Candidate(text: text, score: beam.score, tokens: beam.tokens)
         }

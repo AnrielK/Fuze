@@ -378,6 +378,16 @@ _ = boat.hint(for: [SubtitleCue(text: "You think you know something about love."
 let spat = boat.hint(for: [SubtitleCue(text: "You spat on him!", start: 4.5, end: 6)], voice: .male,
                      voicePrint: unit([1, 0.1, 1.2]))
 check([spat.addressee], [.male], "loď: Hektor odpovídá Parisovi")
+check(SubtitleText.sentenceCount("Hector, Paris, young princes, come. Stand."), 2, "dvě věty")
+check(SubtitleText.sentenceCount("...he's the biggest man I've ever seen. I wouldn't want to fight him."), 2, "výpustka na začátku se nepočítá")
+check(SubtitleText.sentenceCount("Princes of Troy, on our last night together..."), 1, "výpustka na konci")
+check(SubtitleText.fixSpacing("Hectore,Paříži,mladí princové,přistupte."), "Hectore, Paříži, mladí princové, přistupte.", "mezera za čárkou")
+check(SubtitleText.fixSpacing("Stojí 3,5 milionu."), "Stojí 3,5 milionu.", "desetinná čárka zůstane")
+check(SubtitleText.addressesGroup("Princes of Troy, on our last night together..."), true, "oslovení skupiny na začátku")
+check(SubtitleText.addressesGroup("Hector, Paris, young princes, come."), true, "oslovení skupiny za čárkou")
+check(SubtitleText.addressesGroup("I'll see you two later."), true, "you two")
+check(SubtitleText.addressesGroup("Look at the men's faces."), false, "muži jako předmět")
+check(SubtitleText.addressesGroup("Queen Helen and I salute you."), false, "samotné you")
 check(SubtitleText.leaksContext("... Ona... připravte mou loď.", source: "Get my ship ready."), true,
       "zbytek předchozí repliky")
 check(SubtitleText.leaksContext("...a pak odešel.", source: "...and then he left."), false, "výpustka i v originálu")
