@@ -55,6 +55,14 @@ final class MPVPlayer {
     @ObservationIgnored private var pending: (url: URL, headers: [String: String], start: Double)?
     @ObservationIgnored private var layer: CAMetalLayer?
     @ObservationIgnored private var temporaryFiles: [URL] = []
+    /// Titulky přidané přes `sub-add` (soubor, název, jazyk), aby se daly vrátit po obnově souboru.
+    @ObservationIgnored private var addedSubtitles: [(path: String, title: String, lang: String)] = []
+    /// Soubor je na pozadí zavřený (síť uvolněná); co obnovit po návratu.
+    @ObservationIgnored private var suspended: (time: Double, aid: Int?, sid: Int?, sidFile: String?)?
+    /// Obnova čeká na načtení souboru, pak se vrátí titulky a stopy.
+    @ObservationIgnored private var restoreAfterLoad: (aid: Int?, sid: Int?, sidFile: String?)?
+    @ObservationIgnored private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    @ObservationIgnored private var suspendTimer: Task<Void, Never>?
     @ObservationIgnored private var videoSize = (width: 0, height: 0)
     @ObservationIgnored private var aspectNudged = false
 
@@ -122,7 +130,9 @@ final class MPVPlayer {
             pip.playbackChanged(paused: value)
         case .buffering(let value): isBuffering = value
         case .tracks(let value): tracks = value
-        case .loaded: isLoaded = true
+        case .loaded:
+            isLoaded = true
+            restoreTracksIfNeeded()
         case .ended: hasEnded = true
         case .failed(let message): error = message
         case .subtitle(let raw, let start, let end):
@@ -244,6 +254,7 @@ final class MPVPlayer {
                 return
             }
             temporaryFiles.append(file)
+            addedSubtitles.append((file.path, subtitle.languageName, subtitle.lang))
             core?.command(["sub-add", file.path, "select", subtitle.languageName, subtitle.lang])
             subtitleError = nil
         } catch {
@@ -251,7 +262,78 @@ final class MPVPlayer {
         }
     }
 
+    // MARK: Pozadí
+
+    /// Jak dlouho smí pozastavený soubor na pozadí držet spojení, než se zavře.
+    static let backgroundGrace: Duration = .seconds(20)
+
+    /// Pozastavené mpv drží spojení otevřené a hostingy (Webshare) ho počítají jako
+    /// běžící stahování, i když je appka uspaná. Po krátké chvíli na pozadí se proto
+    /// soubor zavře (jádro, vrstva i nastavení zůstanou) a po návratu se načte znovu
+    /// od stejného místa se stejnými stopami a titulky.
+    func enterBackground() {
+        guard core != nil, isLoaded, !hasEnded, suspended == nil, !pip.isActive else { return }
+        suspendTimer?.cancel()
+        // Krátký čas na pozadí, aby se spojení stihlo zavřít dřív, než iOS appku uspí.
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "mpv-suspend") { [weak self] in
+            MainActor.assumeIsolated { self?.suspendNow() }
+        }
+        suspendTimer = Task { [weak self] in
+            try? await Task.sleep(for: Self.backgroundGrace)
+            guard !Task.isCancelled else { return }
+            self?.suspendNow()
+        }
+    }
+
+    /// Návrat do popředí: zruší čekání, nebo znovu otevře zavřený soubor.
+    func enterForeground() {
+        suspendTimer?.cancel()
+        suspendTimer = nil
+        endBackgroundTask()
+        guard let saved = suspended, let core, !isStopped else { return }
+        suspended = nil
+        restoreAfterLoad = (saved.aid, saved.sid, saved.sidFile)
+        // Volby platí pro další načtený soubor; pauza i hlavičky zůstávají z původního.
+        core.set("start", String(format: "%.3f", saved.time))
+        core.command(["loadfile", pendingURL ?? "", "replace"])
+    }
+
+    private var pendingURL: String? { pending?.url.absoluteString }
+
+    private func suspendNow() {
+        defer { endBackgroundTask() }
+        suspendTimer = nil
+        guard let core, suspended == nil, !isStopped, !pip.isActive, pendingURL != nil else { return }
+        let sub = tracks.first { $0.type == "sub" && $0.selected }
+        suspended = (time, tracks.first { $0.type == "audio" && $0.selected }?.id, sub?.id, sub?.externalFile)
+        // `stop` zavře soubor i síť; END_FILE s důvodem stop se jako konec přehrávání nehlásí.
+        core.command(["stop"])
+    }
+
+    private func restoreTracksIfNeeded() {
+        guard let restore = restoreAfterLoad, let core else { return }
+        restoreAfterLoad = nil
+        core.set("start", "none")
+        // Externí titulky patří k souboru, po znovunačtení se musí přidat znovu (nové ID).
+        for added in addedSubtitles where FileManager.default.fileExists(atPath: added.path) {
+            let select = added.path == restore.sidFile
+            core.command(["sub-add", added.path, select ? "select" : "auto", added.title, added.lang])
+        }
+        if let aid = restore.aid { core.set("aid", String(aid)) }
+        if restore.sidFile == nil {
+            core.set("sid", restore.sid.map(String.init) ?? "no")
+        }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
     func stop() {
+        suspendTimer?.cancel()
+        endBackgroundTask()
         isStopped = true
         if pip.isActive { pip.stop() }
         core?.shutdown()
