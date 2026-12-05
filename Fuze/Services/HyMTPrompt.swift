@@ -48,32 +48,59 @@ enum HyMTPrompt {
         }
         var parts: [String] = []
         if !previous.isEmpty {
-            parts.append("[Background Information]\nPrevious subtitle lines of the same scene:\n"
+            // Kontext mimo šablonu úkolů: v [Background Information] ho model překládal s replikou.
+            parts.append("Previous subtitle lines (context only, do not translate them):\n"
                          + previous.map { "- \($0)" }.joined(separator: "\n"))
         }
         parts.append("[Source Text]\n\(text)")
         var tasks = notes
-        tasks.append("Translate the [Source Text] into \(language)"
-                     + (previous.isEmpty ? "" : ", taking the background information into consideration")
-                     + ". Only output the translated result, without the background and without any explanation.")
+        tasks.append("Translate only the [Source Text] into \(language). Output just its translation, "
+                     + "nothing from the previous lines and no explanation.")
         parts.append("[Translation Tasks]\n" + tasks.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
         return parts.joined(separator: "\n\n")
     }
 
-    /// Odpověď modelu → jedna replika (bez uvozovek, vysvětlivek a zopakovaného kontextu).
-    static func clean(_ output: String, source: String) -> String {
+    /// Odpověď modelu → jedna replika. Model občas přeloží i předchozí repliky z kontextu
+    /// (jako řádek navíc nebo na začátku): ty se podle jejich překladů vyhodí.
+    static func clean(_ output: String, source: String, previousTranslations: [String] = [],
+                      previousSources: [String] = []) -> String {
         var text = output.trimmingCharacters(in: .whitespacesAndNewlines)
         // Zbytky šablony nebo myšlení.
         if let end = text.range(of: "</think>") { text = String(text[end.upperBound...]) }
-        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        // Model občas přidá druhý odstavec (vysvětlení nebo přeložený kontext): ponechá se tolik řádků
-        // jako v originálu.
+        for marker in ["[Translation]", "[Source Text]", "Translation:", "Překlad:"] {
+            text = text.replacingOccurrences(of: marker, with: "")
+        }
+        // Předchozí repliky v překladu i v originále (model je někdy jen zopakuje).
+        let known = (previousTranslations + previousSources).map(normalized).filter { $0.count >= 4 }
+        func repeatsPrevious(_ line: String) -> Bool {
+            let value = normalized(line)
+            return !value.isEmpty && known.contains { $0 == value || (value.count >= 10 && $0.contains(value)) }
+        }
+        var lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .map { $0.hasPrefix("- ") ? String($0.dropFirst(2)) : $0 }
+            .filter { !$0.isEmpty && !repeatsPrevious($0) }
+        // Řádek začínající překladem předchozí repliky („Ano. Byla jsem tam.“): začátek pryč.
+        lines = lines.map { line in
+            for previous in previousTranslations where previous.count >= 4 && line.count > previous.count + 3
+                && normalized(String(line.prefix(previous.count))) == normalized(previous) {
+                return String(line.dropFirst(previous.count)).trimmingCharacters(in: .whitespaces)
+            }
+            return line
+        }
+        // Řádků víc než v originálu: překlad repliky bývá poslední (kontext jde v zadání před ní),
+        // bez kontextu první (za ním případné vysvětlení).
         let sourceLines = max(1, source.split(separator: "\n").count)
-        text = lines.prefix(sourceLines).joined(separator: " ")
+        let picked = previousTranslations.isEmpty && previousSources.isEmpty
+            ? lines.prefix(sourceLines) : lines.suffix(sourceLines)
+        text = picked.joined(separator: " ")
         for (open, close) in [("\"", "\""), ("„", "“"), ("“", "”"), ("«", "»")]
             where text.hasPrefix(open) && text.hasSuffix(close) && text.count > 2 && !source.hasPrefix(open) {
             text = String(text.dropFirst().dropLast())
         }
         return text.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func normalized(_ text: String) -> String {
+        String(text.lowercased().filter { $0.isLetter || $0 == " " }).trimmingCharacters(in: .whitespaces)
     }
 }

@@ -492,6 +492,12 @@ check(HyMTPrompt.notes(hint: GenderHint(speaker: .male, addressee: .female, spea
 check(HyMTPrompt.clean("„Byla jsem tam.“\nVysvětlení: …", source: "I was there."), "Byla jsem tam.", "úklid odpovědi")
 check(HyMTPrompt.clean("Byla jsem tam,\nale ty ne.", source: "I was there,\nbut you weren't."), "Byla jsem tam, ale ty ne.",
       "dva řádky originálu")
+check(HyMTPrompt.clean("Kde jsi byl?\nByla jsem tam.", source: "I was there.", previousTranslations: ["Kde jsi byl?"],
+                       previousSources: ["Where were you?"]), "Byla jsem tam.", "zopakovaný překlad předchozí repliky")
+check(HyMTPrompt.clean("Kde jsi byl? Byla jsem tam.", source: "I was there.", previousTranslations: ["Kde jsi byl?"]),
+      "Byla jsem tam.", "předchozí replika na začátku řádku")
+check(HyMTPrompt.clean("- Where were you?\nByla jsem tam.", source: "I was there.", previousSources: ["Where were you?"]),
+      "Byla jsem tam.", "zopakovaný originál kontextu")
 
 print(failures == 0 ? "✓ všech \(passed) testů prošlo" : "✗ \(failures) selhalo, \(passed) prošlo")
 exit(failures == 0 ? 0 : 1)

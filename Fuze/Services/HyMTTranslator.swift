@@ -254,7 +254,8 @@ actor HyMTTranslator {
     private var container: ModelContainer?
     /// Připojená složka z jiné aplikace, ke které je otevřený přístup.
     private var accessed: URL?
-    private var history: [String: [String]] = [:]
+    /// Předchozí repliky scény: originál a překlad.
+    private var history: [String: [(source: String, translation: String)]] = [:]
     private var cache: [String: String] = [:]
 
     func unload() {
@@ -290,8 +291,9 @@ actor HyMTTranslator {
         if newScene { history[scene] = nil }
         let parameters = HyMTParameters.current
         let source = SubtitleText.flatten(text)
-        let previous = usesContext && source.split(separator: " ").count >= 3
+        let recent = usesContext && source.split(separator: " ").count >= 3
             ? Array(history[scene, default: []].suffix(parameters.contextLines)) : []
+        let previous = recent.map(\.source)
         let notes = HyMTPrompt.notes(hint: hint, formality: formality, group: group)
         let prompt = HyMTPrompt.user(text: source, target: language, previous: previous, notes: notes)
         let key = parameters.signature + "|" + prompt
@@ -301,18 +303,26 @@ actor HyMTTranslator {
         } else {
             let words = source.split(separator: " ").count
             let limit = min(parameters.maxTokens, 24 + words * 6)
-            var text = HyMTPrompt.clean(try await generate(prompt, maxTokens: limit, parameters: parameters),
-                                        source: source)
+            func cleaned(_ output: String) -> String {
+                HyMTPrompt.clean(output, source: source, previousTranslations: recent.map(\.translation),
+                                 previousSources: previous)
+            }
+            var text = cleaned(try await generate(prompt, maxTokens: limit, parameters: parameters))
+            // Přidal věty navíc (zopakovaný kontext) nebo nic nezbylo: znovu bez kontextu.
+            let sourceWords = source.split(separator: " ").count
+            if !previous.isEmpty, text.isEmpty || text.split(separator: " ").count > sourceWords * 2 + 4 {
+                let alone = HyMTPrompt.user(text: source, target: language, previous: [], notes: notes)
+                text = HyMTPrompt.clean(try await generate(alone, maxTokens: limit, parameters: parameters), source: source)
+            }
             // Oslovení, které model nedodržel (tykání skupině nebo místo vykání), zkusí ještě dvakrát
             // s volnějším výběrem slov; vezme první variantu se správným oslovením.
             let wanted = group ? 1 : formality
             if wanted != 0, Formality.of(text, verbs: true) == -wanted {
                 var looser = parameters
-                looser.temperature = max(0.7, parameters.temperature)
-                looser.topP = max(0.9, parameters.topP)
+                looser.temperature = max(0.45, parameters.temperature)
+                looser.topP = max(0.8, parameters.topP)
                 for _ in 0..<2 {
-                    let retry = HyMTPrompt.clean(try await generate(prompt, maxTokens: limit, parameters: looser),
-                                                 source: source)
+                    let retry = cleaned(try await generate(prompt, maxTokens: limit, parameters: looser))
                     if !retry.isEmpty, Formality.of(retry, verbs: true) != -wanted {
                         text = retry
                         break
@@ -326,7 +336,7 @@ actor HyMTTranslator {
             guard !result.isEmpty else { throw OfflineTranslator.TranslatorError.badOutput }
             cache[key] = result
         }
-        history[scene] = Array((history[scene, default: []] + [source]).suffix(8))
+        history[scene] = Array((history[scene, default: []] + [(source, result)]).suffix(8))
         return result
     }
 
