@@ -388,7 +388,7 @@ struct SubtitleLanguageSettingsView: View {
                 }
                 if translateEngine == P.TranslationEngine.offline.rawValue {
                     // Offline modely umí jen svoje jazyky (malý češtinu, velký i slovenštinu).
-                    let languages = OfflineModelStore.shared.installedVariant?.languages ?? ["cs"]
+                    let languages = HyMT.isSelected ? ["cs", "sk"] : OfflineModelStore.shared.installedVariant?.languages ?? ["cs"]
                     NavigationLink {
                         ChoiceList(title: "Přeložit do",
                                    options: languages.map { ($0, P.language($0)?.name ?? $0) },
@@ -851,10 +851,18 @@ private struct OfflineModelRow: View {
     @AppStorage(AddressPlanner.enabledKey) private var aiAddress = true
     @AppStorage(SpeakerDiagnostics.key) private var diagnostics = false
     @State private var voiceStore = VoiceModelStore.shared
+    @State private var hyMT = HyMTModelStore.shared
+    @AppStorage(HyMT.engineKey) private var offlineEngine = "opus"
 
     var body: some View {
         Group {
-            if let phase = store.phase {
+            Picker("Překladový model", selection: $offlineEngine) {
+                Text("OPUS-MT").tag("opus")
+                Text("Hy-MT3 1.8B (zkušební)").tag("hymt")
+            }
+            if offlineEngine == "hymt" {
+                hyMTControls
+            } else if let phase = store.phase {
                 LabeledContent(phase.title) {
                     if let progress = store.progress, phase == .downloading {
                         ProgressView(value: progress).frame(width: 120)
@@ -879,54 +887,80 @@ private struct OfflineModelRow: View {
                             download()
                         }
                     }
-                    Toggle("Navazovat na předchozí repliku", isOn: $usesContext)
-                    Toggle("Rod mluvčího a oslovených", isOn: $usesGenderHints)
-                    Toggle("Skloňovat jména postav", isOn: $declinesNames)
-                    Picker("Oslovení", selection: $formality) {
-                        Text("Podle scény").tag(0)
-                        Text("Raději tykat").tag(-1)
-                        Text("Raději vykat").tag(1)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("Oslovení a rod podle AI", isOn: $aiAddress)
-                            .disabled(!usesGenderHints)
-                        Text(AddressPlanner.provider.map {
-                            "\($0.name) jednou projde titulky a určí, kdo komu tyká, vyká a jakého je rodu. Překládá offline model, rozpis se uloží k filmu."
-                        } ?? "Potřebuje API klíč pro Gemini, Claude nebo ChatGPT (Účty).")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Toggle("Rozpoznávat hlas (muž, nebo žena)", isOn: $voiceGender)
-                        .disabled(!usesGenderHints)
-                        .onChange(of: voiceGender) {
-                            if voiceGender, !voiceStore.isInstalled { Task { await voiceStore.download() } }
-                        }
-                    Toggle("Ukazovat rozpoznání pod titulkem", isOn: $diagnostics)
-                    if voiceGender {
-                        if voiceStore.progress != nil {
-                            LabeledContent("Stahuji model hlasu") { ProgressView() }
-                        } else if !voiceStore.isInstalled {
-                            Button("Stáhnout model hlasu (asi 60 MB)", systemImage: "arrow.down.circle") {
-                                Task { await voiceStore.download() }
-                            }
-                        } else if voiceStore.isOutdated {
-                            Button("Aktualizovat model hlasu (rozliší i dva muže nebo dvě ženy)",
-                                   systemImage: "arrow.triangle.2.circlepath") {
-                                Task { await voiceStore.download() }
-                            }
-                        }
-                        if let error = voiceStore.error { Text(error).font(.caption).foregroundStyle(.red) }
-                    }
+                    hintControls
                     NavigationLink("Rychlost překladu") { OfflineSpeedView() }
                     Button("Smazat model", role: .destructive) { Task { await store.remove() } }
                 } else {
                     Button("Stáhnout model", systemImage: "arrow.down.circle") { download() }
                 }
             }
-            if let error = store.error {
+            if offlineEngine != "hymt", let error = store.error {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
         }
+        .onChange(of: offlineEngine) { Task { await OfflineTranslator.shared.clearCache() } }
         .onAppear { if translateTarget.isEmpty { translateTarget = "cs" } }
+    }
+
+    /// Nastavení kontextu, rodu a oslovení (pro OPUS-MT i Hy-MT3).
+    @ViewBuilder private var hintControls: some View {
+        Toggle("Navazovat na předchozí repliku", isOn: $usesContext)
+        Toggle("Rod mluvčího a oslovených", isOn: $usesGenderHints)
+        Toggle("Skloňovat jména postav", isOn: $declinesNames)
+        Picker("Oslovení", selection: $formality) {
+            Text("Podle scény").tag(0)
+            Text("Raději tykat").tag(-1)
+            Text("Raději vykat").tag(1)
+        }
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Oslovení a rod podle AI", isOn: $aiAddress)
+                .disabled(!usesGenderHints)
+            Text(AddressPlanner.provider.map {
+                "\($0.name) jednou projde titulky a určí, kdo komu tyká, vyká a jakého je rodu. Překládá offline model, rozpis se uloží k filmu."
+            } ?? "Potřebuje API klíč pro Gemini, Claude nebo ChatGPT (Účty).")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Toggle("Rozpoznávat hlas (muž, nebo žena)", isOn: $voiceGender)
+            .disabled(!usesGenderHints)
+            .onChange(of: voiceGender) {
+                if voiceGender, !voiceStore.isInstalled { Task { await voiceStore.download() } }
+            }
+        Toggle("Ukazovat rozpoznání pod titulkem", isOn: $diagnostics)
+        if voiceGender {
+            if voiceStore.progress != nil {
+                LabeledContent("Stahuji model hlasu") { ProgressView() }
+            } else if !voiceStore.isInstalled {
+                Button("Stáhnout model hlasu (asi 60 MB)", systemImage: "arrow.down.circle") {
+                    Task { await voiceStore.download() }
+                }
+            } else if voiceStore.isOutdated {
+                Button("Aktualizovat model hlasu (rozliší i dva muže nebo dvě ženy)",
+                       systemImage: "arrow.triangle.2.circlepath") {
+                    Task { await voiceStore.download() }
+                }
+            }
+            if let error = voiceStore.error { Text(error).font(.caption).foregroundStyle(.red) }
+        }
+    }
+
+    /// Zkušební model Hy-MT3 1.8B (MLX): stažení, smazání a stejná nastavení rodu a oslovení.
+    @ViewBuilder private var hyMTControls: some View {
+        if let progress = hyMT.progress {
+            LabeledContent("Stahuji Hy-MT3") { ProgressView(value: progress).frame(width: 120) }
+            Text("Nech aplikaci otevřenou, stahování běží jen v popředí.").font(.caption).foregroundStyle(.secondary)
+            Button("Zrušit stahování", role: .destructive) { hyMT.cancel() }
+        } else if hyMT.isInstalled {
+            LabeledContent("Stažený model",
+                           value: "Hy-MT3 1.8B, \(ByteCountFormatter.string(fromByteCount: hyMT.sizeOnDisk, countStyle: .file))")
+            hintControls
+            Button("Smazat model", role: .destructive) { Task { await hyMT.remove() } }
+        } else {
+            Button("Stáhnout Hy-MT3 (asi 1,9 GB)", systemImage: "arrow.down.circle") { hyMT.download() }
+            Text("AI překladač od Tencentu, běží v iPhonu na GPU. Chápe kontext a pokyny k rodu a oslovení, "
+                 + "je ale pomalejší než OPUS-MT a potřebuje iPhone s 8 GB paměti.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if let error = hyMT.error { Text(error).font(.caption).foregroundStyle(.red) }
     }
 
     private func download() {

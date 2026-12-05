@@ -146,7 +146,7 @@ struct PlayerView: View {
                     && VoiceModelStore.isInstalledOnDisk
                 let formality = [-1: "t", 1: "v"][OfflineTranslator.formalityPreference] ?? ""
                 let model = engine == .offline
-                    ? "\(store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")\(OfflineTranslator.usesGenderHints ? "g" : "")\(OfflineTranslator.declinesNames ? "n" : "")\(usesVoice ? "h" : "")\(formality)\(AddressPlanner.isEnabled && AddressPlanner.provider != nil ? "a" : "")r2" : ""
+                    ? "\(HyMT.isSelected ? "hymt" : store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")\(OfflineTranslator.usesGenderHints ? "g" : "")\(OfflineTranslator.declinesNames ? "n" : "")\(usesVoice ? "h" : "")\(formality)\(AddressPlanner.isEnabled && AddressPlanner.provider != nil ? "a" : "")r2" : ""
                 let key = TranslationCache.key(video: context.key + model, engine: engine, target: target)
                 translationKey = key
                 // S diagnostikou se nic nenačítá, ať se každá replika rozpozná znovu a je vidět výsledek.
@@ -638,7 +638,8 @@ struct PlayerView: View {
             player.subtitleError = error.isTemporary
                 ? "\(PlaybackPreferences.translateEngine.name) je teď nedostupný (\(error.localizedDescription)), dočasně překládá Google."
                 : "Překlad se nepodařil: \(error.localizedDescription)"
-        } else if PlaybackPreferences.translateEngine == .offline, !OfflineModelStore.shared.isInstalled {
+        } else if PlaybackPreferences.translateEngine == .offline,
+                  !(HyMT.isSelected ? HyMT.isInstalled : OfflineModelStore.shared.isInstalled) {
             player.subtitleError = OfflineTranslator.TranslatorError.notInstalled.localizedDescription
         } else {
             player.subtitleError = "Část titulků se nepodařilo přeložit, zůstanou v originále."

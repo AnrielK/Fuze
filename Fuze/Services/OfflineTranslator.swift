@@ -145,6 +145,7 @@ actor OfflineTranslator {
     }
 
     func unload() {
+        Task { await HyMTTranslator.shared.unload() }
         encoder = nil
         decoder = nil
         tokenizer = nil
@@ -161,6 +162,10 @@ actor OfflineTranslator {
 
     /// Načte model a jednou ho spustí, aby první replika ve filmu nečekala na načtení a kompilaci.
     func prewarm() async {
+        if HyMT.isSelected {
+            await HyMTTranslator.shared.prewarm()
+            return
+        }
         guard Self.isInstalled else { return }
         await acquire(urgent: false)
         defer { release() }
@@ -210,6 +215,13 @@ actor OfflineTranslator {
         // Volba v nastavení (tykat/vykat všem) platí; „Podle scény“ nechá rozhodnout rozpis.
         let planned = hint.address == .formal ? 1 : hint.address == .informal ? -1 : 0
         let preference = group ? 1 : Self.formalityPreference != 0 ? Self.formalityPreference : planned
+        // Zkušební model Hy-MT3 (MLX): rod a oslovení dostane jako pokyn v zadání.
+        if HyMT.isSelected {
+            return try await HyMTTranslator.shared.translate(
+                text, to: language, scene: scene, newScene: newScene,
+                hint: Self.usesGenderHints ? hint : GenderHint(), formality: preference, group: group,
+                usesContext: Self.usesContext)
+        }
         let sceneFormality = scenes[scene, default: 0]
         var tagNames: [String] = []
         if Self.usesGenderHints {

@@ -32,6 +32,10 @@
 		CA6D787D8E594D83B98903CF /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D39BB1148448648402BFA0E /* SettingsView.swift */; };
 		D4247E9A67A05E51A3CA42CC /* AddonModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A61B7B33BF068AD10F9D815 /* AddonModels.swift */; };
 		D649DE70F9CA4EA721C5FA09 /* MPVKit in Frameworks */ = {isa = PBXBuildFile; productRef = 8A20BFAC57BC19B8AE340E4E /* MPVKit */; };
+		6A1F0C2E9B7D4E5F8A3C1D7A /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; productRef = 6A1F0C2E9B7D4E5F8A3C1D79 /* Tokenizers */; };
+		6A1F0C2E9B7D4E5F8A3C1D77 /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = 6A1F0C2E9B7D4E5F8A3C1D76 /* MLX */; };
+		6A1F0C2E9B7D4E5F8A3C1D74 /* MLXLMCommon in Frameworks */ = {isa = PBXBuildFile; productRef = 6A1F0C2E9B7D4E5F8A3C1D73 /* MLXLMCommon */; };
+		6A1F0C2E9B7D4E5F8A3C1D72 /* MLXLLM in Frameworks */ = {isa = PBXBuildFile; productRef = 6A1F0C2E9B7D4E5F8A3C1D71 /* MLXLLM */; };
 		D8150DCF94D91FD3F844CC14 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22A57D3496E5F15F6BAED2E1 /* RootView.swift */; };
 		D8A09C0C92FA269055EB3950 /* AddonStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14761D47C827BC434CC57A5C /* AddonStore.swift */; };
 		D9EC7107F0970D5D27AD6F76 /* AddonClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4A59DFF7102FF60FC34475E /* AddonClient.swift */; };
@@ -51,6 +55,8 @@
 		6A1F0C2E9B7D4E5F8A3C1D20 /* Glossary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1F0C2E9B7D4E5F8A3C1D21 /* Glossary.swift */; };
 		6A1F0C2E9B7D4E5F8A3C1D32 /* LLMTranslator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1F0C2E9B7D4E5F8A3C1D33 /* LLMTranslator.swift */; };
 		6A1F0C2E9B7D4E5F8A3C1D30 /* LLMPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1F0C2E9B7D4E5F8A3C1D31 /* LLMPrompt.swift */; };
+		6A1F0C2E9B7D4E5F8A3C1D62 /* HyMTTranslator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1F0C2E9B7D4E5F8A3C1D63 /* HyMTTranslator.swift */; };
+		6A1F0C2E9B7D4E5F8A3C1D60 /* HyMTPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1F0C2E9B7D4E5F8A3C1D61 /* HyMTPrompt.swift */; };
 		6A1F0C2E9B7D4E5F8A3C1D52 /* AddressPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1F0C2E9B7D4E5F8A3C1D53 /* AddressPlanner.swift */; };
 		6A1F0C2E9B7D4E5F8A3C1D50 /* AddressPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1F0C2E9B7D4E5F8A3C1D51 /* AddressPrompt.swift */; };
 		117F6E75B9E967918B43312D /* SpeakerHints.swift in Sources */ = {isa = PBXBuildFile; fileRef = F44128EDE3649CA731EE5281 /* SpeakerHints.swift */; };
@@ -107,6 +113,8 @@
 		6A1F0C2E9B7D4E5F8A3C1D21 /* Glossary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Glossary.swift; sourceTree = "<group>"; };
 		6A1F0C2E9B7D4E5F8A3C1D33 /* LLMTranslator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLMTranslator.swift; sourceTree = "<group>"; };
 		6A1F0C2E9B7D4E5F8A3C1D31 /* LLMPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLMPrompt.swift; sourceTree = "<group>"; };
+		6A1F0C2E9B7D4E5F8A3C1D63 /* HyMTTranslator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HyMTTranslator.swift; sourceTree = "<group>"; };
+		6A1F0C2E9B7D4E5F8A3C1D61 /* HyMTPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HyMTPrompt.swift; sourceTree = "<group>"; };
 		6A1F0C2E9B7D4E5F8A3C1D53 /* AddressPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddressPlanner.swift; sourceTree = "<group>"; };
 		6A1F0C2E9B7D4E5F8A3C1D51 /* AddressPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddressPrompt.swift; sourceTree = "<group>"; };
 		F44128EDE3649CA731EE5281 /* SpeakerHints.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeakerHints.swift; sourceTree = "<group>"; };
@@ -122,6 +130,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				D649DE70F9CA4EA721C5FA09 /* MPVKit in Frameworks */,
+				6A1F0C2E9B7D4E5F8A3C1D7A /* Tokenizers in Frameworks */,
+				6A1F0C2E9B7D4E5F8A3C1D77 /* MLX in Frameworks */,
+				6A1F0C2E9B7D4E5F8A3C1D74 /* MLXLMCommon in Frameworks */,
+				6A1F0C2E9B7D4E5F8A3C1D72 /* MLXLLM in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -239,6 +251,8 @@
 				6A1F0C2E9B7D4E5F8A3C1D21 /* Glossary.swift */,
 				6A1F0C2E9B7D4E5F8A3C1D33 /* LLMTranslator.swift */,
 				6A1F0C2E9B7D4E5F8A3C1D31 /* LLMPrompt.swift */,
+				6A1F0C2E9B7D4E5F8A3C1D63 /* HyMTTranslator.swift */,
+				6A1F0C2E9B7D4E5F8A3C1D61 /* HyMTPrompt.swift */,
 				6A1F0C2E9B7D4E5F8A3C1D53 /* AddressPlanner.swift */,
 				6A1F0C2E9B7D4E5F8A3C1D51 /* AddressPrompt.swift */,
 				33208C4DA31F9BBF77AD045C /* SentencePiece.swift */,
@@ -268,6 +282,10 @@
 			name = Fuze;
 			packageProductDependencies = (
 				8A20BFAC57BC19B8AE340E4E /* MPVKit */,
+				6A1F0C2E9B7D4E5F8A3C1D79 /* Tokenizers */,
+				6A1F0C2E9B7D4E5F8A3C1D76 /* MLX */,
+				6A1F0C2E9B7D4E5F8A3C1D73 /* MLXLMCommon */,
+				6A1F0C2E9B7D4E5F8A3C1D71 /* MLXLLM */,
 			);
 			productName = Fuze;
 			productReference = D63DA83372F55BB8EB999EF8 /* Fuze.app */;
@@ -295,6 +313,9 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				8D81263BA81AC2E337F9364F /* XCRemoteSwiftPackageReference "MPVKit" */,
+				6A1F0C2E9B7D4E5F8A3C1D78 /* XCRemoteSwiftPackageReference "swift-transformers" */,
+				6A1F0C2E9B7D4E5F8A3C1D75 /* XCRemoteSwiftPackageReference "mlx-swift" */,
+				6A1F0C2E9B7D4E5F8A3C1D70 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = E259C00F2DB8E89785BD7A0E /* Products */;
@@ -350,6 +371,8 @@
 				6A1F0C2E9B7D4E5F8A3C1D20 /* Glossary.swift in Sources */,
 				6A1F0C2E9B7D4E5F8A3C1D32 /* LLMTranslator.swift in Sources */,
 				6A1F0C2E9B7D4E5F8A3C1D30 /* LLMPrompt.swift in Sources */,
+				6A1F0C2E9B7D4E5F8A3C1D62 /* HyMTTranslator.swift in Sources */,
+				6A1F0C2E9B7D4E5F8A3C1D60 /* HyMTPrompt.swift in Sources */,
 				6A1F0C2E9B7D4E5F8A3C1D52 /* AddressPlanner.swift in Sources */,
 				6A1F0C2E9B7D4E5F8A3C1D50 /* AddressPrompt.swift in Sources */,
 				98F39DE7226B976F540D7F76 /* SentencePiece.swift in Sources */,
@@ -554,6 +577,30 @@
 				version = "1.1.0-n9.0.2";
 			};
 		};
+		6A1F0C2E9B7D4E5F8A3C1D70 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ml-explore/mlx-swift-lm";
+			requirement = {
+				kind = upToNextMinorVersion;
+				minimumVersion = 3.33.0;
+			};
+		};
+		6A1F0C2E9B7D4E5F8A3C1D75 /* XCRemoteSwiftPackageReference "mlx-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ml-explore/mlx-swift";
+			requirement = {
+				kind = upToNextMinorVersion;
+				minimumVersion = 0.33.0;
+			};
+		};
+		6A1F0C2E9B7D4E5F8A3C1D78 /* XCRemoteSwiftPackageReference "swift-transformers" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/huggingface/swift-transformers";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.4.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -561,6 +608,26 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 8D81263BA81AC2E337F9364F /* XCRemoteSwiftPackageReference "MPVKit" */;
 			productName = MPVKit;
+		};
+		6A1F0C2E9B7D4E5F8A3C1D71 /* MLXLLM */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6A1F0C2E9B7D4E5F8A3C1D70 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */;
+			productName = MLXLLM;
+		};
+		6A1F0C2E9B7D4E5F8A3C1D73 /* MLXLMCommon */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6A1F0C2E9B7D4E5F8A3C1D70 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */;
+			productName = MLXLMCommon;
+		};
+		6A1F0C2E9B7D4E5F8A3C1D76 /* MLX */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6A1F0C2E9B7D4E5F8A3C1D75 /* XCRemoteSwiftPackageReference "mlx-swift" */;
+			productName = MLX;
+		};
+		6A1F0C2E9B7D4E5F8A3C1D79 /* Tokenizers */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6A1F0C2E9B7D4E5F8A3C1D78 /* XCRemoteSwiftPackageReference "swift-transformers" */;
+			productName = Tokenizers;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

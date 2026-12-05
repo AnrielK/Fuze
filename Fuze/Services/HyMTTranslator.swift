@@ -1,0 +1,209 @@
+import Foundation
+import MLX
+import MLXLLM
+import MLXLMCommon
+import Observation
+import Tokenizers
+
+/// Překladový model Hy-MT3 1.8B (Tencent) v MLX, 8 bitů, asi 1,9 GB. Běží celý v zařízení na GPU.
+/// Zkušební alternativa k OPUS-MT: větší a pomalejší, ale chápe kontext a pokyny (rod, oslovení).
+enum HyMT {
+    /// Který offline model překládá: "opus" (výchozí) nebo "hymt".
+    static let engineKey = "offlineEngine"
+    static var isSelected: Bool { UserDefaults.standard.string(forKey: engineKey) == "hymt" }
+
+    static let repository = "netprojects/Hy-MT3-1.8B-MLX-8bit"
+    /// Soubory modelu; velké váhy poslední, ať se případně stahují znovu jen ony.
+    static let files = ["config.json", "generation_config.json", "tokenizer_config.json", "chat_template.jinja",
+                        "tokenizer.json", "model.safetensors.index.json", "model.safetensors"]
+    static let approximateBytes: Int64 = 1_920_000_000
+
+    nonisolated static var directory: URL {
+        OfflineModelStore.modelsDirectory.appending(path: "hy-mt3-1.8b-8bit", directoryHint: .isDirectory)
+    }
+    nonisolated static var marker: URL { directory.appending(path: "installed.txt") }
+    nonisolated static var isInstalled: Bool { FileManager.default.fileExists(atPath: marker.path) }
+}
+
+/// Stažení a smazání modelu Hy-MT3 (z Hugging Face, soubor po souboru).
+@MainActor
+@Observable
+final class HyMTModelStore {
+    static let shared = HyMTModelStore()
+
+    private(set) var isInstalled = HyMT.isInstalled
+    private(set) var progress: Double? = nil
+    var error: String? = nil
+    @ObservationIgnored private var task: Task<Void, Never>? = nil
+
+    var sizeOnDisk: Int64 {
+        let files = (try? FileManager.default.contentsOfDirectory(at: HyMT.directory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        return files.reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+    }
+
+    func download() {
+        guard task == nil else { return }
+        error = nil
+        progress = 0
+        task = Task { await run() }
+    }
+
+    func cancel() {
+        task?.cancel()
+    }
+
+    func remove() async {
+        await HyMTTranslator.shared.unload()
+        try? FileManager.default.removeItem(at: HyMT.directory)
+        isInstalled = false
+    }
+
+    private func run() async {
+        defer {
+            task = nil
+            progress = nil
+        }
+        do {
+            let directory = HyMT.directory
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var url = OfflineModelStore.modelsDirectory
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? url.setResourceValues(values)
+            let free = try directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+                .volumeAvailableCapacityForImportantUsage ?? .max
+            guard free > HyMT.approximateBytes + 300_000_000 else {
+                throw NSError(domain: "Fuze", code: 4, userInfo: [NSLocalizedDescriptionKey:
+                    "Na model je potřeba asi 2,2 GB volného místa."])
+            }
+            for file in HyMT.files {
+                try Task.checkCancellation()
+                let target = directory.appending(path: file)
+                // Hotové soubory z přerušeného stahování se nestahují znovu.
+                if FileManager.default.fileExists(atPath: target.path) { continue }
+                let source = URL(string: "https://huggingface.co/\(HyMT.repository)/resolve/main/\(file)")!
+                let tracker = DownloadTracker()
+                let weights = file == "model.safetensors"
+                let watcher = Task { @MainActor in
+                    while !Task.isCancelled {
+                        if weights, let fraction = tracker.task?.progress.fractionCompleted { self.progress = fraction }
+                        try? await Task.sleep(for: .milliseconds(400))
+                    }
+                }
+                defer { watcher.cancel() }
+                let (temporary, response) = try await URLSession.shared.download(from: source, delegate: tracker)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                    throw NSError(domain: "Fuze", code: 5, userInfo: [NSLocalizedDescriptionKey:
+                        "Soubor \(file) se nepodařilo stáhnout (\((response as? HTTPURLResponse)?.statusCode ?? 0))."])
+                }
+                try FileManager.default.moveItem(at: temporary, to: target)
+            }
+            try "\(HyMT.repository)\n".write(to: HyMT.marker, atomically: true, encoding: .utf8)
+            isInstalled = true
+        } catch is CancellationError {
+        } catch let error as URLError where error.code == .cancelled {
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Zjistí úlohu stahování, aby šel ukazovat průběh.
+private final class DownloadTracker: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private(set) var task: URLSessionTask?
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) { self.task = task }
+}
+
+/// Tokenizér ze swift-transformers pro MLX.
+private struct TokenizerLoader: MLXLMCommon.TokenizerLoader {
+    func load(from directory: URL) async throws -> any MLXLMCommon.Tokenizer {
+        let upstream = try await Tokenizers.AutoTokenizer.from(modelFolder: directory, strict: false)
+        return TokenizerBridge(upstream: upstream)
+    }
+}
+
+private struct TokenizerBridge: MLXLMCommon.Tokenizer, @unchecked Sendable {
+    let upstream: any Tokenizers.Tokenizer
+
+    func encode(text: String, addSpecialTokens: Bool) -> [Int] {
+        upstream.encode(text: text, addSpecialTokens: addSpecialTokens)
+    }
+    func decode(tokenIds: [Int], skipSpecialTokens: Bool) -> String {
+        upstream.decode(tokens: tokenIds, skipSpecialTokens: skipSpecialTokens)
+    }
+    func convertTokenToId(_ token: String) -> Int? { upstream.convertTokenToId(token) }
+    func convertIdToToken(_ id: Int) -> String? { upstream.convertIdToToken(id) }
+    var bosToken: String? { upstream.bosToken }
+    var eosToken: String? { upstream.eosToken }
+    var unknownToken: String? { upstream.unknownToken }
+    func applyChatTemplate(messages: [[String: any Sendable]], tools: [[String: any Sendable]]?,
+                           additionalContext: [String: any Sendable]?) throws -> [Int] {
+        try upstream.applyChatTemplate(messages: messages, tools: tools, additionalContext: additionalContext)
+    }
+}
+
+/// Překlad replik modelem Hy-MT3. Pamatuje si předchozí repliky scény jako kontext.
+actor HyMTTranslator {
+    static let shared = HyMTTranslator()
+
+    private var container: ModelContainer?
+    private var history: [String: [String]] = [:]
+    private var cache: [String: String] = [:]
+
+    func unload() {
+        container = nil
+        cache = [:]
+        MLX.GPU.clearCache()
+    }
+
+    private func load() async throws -> ModelContainer {
+        if let container { return container }
+        guard HyMT.isInstalled else { throw OfflineTranslator.TranslatorError.notInstalled }
+        // Mezipaměť GPU omezená, ať model s přehrávačem nevyčerpá paměť.
+        MLX.GPU.set(cacheLimit: 256 * 1024 * 1024)
+        let loaded = try await loadModelContainer(from: HyMT.directory, using: TokenizerLoader())
+        container = loaded
+        return loaded
+    }
+
+    /// Načte model a přeloží krátkou větu, ať první replika ve filmu nečeká.
+    func prewarm() async {
+        _ = try? await generate(HyMTPrompt.user(text: "Hello.", target: "cs", previous: [], notes: []), maxTokens: 8)
+    }
+
+    /// - `formality`: 1 vykat, -1 tykat, 0 nechat na modelu; `group`: mluví ke skupině.
+    func translate(_ text: String, to language: String, scene: String, newScene: Bool, hint: GenderHint,
+                   formality: Int, group: Bool, usesContext: Bool) async throws -> String {
+        if newScene { history[scene] = nil }
+        let source = SubtitleText.flatten(text)
+        let previous = usesContext && source.split(separator: " ").count >= 3 ? history[scene, default: []] : []
+        let notes = HyMTPrompt.notes(hint: hint, formality: formality, group: group)
+        let prompt = HyMTPrompt.user(text: source, target: language, previous: previous, notes: notes)
+        let result: String
+        if let hit = cache[prompt] {
+            result = hit
+        } else {
+            let words = source.split(separator: " ").count
+            let output = try await generate(prompt, maxTokens: min(400, 24 + words * 6))
+            result = HyMTPrompt.clean(output, source: source)
+            guard !result.isEmpty else { throw OfflineTranslator.TranslatorError.badOutput }
+            cache[prompt] = result
+        }
+        history[scene] = Array((history[scene, default: []] + [source]).suffix(2))
+        return result
+    }
+
+    private func generate(_ prompt: String, maxTokens: Int) async throws -> String {
+        let container = try await load()
+        // Doporučení Tencentu (top_p 0,6, top_k 20, opakování 1,05), teplota nízká kvůli stálosti.
+        let parameters = GenerateParameters(maxTokens: maxTokens, temperature: 0.2, topP: 0.6, topK: 20,
+                                            repetitionPenalty: 1.05)
+        return try await container.perform { context in
+            let input = try await context.processor.prepare(input: UserInput(prompt: prompt))
+            let result = try MLXLMCommon.generate(input: input, parameters: parameters, context: context) {
+                (_: [Int]) -> GenerateDisposition in .more
+            }
+            return result.output
+        }
+    }
+}

@@ -475,5 +475,22 @@ check(GenderAgreement.apply("Plivla jsi na něj, když jsi ji přivedla na tuto 
 check(GenderAgreement.apply("Než jsi přišel do Sparty, byl jsem duch.", speaker: .female, addressee: .male),
       "Než jsi přišel do Sparty, byla jsem duch.", "obě osoby v jedné větě")
 
+// MARK: Hy-MT3
+
+check(HyMTPrompt.user(text: "Hello.", target: "cs", previous: [], notes: []),
+      "Translate the following segment into Czech, without additional explanation.\n\nHello.", "výchozí zadání Hy-MT")
+let hyPrompt = HyMTPrompt.user(text: "I was there.", target: "cs", previous: ["Where were you?"],
+                               notes: HyMTPrompt.notes(hint: GenderHint(speaker: .female, addressee: .male,
+                                                                         speakerCertain: true, addresseeCertain: true),
+                                                       formality: -1, group: false))
+check(hyPrompt.contains("- Where were you?") && hyPrompt.contains("The speaker is a woman.")
+      && hyPrompt.contains("informally") && hyPrompt.hasSuffix("\n\nI was there."), true, "kontext a poznámky v zadání")
+check(HyMTPrompt.notes(hint: GenderHint(speaker: .male, addressee: .female, speakerCertain: false, addresseeCertain: true),
+                       formality: 0, group: true), ["The speaker is talking to several people (plural \"you\")."],
+      "nejistý mluvčí se nepíše, skupina místo osloveného")
+check(HyMTPrompt.clean("„Byla jsem tam.“\nVysvětlení: …", source: "I was there."), "Byla jsem tam.", "úklid odpovědi")
+check(HyMTPrompt.clean("Byla jsem tam,\nale ty ne.", source: "I was there,\nbut you weren't."), "Byla jsem tam, ale ty ne.",
+      "dva řádky originálu")
+
 print(failures == 0 ? "✓ všech \(passed) testů prošlo" : "✗ \(failures) selhalo, \(passed) prošlo")
 exit(failures == 0 ? 0 : 1)
