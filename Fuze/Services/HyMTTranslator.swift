@@ -22,7 +22,41 @@ enum HyMT {
         OfflineModelStore.modelsDirectory.appending(path: "hy-mt3-1.8b-8bit", directoryHint: .isDirectory)
     }
     nonisolated static var marker: URL { directory.appending(path: "installed.txt") }
-    nonisolated static var isInstalled: Bool { FileManager.default.fileExists(atPath: marker.path) }
+    nonisolated static var isDownloaded: Bool { FileManager.default.fileExists(atPath: marker.path) }
+    nonisolated static var isInstalled: Bool { isDownloaded || external != nil }
+
+    /// Složka s modelem z jiné aplikace (třeba AIChat: Soubory › Na mém iPhonu › AIChat › Models › MLX),
+    /// vybraná v Souborech; model se nekopíruje, čte se na místě.
+    static let externalKey = "hyMTExternalFolder"
+    nonisolated static var external: URL? {
+        guard let data = UserDefaults.standard.data(forKey: externalKey) else { return nil }
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) else { return nil }
+        if stale, url.startAccessingSecurityScopedResource() {
+            defer { url.stopAccessingSecurityScopedResource() }
+            if let fresh = try? url.bookmarkData() { UserDefaults.standard.set(fresh, forKey: externalKey) }
+        }
+        return url
+    }
+
+    /// Model, ze kterého se překládá: připojená složka má přednost před staženým.
+    nonisolated static var modelDirectory: URL { external ?? directory }
+
+    /// Kontrola vybrané složky: MLX model (config.json a váhy safetensors) s architekturou Hunyuan.
+    nonisolated static func validate(_ folder: URL) -> String? {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        guard files.contains("config.json"), files.contains(where: { $0.hasSuffix(".safetensors") }) else {
+            return "Ve složce není MLX model (chybí config.json nebo soubory .safetensors). Vyber složku modelu, ne celou složku Models."
+        }
+        guard files.contains("tokenizer.json") else { return "Ve složce chybí tokenizer.json." }
+        let config = (try? Data(contentsOf: folder.appending(path: "config.json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let type = config?["model_type"] as? String ?? ""
+        guard type.hasPrefix("hunyuan") else {
+            return "Tohle není model Hy-MT (typ \(type.isEmpty ? "neznámý" : type)). Vyber složku s Hy-MT3."
+        }
+        return nil
+    }
 }
 
 /// Stažení a smazání modelu Hy-MT3 (z Hugging Face, soubor po souboru).
@@ -32,12 +66,15 @@ final class HyMTModelStore {
     static let shared = HyMTModelStore()
 
     private(set) var isInstalled = HyMT.isInstalled
+    /// Název připojené složky z jiné aplikace.
+    private(set) var externalName = HyMT.external?.lastPathComponent
     private(set) var progress: Double? = nil
     var error: String? = nil
     @ObservationIgnored private var task: Task<Void, Never>? = nil
 
     var sizeOnDisk: Int64 {
         let files = (try? FileManager.default.contentsOfDirectory(at: HyMT.directory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        guard HyMT.isDownloaded else { return 0 }
         return files.reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
     }
 
@@ -55,7 +92,34 @@ final class HyMTModelStore {
     func remove() async {
         await HyMTTranslator.shared.unload()
         try? FileManager.default.removeItem(at: HyMT.directory)
-        isInstalled = false
+        isInstalled = HyMT.isInstalled
+    }
+
+    /// Připojí složku s modelem vybranou v Souborech.
+    func connect(_ folder: URL) async {
+        error = nil
+        let access = folder.startAccessingSecurityScopedResource()
+        defer { if access { folder.stopAccessingSecurityScopedResource() } }
+        if let problem = HyMT.validate(folder) {
+            error = problem
+            return
+        }
+        do {
+            UserDefaults.standard.set(try folder.bookmarkData(), forKey: HyMT.externalKey)
+        } catch {
+            self.error = "Složku se nepodařilo připojit: \(error.localizedDescription)"
+            return
+        }
+        await HyMTTranslator.shared.unload()
+        externalName = folder.lastPathComponent
+        isInstalled = true
+    }
+
+    func disconnect() async {
+        await HyMTTranslator.shared.unload()
+        UserDefaults.standard.removeObject(forKey: HyMT.externalKey)
+        externalName = nil
+        isInstalled = HyMT.isInstalled
     }
 
     private func run() async {
@@ -147,11 +211,15 @@ actor HyMTTranslator {
     static let shared = HyMTTranslator()
 
     private var container: ModelContainer?
+    /// Připojená složka z jiné aplikace, ke které je otevřený přístup.
+    private var accessed: URL?
     private var history: [String: [String]] = [:]
     private var cache: [String: String] = [:]
 
     func unload() {
         container = nil
+        accessed?.stopAccessingSecurityScopedResource()
+        accessed = nil
         cache = [:]
         MLX.GPU.clearCache()
     }
@@ -161,7 +229,11 @@ actor HyMTTranslator {
         guard HyMT.isInstalled else { throw OfflineTranslator.TranslatorError.notInstalled }
         // Mezipaměť GPU omezená, ať model s přehrávačem nevyčerpá paměť.
         MLX.GPU.set(cacheLimit: 256 * 1024 * 1024)
-        let loaded = try await loadModelContainer(from: HyMT.directory, using: TokenizerLoader())
+        let folder = HyMT.modelDirectory
+        if let external = HyMT.external, external == folder, external.startAccessingSecurityScopedResource() {
+            accessed = external
+        }
+        let loaded = try await loadModelContainer(from: folder, using: TokenizerLoader())
         container = loaded
         return loaded
     }

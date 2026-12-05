@@ -1,5 +1,6 @@
 import Translation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Řádek hlavního nastavení: ikona a název jako ve Fusion.
 private struct SettingsRow: View {
@@ -853,6 +854,7 @@ private struct OfflineModelRow: View {
     @State private var voiceStore = VoiceModelStore.shared
     @State private var hyMT = HyMTModelStore.shared
     @AppStorage(HyMT.engineKey) private var offlineEngine = "opus"
+    @State private var pickingFolder = false
 
     var body: some View {
         Group {
@@ -899,6 +901,9 @@ private struct OfflineModelRow: View {
             }
         }
         .onChange(of: offlineEngine) { Task { await OfflineTranslator.shared.clearCache() } }
+        .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
+            if case .success(let folder) = result { Task { await hyMT.connect(folder) } }
+        }
         .onAppear { if translateTarget.isEmpty { translateTarget = "cs" } }
     }
 
@@ -950,12 +955,23 @@ private struct OfflineModelRow: View {
             Text("Nech aplikaci otevřenou, stahování běží jen v popředí.").font(.caption).foregroundStyle(.secondary)
             Button("Zrušit stahování", role: .destructive) { hyMT.cancel() }
         } else if hyMT.isInstalled {
-            LabeledContent("Stažený model",
-                           value: "Hy-MT3 1.8B, \(ByteCountFormatter.string(fromByteCount: hyMT.sizeOnDisk, countStyle: .file))")
+            if let name = hyMT.externalName {
+                LabeledContent("Model ze složky", value: name)
+            } else {
+                LabeledContent("Stažený model",
+                               value: "Hy-MT3 1.8B, \(ByteCountFormatter.string(fromByteCount: hyMT.sizeOnDisk, countStyle: .file))")
+            }
             hintControls
-            Button("Smazat model", role: .destructive) { Task { await hyMT.remove() } }
+            if hyMT.externalName != nil {
+                Button("Odpojit složku s modelem", role: .destructive) { Task { await hyMT.disconnect() } }
+            } else {
+                Button("Smazat model", role: .destructive) { Task { await hyMT.remove() } }
+            }
         } else {
             Button("Stáhnout Hy-MT3 (asi 1,9 GB)", systemImage: "arrow.down.circle") { hyMT.download() }
+            Button("Použít model z jiné aplikace", systemImage: "folder") { pickingFolder = true }
+            Text("Třeba z AIChat: Na mém iPhonu › AIChat › Models › MLX › složka modelu. Model se nekopíruje.")
+                .font(.caption).foregroundStyle(.secondary)
             Text("AI překladač od Tencentu, běží v iPhonu na GPU. Chápe kontext a pokyny k rodu a oslovení, "
                  + "je ale pomalejší než OPUS-MT a potřebuje iPhone s 8 GB paměti.")
                 .font(.caption).foregroundStyle(.secondary)
