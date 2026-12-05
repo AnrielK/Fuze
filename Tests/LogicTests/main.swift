@@ -485,7 +485,7 @@ let hyPrompt = HyMTPrompt.user(text: "I was there.", target: "cs", previous: ["W
                                                        formality: -1, group: false))
 check(hyPrompt.contains("- Where were you?") && hyPrompt.contains("1. The speaker is a woman")
       && hyPrompt.contains("informally") && hyPrompt.contains("[Source Text]\nI was there.")
-      && hyPrompt.contains("4. Translate the [Source Text] into Czech"), true, "kontext a úkoly v zadání")
+      && hyPrompt.contains("4. Translate only the [Source Text] into Czech"), true, "kontext a úkoly v zadání")
 check(HyMTPrompt.notes(hint: GenderHint(speaker: .male, addressee: .female, speakerCertain: false, addresseeCertain: true),
                        formality: 0, group: true).count, 1,
       "nejistý mluvčí se nepíše, skupina místo osloveného")
