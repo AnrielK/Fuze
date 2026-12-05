@@ -961,6 +961,7 @@ private struct OfflineModelRow: View {
                 LabeledContent("Stažený model",
                                value: "Hy-MT3 1.8B, \(ByteCountFormatter.string(fromByteCount: hyMT.sizeOnDisk, countStyle: .file))")
             }
+            NavigationLink("Parametry modelu") { HyMTParametersView() }
             hintControls
             if hyMT.externalName != nil {
                 Button("Odpojit složku s modelem", role: .destructive) { Task { await hyMT.disconnect() } }
@@ -1245,6 +1246,72 @@ struct LLMSettingsView: View {
             message = error.localizedDescription + (temporaryFailure && !connected
                 ? " Klíč se uloží, ověří se při překladu." : "")
             return false
+        }
+    }
+}
+
+/// Parametry generování modelu Hy-MT3 (teplota, výběr tokenů, opakování, délka, kontext).
+private struct HyMTParametersView: View {
+    private typealias Key = HyMTParameters.Key
+    private static let base = HyMTParameters.defaults
+    @AppStorage(Key.temperature.rawValue) private var temperature = base.temperature
+    @AppStorage(Key.topP.rawValue) private var topP = base.topP
+    @AppStorage(Key.minP.rawValue) private var minP = base.minP
+    @AppStorage(Key.topK.rawValue) private var topK = base.topK
+    @AppStorage(Key.repetitionPenalty.rawValue) private var repetition = base.repetitionPenalty
+    @AppStorage(Key.maxTokens.rawValue) private var maxTokens = base.maxTokens
+    @AppStorage(Key.contextLines.rawValue) private var contextLines = base.contextLines
+
+    var body: some View {
+        Form {
+            Section {
+                slider("Teplota", value: $temperature, range: 0...1.5, step: 0.05)
+                slider("Top-P", value: $topP, range: 0.05...1, step: 0.01)
+                slider("Min-P", value: $minP, range: 0...0.5, step: 0.01)
+                Stepper(value: $topK, in: 0...200, step: 5) {
+                    LabeledContent("Top-K", value: topK == 0 ? "vypnuto" : "\(topK)")
+                }
+                slider("Penalizace opakování", value: $repetition, range: 1...1.5, step: 0.01)
+                Button("Obnovit doporučené hodnoty", systemImage: "arrow.counterclockwise") {
+                    HyMTParameters.reset()
+                    temperature = Self.base.temperature
+                    topP = Self.base.topP
+                    minP = Self.base.minP
+                    topK = Self.base.topK
+                    repetition = Self.base.repetitionPenalty
+                    maxTokens = Self.base.maxTokens
+                    contextLines = Self.base.contextLines
+                }
+            } header: {
+                Text("Generování")
+            } footer: {
+                Text("Nižší teplota dává stálejší a doslovnější překlad, vyšší volnější, ale občas i chyby. "
+                     + "Doporučeno: teplota 0,2, Top-P 0,6, Top-K 20, penalizace 1,05 (Tencent doporučuje teplotu 0,7). "
+                     + "Po změně se filmy přeloží znovu.")
+            }
+            Section {
+                Stepper(value: $maxTokens, in: 64...1024, step: 32) {
+                    LabeledContent("Max. délka repliky", value: "\(maxTokens) tokenů")
+                }
+                Stepper(value: $contextLines, in: 0...6) {
+                    LabeledContent("Předchozí repliky jako kontext", value: "\(contextLines)")
+                }
+            } header: {
+                Text("Délka a kontext")
+            } footer: {
+                Text("Víc předchozích replik pomůže s rodem a navázáním, ale každá replika se pak překládá déle. "
+                     + "Kontext platí jen při zapnutém „Navazovat na předchozí repliku“.")
+            }
+        }
+        .navigationTitle("Parametry Hy-MT3")
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear { Task { await OfflineTranslator.shared.clearCache() } }
+    }
+
+    private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent(title, value: value.wrappedValue.formatted(.number.precision(.fractionLength(2))))
+            Slider(value: value, in: range, step: step)
         }
     }
 }

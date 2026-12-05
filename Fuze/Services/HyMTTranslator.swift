@@ -59,6 +59,47 @@ enum HyMT {
     }
 }
 
+/// Parametry generování Hy-MT3, nastavitelné v aplikaci. Výchozí podle doporučení Tencentu
+/// (top_p 0,6, top_k 20, opakování 1,05), jen teplota nižší, ať překlad nekolísá.
+struct HyMTParameters: Equatable, Sendable {
+    var temperature: Double = 0.2
+    var topP: Double = 0.6
+    var minP: Double = 0
+    var topK: Int = 20
+    var repetitionPenalty: Double = 1.05
+    /// Nejvýš tokenů na jednu repliku.
+    var maxTokens: Int = 400
+    /// Kolik předchozích replik scény dostane model jako kontext.
+    var contextLines: Int = 2
+
+    static let defaults = HyMTParameters()
+
+    enum Key: String, CaseIterable {
+        case temperature = "hyMTTemperature", topP = "hyMTTopP", minP = "hyMTMinP", topK = "hyMTTopK"
+        case repetitionPenalty = "hyMTRepetition", maxTokens = "hyMTMaxTokens", contextLines = "hyMTContextLines"
+    }
+
+    static var current: HyMTParameters {
+        let store = UserDefaults.standard
+        func double(_ key: Key, _ fallback: Double) -> Double { store.object(forKey: key.rawValue) as? Double ?? fallback }
+        func int(_ key: Key, _ fallback: Int) -> Int { store.object(forKey: key.rawValue) as? Int ?? fallback }
+        let base = HyMTParameters.defaults
+        return HyMTParameters(temperature: double(.temperature, base.temperature), topP: double(.topP, base.topP),
+                              minP: double(.minP, base.minP), topK: int(.topK, base.topK),
+                              repetitionPenalty: double(.repetitionPenalty, base.repetitionPenalty),
+                              maxTokens: int(.maxTokens, base.maxTokens), contextLines: int(.contextLines, base.contextLines))
+    }
+
+    static func reset() {
+        Key.allCases.forEach { UserDefaults.standard.removeObject(forKey: $0.rawValue) }
+    }
+
+    /// Krátký otisk pro klíč uložených překladů: jiné parametry přeloží film znovu.
+    var signature: String {
+        String(format: "t%.2fp%.2fm%.2fk%dr%.2fx%dc%d", temperature, topP, minP, topK, repetitionPenalty, maxTokens, contextLines)
+    }
+}
+
 /// Stažení a smazání modelu Hy-MT3 (z Hugging Face, soubor po souboru).
 @MainActor
 @Observable
@@ -247,29 +288,35 @@ actor HyMTTranslator {
     func translate(_ text: String, to language: String, scene: String, newScene: Bool, hint: GenderHint,
                    formality: Int, group: Bool, usesContext: Bool) async throws -> String {
         if newScene { history[scene] = nil }
+        let parameters = HyMTParameters.current
         let source = SubtitleText.flatten(text)
-        let previous = usesContext && source.split(separator: " ").count >= 3 ? history[scene, default: []] : []
+        let previous = usesContext && source.split(separator: " ").count >= 3
+            ? Array(history[scene, default: []].suffix(parameters.contextLines)) : []
         let notes = HyMTPrompt.notes(hint: hint, formality: formality, group: group)
         let prompt = HyMTPrompt.user(text: source, target: language, previous: previous, notes: notes)
+        let key = parameters.signature + "|" + prompt
         let result: String
-        if let hit = cache[prompt] {
+        if let hit = cache[key] {
             result = hit
         } else {
             let words = source.split(separator: " ").count
-            let output = try await generate(prompt, maxTokens: min(400, 24 + words * 6))
+            let output = try await generate(prompt, maxTokens: min(parameters.maxTokens, 24 + words * 6),
+                                            parameters: parameters)
             result = HyMTPrompt.clean(output, source: source)
             guard !result.isEmpty else { throw OfflineTranslator.TranslatorError.badOutput }
-            cache[prompt] = result
+            cache[key] = result
         }
-        history[scene] = Array((history[scene, default: []] + [source]).suffix(2))
+        history[scene] = Array((history[scene, default: []] + [source]).suffix(8))
         return result
     }
 
-    private func generate(_ prompt: String, maxTokens: Int) async throws -> String {
+    private func generate(_ prompt: String, maxTokens: Int,
+                          parameters settings: HyMTParameters = .current) async throws -> String {
         let container = try await load()
-        // Doporučení Tencentu (top_p 0,6, top_k 20, opakování 1,05), teplota nízká kvůli stálosti.
-        let parameters = GenerateParameters(maxTokens: maxTokens, temperature: 0.2, topP: 0.6, topK: 20,
-                                            repetitionPenalty: 1.05)
+        let parameters = GenerateParameters(
+            maxTokens: maxTokens, temperature: Float(settings.temperature), topP: Float(settings.topP),
+            topK: settings.topK, minP: Float(settings.minP),
+            repetitionPenalty: settings.repetitionPenalty > 1.001 ? Float(settings.repetitionPenalty) : nil)
         return try await container.perform { context in
             let input = try await context.processor.prepare(input: UserInput(prompt: prompt))
             let result = try MLXLMCommon.generate(input: input, parameters: parameters, context: context) {
