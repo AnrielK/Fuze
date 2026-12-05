@@ -1,0 +1,55 @@
+name: Hy-MT3 training smoke test
+
+# Kontrola dat a celé cesty dotrénování Hy-MT3 (data → LoRA → spojení → měření → MLX) na CPU
+# s malým náhodným modelem stejné architektury; tokenizér a konfigurace jsou z tencent/Hy-MT3-1.8B.
+on:
+  push:
+    paths:
+      - scripts/prepare_hymt_data.py
+      - scripts/train_hymt.py
+      - scripts/prepare_tagged_data.py
+      - notebooks/train_hymt_kaggle.ipynb
+      - .github/workflows/hymt-smoke.yml
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q -U "transformers>=4.57" "peft>=0.13" "accelerate>=1.0" sacrebleu huggingface_hub
+          pip install -q "mlx[cpu]" "mlx-lm>=0.32.2" || echo "mlx se nenainstaloval"
+      - name: Data selftest
+        run: python scripts/prepare_hymt_data.py --selftest
+      - name: Small synthetic data
+        run: |
+          python - <<'PY'
+          import random, zipfile
+          en = ["Where were you?", "I was there.", "Did you see it, sir?", "You guys did it.", "He went home.",
+                "I walked and I swam.", "Were you there?", "You shouldn't be here.", "Hello.", "Come on."]
+          cs = ["Kde jsi byl?", "Byla jsem tam.", "Viděl jste to, pane?", "Udělali jste to.", "Šel domů.",
+                "Šla jsem a plavala.", "Byli jste tam?", "Neměla bys tu být.", "Ahoj.", "No tak."]
+          pick = [random.randrange(len(en)) for _ in range(2000)]
+          with zipfile.ZipFile("cs-en.txt.zip", "w") as z:
+              z.writestr("x.cs-en.en", "\n".join(en[k] for k in pick) + "\n")
+              z.writestr("x.cs-en.cs", "\n".join(cs[k] for k in pick) + "\n")
+          PY
+          python scripts/prepare_hymt_data.py --zip cs-en.txt.zip --train 300 --valid 20 --out hymt-data
+          head -40 hymt-data/sample.md
+      - name: Train, merge, eval (tiny model)
+        run: python scripts/train_hymt.py smoke --data hymt-data --out smoke
+      - name: Report
+        run: |
+          cp smoke/eval.json before.json && cp smoke/eval.json after.json
+          python scripts/train_hymt.py report --before before.json --after after.json --out report.md
+      - name: MLX conversion (tiny model)
+        run: |
+          python -m mlx_lm.convert --hf-path smoke/merged --mlx-path smoke/mlx -q --q-bits 8 --q-group-size 64
+          ls -la smoke/mlx
+          python -c "import json; c=json.load(open('smoke/mlx/config.json')); print(c['model_type'], c.get('quantization'))"
