@@ -199,13 +199,24 @@ def run_train(base, data_dir, out, args):
                                              target_modules=TARGETS, task_type="CAUSAL_LM"))
     model.print_trainable_parameters()
 
-    training = TrainingArguments(
+    import inspect
+    import math
+    world = int(os.environ.get("WORLD_SIZE", "1"))
+    steps = args.max_steps if args.max_steps > 0 else math.ceil(
+        len(data) / (args.batch * args.accumulate * world) * args.epochs)
+    options = dict(
         output_dir=os.path.join(out, "checkpoints"), per_device_train_batch_size=args.batch,
         gradient_accumulation_steps=args.accumulate, num_train_epochs=args.epochs, max_steps=args.max_steps,
-        learning_rate=args.lr, lr_scheduler_type="cosine", warmup_ratio=0.03, weight_decay=0.0,
+        learning_rate=args.lr, lr_scheduler_type="cosine", warmup_steps=max(1, int(steps * 0.03)), weight_decay=0.0,
         logging_steps=20, save_strategy="steps", save_steps=500, save_total_limit=2,
         fp16=torch.cuda.is_available() and not args.fp32, report_to=[], remove_unused_columns=False,
         dataloader_num_workers=2, group_by_length=True, ddp_find_unused_parameters=False)
+    # Různé verze transformers mají různé volby: neznámé se vynechají.
+    known = set(inspect.signature(TrainingArguments.__init__).parameters)
+    skipped = [key for key in options if key not in known]
+    if skipped:
+        print("vynechané volby:", skipped)
+    training = TrainingArguments(**{k: v for k, v in options.items() if k in known})
     trainer = Trainer(model=model, args=training, train_dataset=data,
                       data_collator=lambda batch: collate(batch, tok.pad_token_id))
     trainer.train()
