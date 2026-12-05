@@ -23,8 +23,8 @@ import sys
 from collections import Counter, deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from prepare_tagged_data import (CLAUSE_SPLIT, EN_FIRST, EN_PLURAL_YOU, EN_SECOND, FORMAL, WORD,  # noqa: E402
-                                 czech_tags, pairs_from_zip, usable)
+from prepare_tagged_data import (EN_FIRST, EN_PLURAL_YOU, EN_SECOND, czech_tags, is_group,  # noqa: E402
+                                 pairs_from_zip, usable)
 
 # MARK: Zadání (musí odpovídat HyMTPrompt.swift)
 
@@ -59,20 +59,7 @@ def prompt_text(text, previous, notes, language="Czech"):
             + f"without additional explanation. Translate only this segment.\n\n{text}")
 
 
-# MARK: Množné číslo
-
-PLURAL_PARTICIPLE = re.compile(r"^[a-záčďéěíňóřšťúůýž]{2,}(li|ly)$")
-NOT_PLURAL = {"ali", "ili", "pouze", "kdyby", "jestli", "kdyžli", "zdali", "neboli", "čili", "totiž"}
-PLURAL_YOU_CS = {"vy", "vás", "vám", "vámi", "váš", "vaše", "vašeho", "vašemu", "vaši", "vašich", "vašim"}
-
-
-def czech_plural(cs):
-    """Oslovení skupiny v české větě: „jste“/„byste“ s příčestím v množném čísle („byli jste“)."""
-    for clause in CLAUSE_SPLIT.split(cs.lower()):
-        words = WORD.findall(clause)
-        if any(w in FORMAL for w in words) and any(PLURAL_PARTICIPLE.match(w) and w not in NOT_PLURAL for w in words):
-            return True
-    return False
+# MARK: Značky
 
 
 def labels(en, cs):
@@ -82,9 +69,8 @@ def labels(en, cs):
     if speaker and not EN_FIRST.search(low):
         speaker = None
     has_you = EN_SECOND.search(low) is not None
-    words = set(WORD.findall(cs.lower()))
     # Skupina: „byli jste“, nebo anglické „you guys / all of you“ a české vy-tvary.
-    group = has_you and (czech_plural(cs) or (EN_PLURAL_YOU.search(low) is not None and bool(words & PLURAL_YOU_CS)))
+    group = is_group(en, cs)
     if group:
         addressee = formality = None
     elif not has_you or EN_PLURAL_YOU.search(low):

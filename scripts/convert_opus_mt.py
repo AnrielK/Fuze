@@ -392,7 +392,7 @@ payload = {"format": FORMAT, "pieces": pieces, "vocab": vocab, "pad": PAD, "eos"
 if target_vocab is not vocab:
     payload["targetVocab"] = target_vocab
 # Model dotrénovaný na značky rodu a oslovení (scripts/train_tagged.py): id značek pro aplikaci.
-TAG_TOKENS = ["<spk_f>", "<spk_m>", "<adr_f>", "<adr_m>", "<inf>", "<frm>"]
+TAG_TOKENS = ["<spk_f>", "<spk_m>", "<adr_f>", "<adr_m>", "<inf>", "<frm>", "<grp>"]
 tags = {t[1:-1]: vocab[t] for t in TAG_TOKENS if t in vocab}
 if tags:
     payload["tags"] = tags

@@ -234,8 +234,14 @@ actor OfflineTranslator {
                 tagNames.append(addressee == .female ? "adr_f" : "adr_m")
             }
         }
-        if preference < 0 || (preference == 0 && sceneFormality <= -2) { tagNames.append("inf") }
-        if preference > 0 || (preference == 0 && sceneFormality >= 2) { tagNames.append("frm") }
+        if group, tagIDs["grp"] != nil {
+            // Model verze 3 zná oslovení skupiny: místo vykání a rodu osloveného značka skupiny.
+            tagNames.removeAll { $0.hasPrefix("adr_") }
+            tagNames.append("grp")
+        } else {
+            if preference < 0 || (preference == 0 && sceneFormality <= -2) { tagNames.append("inf") }
+            if preference > 0 || (preference == 0 && sceneFormality >= 2) { tagNames.append("frm") }
+        }
         let key = [language, prime, agreement, "\(preference)\(group ? "g" : "")", tagNames.joined(separator: ","), context?.source ?? "",
                    original, source].joined(separator: "|")
         let heard = hint.speakerCertain ? hint.speaker : nil

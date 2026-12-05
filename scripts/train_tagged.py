@@ -1,4 +1,4 @@
-"""Dotrénování OPUS-MT (en → cs) na značky rodu a oslovení.
+"""Dotrénování OPUS-MT (en → cs) na značky rodu a oslovení (verze 3: skupina, kontext, učitel).
 
 Vstup: data.tsv.gz ze scripts/prepare_tagged_data.py (značky \\t angličtina \\t čeština).
 Značky se přidají do slovníku jako nové tokeny a model se je naučí poslouchat:
@@ -6,7 +6,12 @@ Značky se přidají do slovníku jako nové tokeny a model se je naučí poslou
   >>ces<< <spk_f> <adr_m> <inf> Would you protect me?   →   Ochránil bys mě?
 
   <spk_f>/<spk_m>  mluví žena / muž          <adr_f>/<adr_m>  oslovená žena / muž
-  <inf>/<frm>      tykání / vykání
+  <inf>/<frm>      tykání / vykání         <grp>            oslovení skupiny (verze 3)
+
+Verze 3 navíc: část příkladů s předchozí replikou jako v aplikaci (zdroj „předchozí aktuální“, překlad
+předchozí repliky je vynucený začátek a neučí se), čistší data a volitelně překlady od většího modelu
+(--teacher, scripts/teacher_translate.py). Lze navázat na dotrénovaný model (--base), chybějící
+značky se přidají.
 
 Učí se na označených větách (část značek se náhodně vynechá, aby model zvládl i neúplnou
 nápovědu) a stejném počtu vět bez značek (drží obecnou kvalitu). Na konci srovnání s původním
@@ -24,15 +29,15 @@ import random
 import sys
 
 import torch
-from transformers import (DataCollatorForSeq2Seq, MarianMTModel, MarianTokenizer, Seq2SeqTrainer,
+from transformers import (MarianMTModel, MarianTokenizer, Seq2SeqTrainer,
                           Seq2SeqTrainingArguments)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from prepare_tagged_data import EN_FIRST, EN_SECOND, czech_tags  # noqa: E402
+from prepare_tagged_data import EN_FIRST, EN_SECOND, czech_plural, czech_tags, tags_for  # noqa: E402
 
 # Značky z přípravy dat → tokeny modelu (pořadí = pořadí id v aplikaci).
 TAGS = {"<mluví:žena>": "<spk_f>", "<mluví:muž>": "<spk_m>", "<k:žena>": "<adr_f>", "<k:muž>": "<adr_m>",
-        "<tykání>": "<inf>", "<vykání>": "<frm>"}
+        "<tykání>": "<inf>", "<vykání>": "<frm>", "<skupina>": "<grp>"}
 TOKENS = list(TAGS.values())
 
 # Ukázky z Troje: (angličtina, značky, co se čeká).
@@ -47,6 +52,17 @@ PROBES = [
     ("Do you want me to go?", ["<spk_m>", "<adr_f>", "<inf>"], "Chceš, abych šel?"),
     ("Did you see it, sir?", ["<spk_f>", "<adr_m>", "<frm>"], "Viděl jste to, pane?"),
     ("I've made many mistakes this week.", ["<spk_f>"], "…jsem udělala…"),
+    ("Queen Helen and I salute you.", ["<spk_m>", "<grp>"], "…vás zdravíme."),
+    ("Were you all there when it happened?", ["<grp>"], "Byli jste tam všichni…"),
+    ("Hector, Paris, young princes, come.", ["<grp>"], "…přistupte."),
+]
+
+# Ukázky s předchozí replikou (kontext): (předchozí en, předchozí cs, aktuální en, co se čeká).
+CONTEXT_PROBES = [
+    ("Where were you?", "Kde jsi byl?", "I was at the harbor with Hector.", "Byl jsem v přístavu s Hectorem."),
+    ("Get my ship ready.", "Připravte mou loď.", "We sail at dawn.", "Vyplouváme za úsvitu."),
+    ("...he's the biggest man I've ever seen.", "...je to největší muž, jakého jsem kdy viděl.",
+     "I wouldn't want to fight him.", "Nechtěl bych s ním bojovat."),
 ]
 
 
@@ -58,23 +74,48 @@ def read_data(path, max_tagged, untagged_ratio, seed):
     with gzip.open(path, "rt", encoding="utf-8") as f:
         for line in f:
             parts = line.rstrip("\n").split("\t")
-            if len(parts) != 3:
+            if len(parts) == 3:
+                parts += ["", ""]
+            if len(parts) != 5:
                 continue
-            tags, en, cs = parts
+            tags, en, cs, prev_en, prev_cs = parts
             tokens = [TAGS[t] for t in tags.split() if t in TAGS]
+            row = (tokens, en, cs, prev_en, prev_cs)
             if tokens:
                 if len(tagged) < max_tagged:
-                    tagged.append((tokens, en, cs))
+                    tagged.append(row)
             else:
                 # Rezervoár: rovnoměrný vzorek vět bez značek z celého souboru.
                 seen_untagged += 1
                 if len(untagged) < want_untagged:
-                    untagged.append(([], en, cs))
+                    untagged.append(row)
                 elif rng.random() < want_untagged / seen_untagged:
-                    untagged[rng.randrange(want_untagged)] = ([], en, cs)
+                    untagged[rng.randrange(want_untagged)] = row
             if len(tagged) >= max_tagged and seen_untagged > want_untagged * 3:
                 break
     return tagged, untagged
+
+
+def read_teacher(path):
+    """Překlady od většího modelu: en, překlad učitele, titulek, předchozí en, předchozí překlad (TSV).
+    Značky se spočítají z překladu učitele (ať k němu sedí)."""
+    rows = []
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8") as f:
+        for line in f:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 2 or not parts[1].strip():
+                continue
+            parts += [""] * (5 - len(parts))
+            en, teacher, _, prev_en, prev_cs = parts[:5]
+            tokens = [TAGS[t] for t in tags_for(en, teacher) if t in TAGS]
+            rows.append((tokens, en, teacher, prev_en, prev_cs))
+    return rows
+
+
+def eval_context_rows(rows):
+    """Kontrolní příklady s předchozí replikou: (předchozí en, předchozí cs, en, cs)."""
+    return [(r[3], r[4], r[1], r[2]) for r in rows if r[3] and r[4] and len(r[1].split()) >= 3][:150]
 
 
 def source_text(prefix, tokens, en):
@@ -84,12 +125,15 @@ def source_text(prefix, tokens, en):
 def tag_accuracy(outputs, rows):
     """Podíl překladů, ve kterých se z češtiny pozná stejný rod a oslovení, jaké chtěly značky."""
     checked = hits = 0
-    for out, (tokens, en, cs) in zip(outputs, rows):
+    for out, row in zip(outputs, rows):
+        tokens = row[0]
         speaker, addressee, formality = czech_tags(out)
+        # Skupina: dodrženo, když je v překladu množné číslo; porušeno, když tyká nebo má rod osloveného.
+        group = "grp" if czech_plural(out) else ("bad" if formality == "inf" or addressee else None)
         for token in tokens:
             want = {"<spk_f>": ("s", "F"), "<spk_m>": ("s", "M"), "<adr_f>": ("a", "F"), "<adr_m>": ("a", "M"),
-                    "<inf>": ("f", "inf"), "<frm>": ("f", "form")}[token]
-            got = {"s": speaker, "a": addressee, "f": formality}[want[0]]
+                    "<inf>": ("f", "inf"), "<frm>": ("f", "form"), "<grp>": ("g", "grp")}[token]
+            got = {"s": speaker, "a": addressee, "f": formality, "g": group}[want[0]]
             if got is None:
                 continue  # z překladu se to nedá poznat (jinak formulovaná věta)
             checked += 1
@@ -108,10 +152,51 @@ def translate(model, tok, sources, device, batch=16, beams=4):
     return outputs
 
 
+def translate_with_context(model, tok, prefix, rows, device, beams=4):
+    """Překlad s předchozí replikou jako v aplikaci: zdroj „předchozí aktuální“, začátek překladu
+    vynucený (překlad předchozí repliky), vrací jen pokračování. rows: (předchozí en, předchozí cs, en, …)."""
+    model.eval()
+    start = model.config.decoder_start_token_id
+    outputs = []
+    for row in rows:
+        prev_en, prev_cs, en = row[0], row[1], row[2]
+        enc = tok([source_text(prefix, [], prev_en + " " + en)], return_tensors="pt", truncation=True,
+                  max_length=128).to(device)
+        forced = tok(text_target=prev_cs)["input_ids"][:-1]
+        decoder = torch.tensor([[start] + forced], device=device)
+        with torch.no_grad():
+            generated = model.generate(**enc, decoder_input_ids=decoder, num_beams=beams, max_new_tokens=96)
+        outputs.append(tok.decode(generated[0][len(forced) + 1:], skip_special_tokens=True).strip())
+    return outputs
+
+
+def leak_rate(outputs, rows):
+    """Podíl zbytků předchozí repliky („… Ona…“) a vět navíc v překladu s kontextem."""
+    bad = 0
+    for out, row in zip(outputs, rows):
+        en = row[2]
+        if (out.startswith(("...", "…")) and not en.startswith(("...", "…"))) or len(out.split()) > 2 * len(en.split()) + 4:
+            bad += 1
+    return bad / max(len(outputs), 1)
+
+
+def collate(features, pad_id):
+    """Doplnění na stejnou délku; decoder_input_ids jsou vlastní (vynucený začátek se neučí)."""
+    batch = {}
+    for key, value in [("input_ids", pad_id), ("attention_mask", 0), ("decoder_input_ids", pad_id), ("labels", -100)]:
+        width = max(len(f[key]) for f in features)
+        batch[key] = torch.tensor([f[key] + [value] * (width - len(f[key])) for f in features])
+    return batch
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", default="out-data/data.tsv.gz")
-    parser.add_argument("--base", default="Helsinki-NLP/opus-mt-tc-big-en-ces_slk")
+    parser.add_argument("--base", default="Helsinki-NLP/opus-mt-tc-big-en-ces_slk",
+                        help="základ; i dotrénovaný model (verze 2), chybějící značky se přidají")
+    parser.add_argument("--teacher", default="", help="překlady od většího modelu (scripts/teacher_translate.py)")
+    parser.add_argument("--context-ratio", type=float, default=0.4,
+                        help="podíl příkladů s předchozí replikou (jako v aplikaci)")
     parser.add_argument("--out", default="out-tagged")
     parser.add_argument("--max-tagged", type=int, default=600_000)
     parser.add_argument("--untagged-ratio", type=float, default=1.0)
@@ -141,31 +226,49 @@ def main():
     rng.shuffle(tagged)
     eval_tagged, tagged = tagged[:args.eval_size], tagged[args.eval_size:]
     eval_plain, untagged = untagged[:args.eval_size], untagged[args.eval_size:]
-    print(f"označených {len(tagged):,}, bez značek {len(untagged):,}, kontrolních {len(eval_tagged)} + {len(eval_plain)}")
+    eval_context = eval_context_rows(eval_plain)
+    if args.teacher:
+        teacher = read_teacher(args.teacher)
+        tagged += [r for r in teacher if r[0]]
+        untagged += [r for r in teacher if not r[0]]
+        print(f"od učitele {len(teacher):,} ({sum(1 for r in teacher if r[0]):,} se značkou)")
+    print(f"označených {len(tagged):,}, bez značek {len(untagged):,}, kontrolních {len(eval_tagged)} + {len(eval_plain)}"
+          f", s kontextem {len(eval_context)}")
 
     # --- Původní model: kontrolní čísla před tréninkem ---
     base_model.to(device)
-    base_out = translate(base_model, tok, [source_text(prefix, [], en) for _, en, _ in eval_tagged], device)
+    # Původní model se značkami (verze 2) je dostane taky; jen ty, které zná.
+    known = set(tok.get_vocab())
+    base_out = translate(base_model, tok, [source_text(prefix, [t for t in r[0] if t in known], r[1])
+                                           for r in eval_tagged], device)
     base_acc, base_n = tag_accuracy(base_out, eval_tagged)
     import sacrebleu
-    base_plain = translate(base_model, tok, [source_text(prefix, [], en) for _, en, _ in eval_plain], device)
-    base_bleu = sacrebleu.corpus_bleu(base_plain, [[cs for _, _, cs in eval_plain]]).score
-    base_probes = translate(base_model, tok, [source_text(prefix, [], en) for en, _, _ in PROBES], device)
+    base_plain = translate(base_model, tok, [source_text(prefix, [], r[1]) for r in eval_plain], device)
+    base_bleu = sacrebleu.corpus_bleu(base_plain, [[r[2] for r in eval_plain]]).score
+    base_probes = translate(base_model, tok, [source_text(prefix, [t for t in tokens if t in known], en)
+                                              for en, tokens, _ in PROBES], device)
+    base_context = translate_with_context(base_model, tok, prefix, eval_context, device)
+    base_context_bleu = sacrebleu.corpus_bleu(base_context, [[r[3] for r in eval_context]]).score if eval_context else 0
+    base_context_probes = translate_with_context(base_model, tok, prefix, CONTEXT_PROBES, device)
     base_model.to("cpu")
 
     # --- Nové tokeny ---
-    tok.add_special_tokens({"additional_special_tokens": TOKENS})
+    # Chybějící značky (u verze 2 jen <grp>) až za stávající, ať mají staré značky stejná id.
+    missing = [t for t in TOKENS if t not in known]
+    present = [t for t in TOKENS if t in known]
+    tok.add_special_tokens({"additional_special_tokens": present + missing})
     model = base_model
     old_size = model.get_input_embeddings().weight.shape[0]
     model.resize_token_embeddings(len(tok))
     with torch.no_grad():
         embeddings = model.get_input_embeddings().weight
         mean = embeddings[:old_size].mean(dim=0)
-        for token in TOKENS:
+        for token in missing:
             embeddings[tok.convert_tokens_to_ids(token)] = mean + 0.01 * torch.randn_like(mean)
     ids = tok(source_text(prefix, ["<spk_f>", "<adr_m>"], "Hello."))["input_ids"]
     tag_ids = [tok.convert_tokens_to_ids(t) for t in TOKENS]
-    assert all(t in ids for t in tag_ids[:1]) and tag_ids[0] >= old_size, (ids, tag_ids, old_size)
+    assert tag_ids[0] in ids and all(tok.convert_tokens_to_ids(t) >= old_size for t in missing), (ids, tag_ids, old_size)
+    print("nové značky", missing or "žádné")
     print("tokeny značek", dict(zip(TOKENS, tag_ids)), "vstupní slovník", old_size, "→", len(tok))
     # Značky se nesmí objevit v překladu (sdílený slovník = můžou být i na výstupu).
     output_size = model.get_output_embeddings().weight.shape[0]
@@ -173,32 +276,41 @@ def main():
     print("výstupní slovník", output_size, "zakázané značky na výstupu", bad_words)
 
     # --- Trénovací sada ---
+    start = model.config.decoder_start_token_id
+
     def encode(rows, dropout):
-        sources, targets = [], []
-        for tokens, en, cs in rows:
+        examples = []
+        for tokens, en, cs, prev_en, prev_cs in rows:
             kept = [t for t in tokens if rng.random() >= dropout]
-            sources.append(source_text(prefix, kept, en))
-            targets.append(cs)
-        batch = tok(sources, text_target=targets, truncation=True, max_length=96)
-        return [{"input_ids": i, "attention_mask": m, "labels": l}
-                for i, m, l in zip(batch["input_ids"], batch["attention_mask"], batch["labels"])]
+            # S předchozí replikou jako v aplikaci (jen u replik od tří slov): zdroj obě, začátek
+            # překladu je překlad předchozí, učí se jen pokračování.
+            context = bool(prev_en and prev_cs) and len(en.split()) >= 3 and rng.random() < args.context_ratio
+            source = source_text(prefix, kept, (prev_en + " " + en) if context else en)
+            enc = tok(source, truncation=True, max_length=128 if context else 96)
+            current = tok(text_target=cs, truncation=True, max_length=96)["input_ids"]
+            forced = tok(text_target=prev_cs)["input_ids"][:-1][:60] if context else []
+            target = forced + current
+            examples.append({"input_ids": enc["input_ids"], "attention_mask": enc["attention_mask"],
+                             "decoder_input_ids": [start] + target[:-1],
+                             "labels": [-100] * len(forced) + current})
+        return examples
 
     # Věty bez viditelného rodu („Chceš jít?“) s náhodnou značkou: model se naučí, že značka neznamená
     # „změň čas, aby byl rod vidět“ (jinak „Do you want…“ → „Chtěla bys…“).
     def neutral(rows):
         out = []
-        for tokens, en, cs in rows:
+        for tokens, en, cs, prev_en, prev_cs in rows:
             low = en.lower()
             if rng.random() < args.neutral_tags and not any(czech_tags(cs)):
                 if EN_FIRST.search(low):
                     tokens = tokens + [rng.choice(["<spk_f>", "<spk_m>"])]
                 if EN_SECOND.search(low):
                     tokens = tokens + [rng.choice(["<adr_f>", "<adr_m>"])]
-            out.append((tokens, en, cs))
+            out.append((tokens, en, cs, prev_en, prev_cs))
         return out
 
     neutral_rows = neutral(untagged)
-    print("vět s neutrální značkou", sum(1 for t, _, _ in neutral_rows if t))
+    print("vět s neutrální značkou", sum(1 for r in neutral_rows if r[0]))
     train = encode(tagged, args.tag_dropout) + encode(neutral_rows, 0.0)
     rng.shuffle(train)
     print("trénovacích příkladů", len(train))
@@ -219,27 +331,39 @@ def main():
         fp16=device == "cuda",
         report_to=[],
         dataloader_num_workers=2 if device == "cuda" else 0,
+        remove_unused_columns=False,
     )
     trainer = Seq2SeqTrainer(model=model, args=training_args, train_dataset=train,
-                             data_collator=DataCollatorForSeq2Seq(tok, model=model))
+                             data_collator=lambda features: collate(features, tok.pad_token_id))
     trainer.train()
 
     # --- Srovnání ---
     model.to(device)
     model.generation_config.bad_words_ids = bad_words or None
-    tuned_out = translate(model, tok, [source_text(prefix, t, en) for t, en, _ in eval_tagged], device)
+    tuned_out = translate(model, tok, [source_text(prefix, r[0], r[1]) for r in eval_tagged], device)
     tuned_acc, tuned_n = tag_accuracy(tuned_out, eval_tagged)
-    tuned_plain = translate(model, tok, [source_text(prefix, [], en) for _, en, _ in eval_plain], device)
-    tuned_bleu = sacrebleu.corpus_bleu(tuned_plain, [[cs for _, _, cs in eval_plain]]).score
+    tuned_plain = translate(model, tok, [source_text(prefix, [], r[1]) for r in eval_plain], device)
+    tuned_bleu = sacrebleu.corpus_bleu(tuned_plain, [[r[2] for r in eval_plain]]).score
     tuned_probes = translate(model, tok, [source_text(prefix, t, en) for en, t, _ in PROBES], device)
+    tuned_context = translate_with_context(model, tok, prefix, eval_context, device)
+    tuned_context_bleu = sacrebleu.corpus_bleu(tuned_context, [[r[3] for r in eval_context]]).score if eval_context else 0
+    tuned_context_probes = translate_with_context(model, tok, prefix, CONTEXT_PROBES, device)
 
     os.makedirs(args.out, exist_ok=True)
     report = [f"# Dotrénování na značky ({args.base})\n",
               "| | Původní | Dotrénovaný |", "|---|---:|---:|",
               f"| Značky poslechnuty (vět ověřeno) | {base_acc:.1%} ({base_n}) | {tuned_acc:.1%} ({tuned_n}) |",
-              f"| BLEU bez značek | {base_bleu:.1f} | {tuned_bleu:.1f} |", "", "## Ukázky z Troje", ""]
+              f"| BLEU bez značek | {base_bleu:.1f} | {tuned_bleu:.1f} |",
+              f"| BLEU s předchozí replikou ({len(eval_context)} vět) | {base_context_bleu:.1f} | {tuned_context_bleu:.1f} |",
+              f"| Zbytky kontextu a věty navíc | {leak_rate(base_context, eval_context):.1%} | "
+              f"{leak_rate(tuned_context, eval_context):.1%} |",
+              "", "## Ukázky z Troje", ""]
     for (en, tokens, want), before, after in zip(PROBES, base_probes, tuned_probes):
         report += [f"- **{en}** `{' '.join(tokens)}`", f"  - původní: {before}", f"  - dotrénovaný: {after}",
+                   f"  - čeká se: {want}"]
+    report += ["", "## S předchozí replikou", ""]
+    for (prev_en, prev_cs, en, want), before, after in zip(CONTEXT_PROBES, base_context_probes, tuned_context_probes):
+        report += [f"- {prev_en} → *{prev_cs}* · **{en}**", f"  - původní: {before}", f"  - dotrénovaný: {after}",
                    f"  - čeká se: {want}"]
     text = "\n".join(report)
     print(text)
