@@ -228,7 +228,7 @@ def run(zip_path, limit, out):
     stats = Counter()
     samples = {}
     rng = random.Random(1)
-    seen = set()
+    known_pairs = set()
     previous = ("", "")
     with gzip.open(os.path.join(out, "data.tsv.gz"), "wt", encoding="utf-8") as data:
         for en, cs in pairs_from_zip(zip_path, limit):
@@ -241,10 +241,10 @@ def run(zip_path, limit, out):
             key = hash((en.lower(), cs.lower())) & 0xFFFFFFFFFFFF
             context = previous
             previous = (en, cs)
-            if key in seen:
+            if key in known_pairs:
                 stats["duplicitní"] += 1
                 continue
-            seen.add(key)
+            known_pairs.add(key)
             stats["použito"] += 1
             tags = tags_for(en, cs)
             for tag in tags:
