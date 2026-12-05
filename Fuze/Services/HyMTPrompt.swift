@@ -13,51 +13,46 @@ enum HyMTPrompt {
         }
     }
 
-    /// Úkoly pro model ve tvaru šablony „Personalization“ z karty modelu (na ni je model trénovaný,
-    /// volné poznámky přehlíží). Jen jisté údaje; nejistý odhad by model poslechl.
+    /// Poznámky o mluvčím, osloveném a oslovení (jen když jsou pokyny zapnuté). Bez českých příkladů:
+    /// malý model je jinak vkládal do překladu („Tecton.“ → „Tecton byl muž. Rád sám.“).
     static func notes(hint: GenderHint, formality: Int, group: Bool) -> [String] {
         var notes: [String] = []
         if hint.speakerCertain, let speaker = hint.speaker {
-            notes.append(speaker == .female
-                ? "The speaker is a woman: use feminine forms when she talks about herself (byla jsem, ráda, sama)."
-                : "The speaker is a man: use masculine forms when he talks about himself (byl jsem, rád, sám).")
+            notes.append("The speaker is \(speaker == .female ? "a woman" : "a man").")
         }
         if group {
-            notes.append("\"You\" means several people: use the Czech plural (vy, vás, vám, jste, pojďte), never ty/tě/jsi.")
+            notes.append("The speaker is talking to several people.")
         } else {
             if hint.addresseeCertain, let addressee = hint.addressee {
-                notes.append(addressee == .female
-                    ? "The listener is a woman: use feminine forms for \"you\" (byla jsi, měla bys, ráda)."
-                    : "The listener is a man: use masculine forms for \"you\" (byl jsi, měl bys, rád).")
+                notes.append("The person spoken to is \(addressee == .female ? "a woman" : "a man").")
             }
             if formality > 0 {
-                notes.append("Address the listener formally with vykání (vy, vás, jste, můžete), never ty/tě/jsi.")
+                notes.append("Address the listener formally.")
             } else if formality < 0 {
-                notes.append("Address the listener informally with tykání (ty, tě, jsi, můžeš), never vykání.")
+                notes.append("Address the listener informally.")
             }
         }
         return notes
     }
 
+    /// Zadání jako v první verzi (překládala nejlíp): výchozí pokyn z karty modelu, případně předchozí
+    /// repliky a poznámky před ním.
     static func user(text: String, target: String, previous: [String], notes: [String]) -> String {
         let language = languageName(target)
-        // Bez kontextu a úkolů výchozí šablona z karty modelu.
-        guard !previous.isEmpty || !notes.isEmpty else {
-            return "Translate the following text into \(language).\n"
-                + "Note that you should only output the translated result without any additional explanation:\n\n\(text)"
-        }
-        var parts: [String] = []
+        var context: [String] = []
         if !previous.isEmpty {
-            // Kontext mimo šablonu úkolů: v [Background Information] ho model překládal s replikou.
-            parts.append("Previous subtitle lines (context only, do not translate them):\n"
-                         + previous.map { "- \($0)" }.joined(separator: "\n"))
+            context.append("Previous subtitle lines (context only, do not translate them):")
+            context += previous.map { "- \($0)" }
         }
-        parts.append("[Source Text]\n\(text)")
-        var tasks = notes
-        tasks.append("Translate only the [Source Text] into \(language). Output just its translation, "
-                     + "nothing from the previous lines and no explanation.")
-        parts.append("[Translation Tasks]\n" + tasks.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
-        return parts.joined(separator: "\n\n")
+        if !notes.isEmpty {
+            context.append("Notes: " + notes.joined(separator: " "))
+        }
+        guard !context.isEmpty else {
+            return "Translate the following segment into \(language), without additional explanation.\n\n\(text)"
+        }
+        return context.joined(separator: "\n")
+            + "\nRefer to the information above and translate the following segment into \(language), "
+            + "without additional explanation. Translate only this segment.\n\n\(text)"
     }
 
     /// Odpověď modelu → jedna replika. Model občas přeloží i předchozí repliky z kontextu

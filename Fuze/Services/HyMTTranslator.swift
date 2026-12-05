@@ -71,12 +71,15 @@ struct HyMTParameters: Equatable, Sendable {
     var maxTokens: Int = 400
     /// Kolik předchozích replik scény dostane model jako kontext.
     var contextLines: Int = 2
+    /// Poznámky o rodu a oslovení v zadání. Výchozí vypnuto: malý model s nimi překládá hůř.
+    var instructions: Bool = false
 
     static let defaults = HyMTParameters()
 
     enum Key: String, CaseIterable {
         case temperature = "hyMTTemperature", topP = "hyMTTopP", minP = "hyMTMinP", topK = "hyMTTopK"
         case repetitionPenalty = "hyMTRepetition", maxTokens = "hyMTMaxTokens", contextLines = "hyMTContextLines"
+        case instructions = "hyMTInstructions"
     }
 
     static var current: HyMTParameters {
@@ -87,7 +90,8 @@ struct HyMTParameters: Equatable, Sendable {
         return HyMTParameters(temperature: double(.temperature, base.temperature), topP: double(.topP, base.topP),
                               minP: double(.minP, base.minP), topK: int(.topK, base.topK),
                               repetitionPenalty: double(.repetitionPenalty, base.repetitionPenalty),
-                              maxTokens: int(.maxTokens, base.maxTokens), contextLines: int(.contextLines, base.contextLines))
+                              maxTokens: int(.maxTokens, base.maxTokens), contextLines: int(.contextLines, base.contextLines),
+                              instructions: store.object(forKey: Key.instructions.rawValue) as? Bool ?? base.instructions)
     }
 
     static func reset() {
@@ -96,7 +100,8 @@ struct HyMTParameters: Equatable, Sendable {
 
     /// Krátký otisk pro klíč uložených překladů: jiné parametry přeloží film znovu.
     var signature: String {
-        String(format: "t%.2fp%.2fm%.2fk%dr%.2fx%dc%d", temperature, topP, minP, topK, repetitionPenalty, maxTokens, contextLines)
+        String(format: "t%.2fp%.2fm%.2fk%dr%.2fx%dc%d%@", temperature, topP, minP, topK, repetitionPenalty, maxTokens,
+               contextLines, instructions ? "i" : "")
     }
 }
 
@@ -294,7 +299,7 @@ actor HyMTTranslator {
         let recent = usesContext && source.split(separator: " ").count >= 3
             ? Array(history[scene, default: []].suffix(parameters.contextLines)) : []
         let previous = recent.map(\.source)
-        let notes = HyMTPrompt.notes(hint: hint, formality: formality, group: group)
+        let notes = parameters.instructions ? HyMTPrompt.notes(hint: hint, formality: formality, group: group) : []
         let prompt = HyMTPrompt.user(text: source, target: language, previous: previous, notes: notes)
         let key = parameters.signature + "|" + prompt
         let result: String
@@ -319,11 +324,15 @@ actor HyMTTranslator {
             let wanted = group ? 1 : formality
             if wanted != 0, Formality.of(text, verbs: true) == -wanted {
                 var looser = parameters
-                looser.temperature = max(0.45, parameters.temperature)
-                looser.topP = max(0.8, parameters.topP)
+                looser.temperature = max(0.4, parameters.temperature)
+                looser.topP = max(0.7, parameters.topP)
+                let firstWords = Double(text.split(separator: " ").count)
                 for _ in 0..<2 {
                     let retry = cleaned(try await generate(prompt, maxTokens: limit, parameters: looser))
-                    if !retry.isEmpty, Formality.of(retry, verbs: true) != -wanted {
+                    // Jen varianta podobné délky; volnější výběr slov jinak umí vymyslet nesmysl.
+                    let words = Double(retry.split(separator: " ").count)
+                    if !retry.isEmpty, words >= firstWords * 0.6, words <= firstWords * 1.6 + 1,
+                       Formality.of(retry, verbs: true) != -wanted {
                         text = retry
                         break
                     }

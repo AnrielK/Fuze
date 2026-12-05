@@ -1261,6 +1261,7 @@ private struct HyMTParametersView: View {
     @AppStorage(Key.repetitionPenalty.rawValue) private var repetition = base.repetitionPenalty
     @AppStorage(Key.maxTokens.rawValue) private var maxTokens = base.maxTokens
     @AppStorage(Key.contextLines.rawValue) private var contextLines = base.contextLines
+    @AppStorage(Key.instructions.rawValue) private var instructions = base.instructions
 
     var body: some View {
         Form {
@@ -1281,6 +1282,7 @@ private struct HyMTParametersView: View {
                     repetition = Self.base.repetitionPenalty
                     maxTokens = Self.base.maxTokens
                     contextLines = Self.base.contextLines
+                    instructions = Self.base.instructions
                 }
             } header: {
                 Text("Generování")
@@ -1296,11 +1298,13 @@ private struct HyMTParametersView: View {
                 Stepper(value: $contextLines, in: 0...6) {
                     LabeledContent("Předchozí repliky jako kontext", value: "\(contextLines)")
                 }
+                Toggle("Pokyny k rodu a oslovení v zadání", isOn: $instructions)
             } header: {
                 Text("Délka a kontext")
             } footer: {
                 Text("Víc předchozích replik pomůže s rodem a navázáním, ale každá replika se pak překládá déle. "
-                     + "Kontext platí jen při zapnutém „Navazovat na předchozí repliku“.")
+                     + "Kontext platí jen při zapnutém „Navazovat na předchozí repliku“. Pokyny malý model často "
+                     + "nepochopí a překládá s nimi hůř; rod a oslovení se pak opravují až v hotovém překladu.")
             }
         }
         .navigationTitle("Parametry Hy-MT3")
