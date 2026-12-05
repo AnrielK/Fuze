@@ -210,7 +210,10 @@ struct PlayerView: View {
                 guard !player.pip.isActive else { break }
                 player.pause()
                 player.setVideoEnabled(false)
+                // Po chvíli zavře soubor, aby hosting nepočítal visící stahování.
+                player.enterBackground()
             case .active:
+                player.enterForeground()
                 if !player.pip.isActive { player.setVideoEnabled(true) }
             default:
                 break
