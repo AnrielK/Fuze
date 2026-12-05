@@ -12,14 +12,31 @@ enum HyMT {
     static let engineKey = "offlineEngine"
     static var isSelected: Bool { UserDefaults.standard.string(forKey: engineKey) == "hymt" }
 
-    static let repository = "netprojects/Hy-MT3-1.8B-MLX-8bit"
+    /// Původní model, nebo dotrénovaný na české titulky (notebooks/train_hymt_kaggle.ipynb).
+    enum Source: String, CaseIterable, Identifiable {
+        case original, trained
+        var id: String { rawValue }
+        var name: String { self == .original ? "Původní (Tencent)" : "Dotrénovaný na titulky" }
+        var repository: String {
+            self == .original ? "netprojects/Hy-MT3-1.8B-MLX-8bit" : "Anriell/Hy-MT3-1.8B-cs-subs-MLX-8bit"
+        }
+        var folder: String { self == .original ? "hy-mt3-1.8b-8bit" : "hy-mt3-1.8b-cs-subs" }
+    }
+    static let sourceKey = "hyMTSource"
+    nonisolated static var source: Source {
+        Source(rawValue: UserDefaults.standard.string(forKey: sourceKey) ?? "") ?? .original
+    }
+    nonisolated static var repository: String { source.repository }
+
     /// Soubory modelu; velké váhy poslední, ať se případně stahují znovu jen ony.
     static let files = ["config.json", "generation_config.json", "tokenizer_config.json", "chat_template.jinja",
                         "tokenizer.json", "model.safetensors.index.json", "model.safetensors"]
+    /// Soubory, které nemusí v repozitáři být (značka dotrénovaného modelu).
+    static let optionalFiles = ["fuze_tagged.json"]
     static let approximateBytes: Int64 = 1_920_000_000
 
     nonisolated static var directory: URL {
-        OfflineModelStore.modelsDirectory.appending(path: "hy-mt3-1.8b-8bit", directoryHint: .isDirectory)
+        OfflineModelStore.modelsDirectory.appending(path: source.folder, directoryHint: .isDirectory)
     }
     nonisolated static var marker: URL { directory.appending(path: "installed.txt") }
     nonisolated static var isDownloaded: Bool { FileManager.default.fileExists(atPath: marker.path) }
@@ -41,6 +58,15 @@ enum HyMT {
 
     /// Model, ze kterého se překládá: připojená složka má přednost před staženým.
     nonisolated static var modelDirectory: URL { external ?? directory }
+
+    /// Model dotrénovaný na poznámky o rodu a oslovení (značka fuze_tagged.json z notebooku):
+    /// poznámky se mu posílají vždy, původnímu jen na přání.
+    nonisolated static var isTagged: Bool {
+        let folder = modelDirectory
+        let access = external != nil && folder.startAccessingSecurityScopedResource()
+        defer { if access { folder.stopAccessingSecurityScopedResource() } }
+        return FileManager.default.fileExists(atPath: folder.appending(path: "fuze_tagged.json").path)
+    }
 
     /// Kontrola vybrané složky: MLX model (config.json a váhy safetensors) s architekturou Hunyuan.
     nonisolated static func validate(_ folder: URL) -> String? {
@@ -141,6 +167,13 @@ final class HyMTModelStore {
         isInstalled = HyMT.isInstalled
     }
 
+    /// Po přepnutí původního a dotrénovaného modelu.
+    func refresh() async {
+        await HyMTTranslator.shared.unload()
+        isInstalled = HyMT.isInstalled
+        error = nil
+    }
+
     /// Připojí složku s modelem vybranou v Souborech.
     func connect(_ folder: URL) async {
         error = nil
@@ -186,7 +219,7 @@ final class HyMTModelStore {
                 throw NSError(domain: "Fuze", code: 4, userInfo: [NSLocalizedDescriptionKey:
                     "Na model je potřeba asi 2,2 GB volného místa."])
             }
-            for file in HyMT.files {
+            for file in HyMT.files + HyMT.optionalFiles {
                 try Task.checkCancellation()
                 let target = directory.appending(path: file)
                 // Hotové soubory z přerušeného stahování se nestahují znovu.
@@ -202,7 +235,13 @@ final class HyMTModelStore {
                 }
                 defer { watcher.cancel() }
                 let (temporary, response) = try await URLSession.shared.download(from: source, delegate: tracker)
-                guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 404, HyMT.optionalFiles.contains(file) { continue }
+                if status == 404, file == "config.json", HyMT.source == .trained {
+                    throw NSError(domain: "Fuze", code: 6, userInfo: [NSLocalizedDescriptionKey:
+                        "Dotrénovaný model zatím není na Hugging Face (\(HyMT.repository)). Spusť notebook na Kaggle."])
+                }
+                guard status == 200 else {
                     throw NSError(domain: "Fuze", code: 5, userInfo: [NSLocalizedDescriptionKey:
                         "Soubor \(file) se nepodařilo stáhnout (\((response as? HTTPURLResponse)?.statusCode ?? 0))."])
                 }
@@ -257,6 +296,8 @@ actor HyMTTranslator {
     static let shared = HyMTTranslator()
 
     private var container: ModelContainer?
+    /// Načtený model je dotrénovaný na poznámky (zjistí se při načtení).
+    private var tagged = false
     /// Připojená složka z jiné aplikace, ke které je otevřený přístup.
     private var accessed: URL?
     /// Předchozí repliky scény: originál a překlad.
@@ -280,6 +321,7 @@ actor HyMTTranslator {
         if let external = HyMT.external, external == folder, external.startAccessingSecurityScopedResource() {
             accessed = external
         }
+        tagged = HyMT.isTagged
         let loaded = try await loadModelContainer(from: folder, using: TokenizerLoader())
         container = loaded
         return loaded
@@ -299,7 +341,9 @@ actor HyMTTranslator {
         let recent = usesContext && source.split(separator: " ").count >= 3
             ? Array(history[scene, default: []].suffix(parameters.contextLines)) : []
         let previous = recent.map(\.source)
-        let notes = parameters.instructions ? HyMTPrompt.notes(hint: hint, formality: formality, group: group) : []
+        _ = try await load()  // zjistí i to, jestli je model dotrénovaný na poznámky
+        let notes = parameters.instructions || tagged
+            ? HyMTPrompt.notes(hint: hint, formality: formality, group: group) : []
         let prompt = HyMTPrompt.user(text: source, target: language, previous: previous, notes: notes)
         let key = parameters.signature + "|" + prompt
         let result: String

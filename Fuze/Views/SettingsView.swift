@@ -855,6 +855,7 @@ private struct OfflineModelRow: View {
     @State private var hyMT = HyMTModelStore.shared
     @AppStorage(HyMT.engineKey) private var offlineEngine = "opus"
     @State private var pickingFolder = false
+    @AppStorage(HyMT.sourceKey) private var hyMTSource = HyMT.Source.original.rawValue
 
     var body: some View {
         Group {
@@ -950,6 +951,10 @@ private struct OfflineModelRow: View {
 
     /// Zkušební model Hy-MT3 1.8B (MLX): stažení, smazání a stejná nastavení rodu a oslovení.
     @ViewBuilder private var hyMTControls: some View {
+        Picker("Model", selection: $hyMTSource) {
+            ForEach(HyMT.Source.allCases) { Text($0.name).tag($0.rawValue) }
+        }
+        .onChange(of: hyMTSource) { Task { await hyMT.refresh() } }
         if let progress = hyMT.progress {
             LabeledContent("Stahuji Hy-MT3") { ProgressView(value: progress).frame(width: 120) }
             Text("Nech aplikaci otevřenou, stahování běží jen v popředí.").font(.caption).foregroundStyle(.secondary)
@@ -969,7 +974,8 @@ private struct OfflineModelRow: View {
                 Button("Smazat model", role: .destructive) { Task { await hyMT.remove() } }
             }
         } else {
-            Button("Stáhnout Hy-MT3 (asi 1,9 GB)", systemImage: "arrow.down.circle") { hyMT.download() }
+            Button(hyMTSource == HyMT.Source.trained.rawValue ? "Stáhnout dotrénovaný Hy-MT3 (asi 1,9 GB)"
+                   : "Stáhnout Hy-MT3 (asi 1,9 GB)", systemImage: "arrow.down.circle") { hyMT.download() }
             Button("Použít model z jiné aplikace", systemImage: "folder") { pickingFolder = true }
             Text("Třeba z AIChat: Na mém iPhonu › AIChat › Models › MLX › složka modelu. Model se nekopíruje.")
                 .font(.caption).foregroundStyle(.secondary)
