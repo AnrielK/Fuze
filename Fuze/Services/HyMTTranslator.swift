@@ -300,9 +300,29 @@ actor HyMTTranslator {
             result = hit
         } else {
             let words = source.split(separator: " ").count
-            let output = try await generate(prompt, maxTokens: min(parameters.maxTokens, 24 + words * 6),
-                                            parameters: parameters)
-            result = HyMTPrompt.clean(output, source: source)
+            let limit = min(parameters.maxTokens, 24 + words * 6)
+            var text = HyMTPrompt.clean(try await generate(prompt, maxTokens: limit, parameters: parameters),
+                                        source: source)
+            // Oslovení, které model nedodržel (tykání skupině nebo místo vykání), zkusí ještě dvakrát
+            // s volnějším výběrem slov; vezme první variantu se správným oslovením.
+            let wanted = group ? 1 : formality
+            if wanted != 0, Formality.of(text, verbs: true) == -wanted {
+                var looser = parameters
+                looser.temperature = max(0.7, parameters.temperature)
+                looser.topP = max(0.9, parameters.topP)
+                for _ in 0..<2 {
+                    let retry = HyMTPrompt.clean(try await generate(prompt, maxTokens: limit, parameters: looser),
+                                                 source: source)
+                    if !retry.isEmpty, Formality.of(retry, verbs: true) != -wanted {
+                        text = retry
+                        break
+                    }
+                }
+            }
+            // Rod mluvčího a osloveného, když ho model nedodržel („Byl jsem…“ i když mluví žena).
+            text = GenderAgreement.apply(text, speaker: hint.speakerCertain ? hint.speaker : nil,
+                                         addressee: hint.addresseeCertain && !group ? hint.addressee : nil)
+            result = text
             guard !result.isEmpty else { throw OfflineTranslator.TranslatorError.badOutput }
             cache[key] = result
         }

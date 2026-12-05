@@ -13,22 +13,27 @@ enum HyMTPrompt {
         }
     }
 
-    /// Poznámky o mluvčím, osloveném a oslovení; jen jisté údaje, nejistý odhad by model poslechl.
+    /// Úkoly pro model ve tvaru šablony „Personalization“ z karty modelu (na ni je model trénovaný,
+    /// volné poznámky přehlíží). Jen jisté údaje; nejistý odhad by model poslechl.
     static func notes(hint: GenderHint, formality: Int, group: Bool) -> [String] {
         var notes: [String] = []
         if hint.speakerCertain, let speaker = hint.speaker {
-            notes.append("The speaker is \(speaker == .female ? "a woman" : "a man").")
+            notes.append(speaker == .female
+                ? "The speaker is a woman: use feminine forms when she talks about herself (byla jsem, ráda, sama)."
+                : "The speaker is a man: use masculine forms when he talks about himself (byl jsem, rád, sám).")
         }
         if group {
-            notes.append("The speaker is talking to several people (plural \"you\").")
+            notes.append("\"You\" means several people: use the Czech plural (vy, vás, vám, jste, pojďte), never ty/tě/jsi.")
         } else {
             if hint.addresseeCertain, let addressee = hint.addressee {
-                notes.append("The person spoken to is \(addressee == .female ? "a woman" : "a man").")
+                notes.append(addressee == .female
+                    ? "The listener is a woman: use feminine forms for \"you\" (byla jsi, měla bys, ráda)."
+                    : "The listener is a man: use masculine forms for \"you\" (byl jsi, měl bys, rád).")
             }
             if formality > 0 {
-                notes.append("Address the listener formally (vykání).")
+                notes.append("Address the listener formally with vykání (vy, vás, jste, můžete), never ty/tě/jsi.")
             } else if formality < 0 {
-                notes.append("Address the listener informally (tykání).")
+                notes.append("Address the listener informally with tykání (ty, tě, jsi, můžeš), never vykání.")
             }
         }
         return notes
@@ -36,20 +41,23 @@ enum HyMTPrompt {
 
     static func user(text: String, target: String, previous: [String], notes: [String]) -> String {
         let language = languageName(target)
-        var context: [String] = []
+        // Bez kontextu a úkolů výchozí šablona z karty modelu.
+        guard !previous.isEmpty || !notes.isEmpty else {
+            return "Translate the following text into \(language).\n"
+                + "Note that you should only output the translated result without any additional explanation:\n\n\(text)"
+        }
+        var parts: [String] = []
         if !previous.isEmpty {
-            context.append("Previous subtitle lines (context only, do not translate them):")
-            context += previous.map { "- \($0)" }
+            parts.append("[Background Information]\nPrevious subtitle lines of the same scene:\n"
+                         + previous.map { "- \($0)" }.joined(separator: "\n"))
         }
-        if !notes.isEmpty {
-            context.append("Notes: " + notes.joined(separator: " "))
-        }
-        guard !context.isEmpty else {
-            return "Translate the following segment into \(language), without additional explanation.\n\n\(text)"
-        }
-        return context.joined(separator: "\n")
-            + "\nRefer to the information above and translate the following segment into \(language), "
-            + "without additional explanation. Translate only this segment.\n\n\(text)"
+        parts.append("[Source Text]\n\(text)")
+        var tasks = notes
+        tasks.append("Translate the [Source Text] into \(language)"
+                     + (previous.isEmpty ? "" : ", taking the background information into consideration")
+                     + ". Only output the translated result, without the background and without any explanation.")
+        parts.append("[Translation Tasks]\n" + tasks.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
+        return parts.joined(separator: "\n\n")
     }
 
     /// Odpověď modelu → jedna replika (bez uvozovek, vysvětlivek a zopakovaného kontextu).
