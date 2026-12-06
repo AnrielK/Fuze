@@ -207,6 +207,8 @@ def main():
     parser.add_argument("--epochs", type=float, default=1.0)
     parser.add_argument("--lr", type=float, default=3e-5)
     parser.add_argument("--batch", type=int, default=32)
+    parser.add_argument("--grad-accum", type=int, default=1,
+                        help="sčítání gradientů přes více dávek (méně paměti GPU, stejná efektivní dávka)")
     parser.add_argument("--eval-size", type=int, default=600)
     parser.add_argument("--hub-repo", default="", help="např. uživatel/opus-mt-tc-big-en-ces-slk-tagged")
     parser.add_argument("--smoke", action="store_true", help="pár kroků na CPU, kontrola celé cesty")
@@ -320,6 +322,7 @@ def main():
     training_args = Seq2SeqTrainingArguments(
         output_dir=os.path.join(args.out, "checkpoints"),
         per_device_train_batch_size=args.batch,
+        gradient_accumulation_steps=args.grad_accum,
         learning_rate=args.lr,
         num_train_epochs=args.epochs,
         max_steps=steps or -1,
