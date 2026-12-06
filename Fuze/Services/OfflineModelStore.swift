@@ -21,8 +21,8 @@ final class OfflineModelStore {
             case .big: "Velký, CZ i SK (asi 300 MB)"
             case .bigCompact: "Velký úsporný, CZ i SK (asi 230 MB)"
             case .bigPrecise: "Velký přesnější, CZ i SK (asi 590 MB)"
-            case .tagged: "Velký se značkami rodu a oslovení, CZ i SK (asi 590 MB)"
-            case .taggedCompact: "Velký se značkami, menší, CZ i SK (asi 300 MB)"
+            case .tagged: "Velký se značkami v2, CZ i SK (asi 590 MB)"
+            case .taggedCompact: "Velký se značkami v2, menší, CZ i SK (asi 300 MB)"
             case .tagged2: "Velký se značkami v3 (skupina, kontext), CZ i SK (asi 590 MB)"
             case .tagged2Compact: "Velký se značkami v3, menší, CZ i SK (asi 300 MB)"
             }
@@ -36,8 +36,8 @@ final class OfflineModelStore {
             case .big: "Velký"
             case .bigCompact: "Velký úsporný"
             case .bigPrecise: "Velký přesnější"
-            case .tagged: "Velký se značkami"
-            case .taggedCompact: "Velký se značkami, menší"
+            case .tagged: "Velký se značkami v2"
+            case .taggedCompact: "Velký se značkami v2, menší"
             case .tagged2: "Velký se značkami v3"
             case .tagged2Compact: "Velký se značkami v3, menší"
             }
@@ -102,30 +102,54 @@ final class OfflineModelStore {
     /// Verze balíčku; 3 = dekodér s KV cache a výběrem nejlepších tokenů v modelu.
     static let currentVersion = 3
 
-    private(set) var installedVariant: Variant? = nil
-    private(set) var installedVersion = 0
+    /// Stažené modely a verze jejich balíčku. Každý má vlastní složku, přepnutí nic nemaže.
+    private(set) var installed: [Variant: Int] = [:]
+    /// Model, kterým se překládá.
+    private(set) var active: Variant? = nil
     private(set) var progress: Double? = nil
     private(set) var phase: Phase? = nil
     var error: String? = nil
 
-    var isInstalled: Bool { installedVariant != nil }
+    var installedVariant: Variant? { active }
+    var installedVersion: Int { active.flatMap { installed[$0] } ?? 0 }
+    var isInstalled: Bool { active != nil }
     /// Starší balíček funguje, ale je pomalejší.
-    var isOutdated: Bool { installedVariant != nil && installedVersion < Self.currentVersion }
+    var isOutdated: Bool { isOutdated(active) }
+    func isOutdated(_ variant: Variant?) -> Bool {
+        guard let variant, let version = installed[variant] else { return false }
+        return version < Self.currentVersion
+    }
+    /// Stažené modely v pořadí nabídky.
+    var installedVariants: [Variant] { Variant.allCases.filter { installed[$0] != nil } }
 
     nonisolated static var modelsDirectory: URL {
         URL.applicationSupportDirectory.appending(path: "Models", directoryHint: .isDirectory)
     }
+    nonisolated static let activeKey = "offlineModelVariant"
+    /// Složka se všemi staženými modely OPUS-MT (každý ve své podsložce).
+    nonisolated static var rootDirectory: URL {
+        modelsDirectory.appending(path: "opus-mt", directoryHint: .isDirectory)
+    }
+    nonisolated static func directory(for variant: Variant) -> URL {
+        rootDirectory.appending(path: variant.rawValue, directoryHint: .isDirectory)
+    }
+    /// Složka modelu, kterým se právě překládá.
     nonisolated static var directory: URL {
+        directory(for: Variant(rawValue: UserDefaults.standard.string(forKey: activeKey) ?? "") ?? .standard)
+    }
+    /// Dřívější umístění jediného staženého modelu.
+    private nonisolated static var legacyDirectory: URL {
         modelsDirectory.appending(path: "opus-mt-en-cs", directoryHint: .isDirectory)
     }
-    private nonisolated static var variantFile: URL { directory.appending(path: "variant.txt") }
 
     @ObservationIgnored private var memoryObserver: NSObjectProtocol? = nil
 
     private init() {
-        let (variant, version) = Self.readVariant()
-        installedVariant = variant
-        installedVersion = version
+        Self.migrateLegacy()
+        installed = Self.scanInstalled()
+        let stored = UserDefaults.standard.string(forKey: Self.activeKey).flatMap(Variant.init(rawValue:))
+        active = stored.flatMap { installed[$0] != nil ? $0 : nil } ?? installedVariants.last
+        if let active { UserDefaults.standard.set(active.rawValue, forKey: Self.activeKey) }
         Self.excludeFromBackup()
         // Model je velký; při nedostatku paměti se uvolní a při dalším překladu načte znovu.
         memoryObserver = NotificationCenter.default.addObserver(
@@ -149,13 +173,52 @@ final class OfflineModelStore {
         }
     }
 
-    private nonisolated static func readVariant() -> (Variant?, Int) {
-        guard FileManager.default.fileExists(atPath: directory.appending(path: "tokenizer.json").path) else { return (nil, 0) }
-        let raw = (try? String(contentsOf: variantFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    /// Varianta a verze balíčku ve složce modelu (soubor variant.txt).
+    private nonisolated static func readVariant(in folder: URL) -> (Variant?, Int) {
+        guard FileManager.default.fileExists(atPath: folder.appending(path: "tokenizer.json").path) else { return (nil, 0) }
+        let raw = (try? String(contentsOf: folder.appending(path: "variant.txt"), encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let parts = raw.split(separator: "|")
         let variant = parts.first.flatMap { Variant(rawValue: String($0)) } ?? .standard
         let version = parts.count > 1 ? Int(parts[1]) ?? 1 : 1
         return (variant, version)
+    }
+
+    private nonisolated static func scanInstalled() -> [Variant: Int] {
+        var result: [Variant: Int] = [:]
+        for variant in Variant.allCases {
+            let (found, version) = readVariant(in: directory(for: variant))
+            if found != nil { result[variant] = version }
+        }
+        return result
+    }
+
+    /// Model ze starší verze aplikace (jediná složka) se přesune mezi ostatní a zůstane vybraný.
+    private nonisolated static func migrateLegacy() {
+        let manager = FileManager.default
+        let (variant, _) = readVariant(in: legacyDirectory)
+        guard let variant else { return }
+        let target = directory(for: variant)
+        try? manager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+        if manager.fileExists(atPath: target.path) {
+            try? manager.removeItem(at: legacyDirectory)
+        } else if (try? manager.moveItem(at: legacyDirectory, to: target)) == nil {
+            return
+        }
+        if UserDefaults.standard.string(forKey: activeKey) == nil {
+            UserDefaults.standard.set(variant.rawValue, forKey: activeKey)
+        }
+    }
+
+    /// Přepne překlad na jiný stažený model; ostatní zůstanou stažené.
+    func activate(_ variant: Variant) {
+        guard installed[variant] != nil, active != variant else { return }
+        UserDefaults.standard.set(variant.rawValue, forKey: Self.activeKey)
+        active = variant
+        Task {
+            await OfflineTranslator.shared.unload()
+            await OfflineTranslator.shared.clearCache()
+        }
     }
 
     /// Model se nezálohuje do iCloudu (stáhne se znovu).
@@ -225,9 +288,13 @@ final class OfflineModelStore {
             try await Task.detached(priority: .userInitiated) {
                 try Self.install(file, variant: variant, version: version)
             }.value
-            installedVariant = variant
-            installedVersion = version
+            installed[variant] = version
             phase = nil
+            if active == variant {
+                await OfflineTranslator.shared.clearCache()
+            } else {
+                activate(variant)
+            }
         } catch {
             fail(error)
         }
@@ -267,11 +334,12 @@ final class OfflineModelStore {
     /// Rozbalí model vedle a teprve pak vymění; když se něco nepovede, starý model zůstane.
     private nonisolated static func install(_ file: URL, variant: Variant, version: Int) throws {
         let manager = FileManager.default
-        let staging = modelsDirectory.appending(path: "opus-mt-en-cs.staging", directoryHint: .isDirectory)
-        let old = modelsDirectory.appending(path: "opus-mt-en-cs.old", directoryHint: .isDirectory)
+        let directory = Self.directory(for: variant)
+        let staging = rootDirectory.appending(path: "\(variant.rawValue).staging", directoryHint: .isDirectory)
+        let old = rootDirectory.appending(path: "\(variant.rawValue).old", directoryHint: .isDirectory)
         try? manager.removeItem(at: staging)
         try? manager.removeItem(at: old)
-        try manager.createDirectory(at: modelsDirectory, withIntermediateDirectories: true)
+        try manager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
         excludeFromBackup()
         do {
             try TarReader.extract(file, to: staging)
@@ -292,15 +360,24 @@ final class OfflineModelStore {
         }
     }
 
-    func remove() async {
-        await OfflineTranslator.shared.unload()
-        try? FileManager.default.removeItem(at: Self.directory)
-        installedVariant = nil
-        installedVersion = 0
+    /// Smaže jeden stažený model. Když se jím překládalo, přepne se na jiný stažený.
+    func remove(_ variant: Variant) async {
+        if active == variant { await OfflineTranslator.shared.unload() }
+        try? FileManager.default.removeItem(at: Self.directory(for: variant))
+        installed[variant] = nil
+        guard active == variant else { return }
+        active = nil
+        if let next = installedVariants.last {
+            activate(next)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.activeKey)
+        }
     }
 
-    var sizeOnDisk: Int64 {
-        let enumerator = FileManager.default.enumerator(at: Self.directory, includingPropertiesForKeys: [.fileSizeKey])
+    var sizeOnDisk: Int64 { active.map(sizeOnDisk) ?? 0 }
+
+    func sizeOnDisk(_ variant: Variant) -> Int64 {
+        let enumerator = FileManager.default.enumerator(at: Self.directory(for: variant), includingPropertiesForKeys: [.fileSizeKey])
         var total: Int64 = 0
         while let url = enumerator?.nextObject() as? URL {
             total += Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)

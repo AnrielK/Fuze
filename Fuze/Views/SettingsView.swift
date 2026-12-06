@@ -842,7 +842,7 @@ struct TraktSettingsView: View {
 /// Stažení a smazání offline překladového modelu.
 private struct OfflineModelRow: View {
     @State private var store = OfflineModelStore.shared
-    @State private var variant = OfflineModelStore.shared.installedVariant ?? .standard
+    @State private var variant = OfflineModelStore.shared.active ?? .tagged2
     @AppStorage(PlaybackPreferences.translateTargetKey) private var translateTarget = ""
     @AppStorage(OfflineTranslator.contextKey) private var usesContext = true
     @AppStorage(OfflineTranslator.genderKey) private var usesGenderHints = true
@@ -877,24 +877,48 @@ private struct OfflineModelRow: View {
                     Button("Zrušit stahování", role: .destructive) { store.cancelDownload() }
                 }
             } else {
-                Picker("Velikost modelu", selection: $variant) {
-                    ForEach(OfflineModelStore.Variant.allCases) { Text($0.name).tag($0) }
+                Picker("Model", selection: $variant) {
+                    ForEach(OfflineModelStore.Variant.allCases) { option in
+                        Text(store.installed[option] != nil ? "\(option.name) ✓" : option.name).tag(option)
+                    }
                 }
-                if let installed = store.installedVariant {
-                    LabeledContent("Stažený model",
-                                   value: "\(installed.shortName), \(ByteCountFormatter.string(fromByteCount: store.sizeOnDisk, countStyle: .file))")
-                    if installed != variant {
-                        Button("Stáhnout tuto velikost místo stažené", systemImage: "arrow.down.circle") { download() }
-                    } else if store.isOutdated {
+                .onChange(of: variant) { store.activate(variant) }
+                if store.installed[variant] != nil {
+                    if store.isOutdated(variant) {
                         Button("Aktualizovat model (několikrát rychlejší)", systemImage: "arrow.down.circle") {
                             download()
                         }
                     }
+                    Button("Smazat tento model", role: .destructive) { Task { await store.remove(variant) } }
+                } else {
+                    Button("Stáhnout tento model", systemImage: "arrow.down.circle") { download() }
+                    if let active = store.active {
+                        Text("Do stažení se překládá modelem \(active.shortName).")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if !store.installedVariants.isEmpty {
+                    DisclosureGroup("Stažené modely (\(store.installedVariants.count))") {
+                        ForEach(store.installedVariants) { option in
+                            Button {
+                                variant = option
+                            } label: {
+                                LabeledContent {
+                                    Text(ByteCountFormatter.string(fromByteCount: store.sizeOnDisk(option), countStyle: .file))
+                                } label: {
+                                    Label(option.shortName,
+                                          systemImage: store.active == option ? "checkmark.circle.fill" : "circle")
+                                }
+                            }
+                            .tint(.primary)
+                        }
+                        Text("Přepnutím se model nemaže. Smazat ho jde vybráním a tlačítkem Smazat tento model.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if store.isInstalled {
                     hintControls
                     NavigationLink("Rychlost překladu") { OfflineSpeedView() }
-                    Button("Smazat model", role: .destructive) { Task { await store.remove() } }
-                } else {
-                    Button("Stáhnout model", systemImage: "arrow.down.circle") { download() }
                 }
             }
             if offlineEngine != "hymt", let error = store.error {
