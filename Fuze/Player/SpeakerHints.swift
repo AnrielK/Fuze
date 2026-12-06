@@ -268,8 +268,10 @@ struct SpeakerTracker {
             if let speaker, speaker == previousSpeaker, speakerCertain, previous.speakerCertain,
                Self.person(voicePrint, previous.voicePrint, earlier: earlierPrints) == .different {
                 // Dva lidé stejného rodu (podle otisku hlasu): odpovídá se tomu, kdo mluvil předtím.
+                // Jisté jen při zřetelně jiném hlase; šepot nebo citově zabarvená řeč téhož člověka
+                // vychází „jiný“ jen podle srovnání s dřívějšími replikami, a pak by dostal rod sám sebe.
                 addressee = previousSpeaker
-                addresseeCertain = true
+                addresseeCertain = (Self.similarity(voicePrint, previous.voicePrint) ?? 1) < Self.differentBelow
             } else if let speaker, speaker == previousSpeaker, speakerCertain, previous.speakerCertain {
                 // Mluví dál stejný člověk: oslovuje pořád stejného.
                 addressee = previous.addressee

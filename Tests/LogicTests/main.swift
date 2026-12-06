@@ -378,6 +378,15 @@ _ = boat.hint(for: [SubtitleCue(text: "You think you know something about love."
 let spat = boat.hint(for: [SubtitleCue(text: "You spat on him!", start: 4.5, end: 6)], voice: .male,
                      voicePrint: unit([1, 0.1, 1.2]))
 check([spat.addressee], [.male], "loď: Hektor odpovídá Parisovi")
+// Šepot téže ženy vychází „jiný hlas“ jen podle srovnání s dřívější replikou: rod osloveného nejistý.
+var whisper = SpeakerTracker(cast: troy)
+_ = whisper.hint(for: [SubtitleCue(text: "I'm afraid of tomorrow.", start: 0, end: 2)], voice: .female,
+                 voicePrint: unit([1, 0, 1.2]))
+_ = whisper.hint(for: [SubtitleCue(text: "I'm afraid of watching you sail away.", start: 3, end: 5)], voice: .female,
+                 voicePrint: unit([0, 1, 1.2]))
+let ghost = whisper.hint(for: [SubtitleCue(text: "Before you came to Sparta, I was a ghost.", start: 6, end: 8)],
+                         voice: .female, voicePrint: unit([1, 0.1, 1.2]))
+check(ghost.addresseeCertain, false, "šepot téže ženy: oslovená žena není jistá")
 check(AddressPrompt.note("TMM Agamemnon>Achilles"), AddressNote(address: .informal, speaker: .male, addressee: .male), "kód s jmény")
 check(AddressPrompt.note("VMM Boy>Achilles"), AddressNote(address: .formal, speaker: .male, addressee: .male), "vykání")
 check(AddressPrompt.note("PM- Priam>princes"), AddressNote(address: .plural, speaker: .male, addressee: nil), "skupina")

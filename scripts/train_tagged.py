@@ -27,6 +27,7 @@ import json
 import math
 import os
 import random
+import re
 import sys
 
 import torch
@@ -56,7 +57,33 @@ PROBES = [
     ("Queen Helen and I salute you.", ["<spk_m>", "<grp>"], "…vás zdravíme."),
     ("Were you all there when it happened?", ["<grp>"], "Byli jste tam všichni…"),
     ("Hector, Paris, young princes, come.", ["<grp>"], "…přistupte."),
+    ("Before you came to Sparta, I was a ghost.", ["<spk_f>", "<adr_m>", "<inf>"],
+     "Než jsi přišel do Sparty, byla jsem duch."),
+    ("Paris and I will go together.", ["<spk_m>"], "Paris a já půjdeme spolu."),
+    ("The ruler of Thessaly carries this scepter.", [], "…nosí toto žezlo."),
+    ("This sword belonged to my father.", ["<spk_m>"], "Tento meč patřil mému otci."),
 ]
+
+# Doladění (--focus-repeat): věty, ve kterých model chyboval, se v tréninku zopakují.
+FOCUS_AND_I_EN = re.compile(r"\b[\w'’]+ and I\b(?! (?:am|was|have|had)\b)", re.I)
+FOCUS_AND_I_CS = re.compile(r"\b\w+ a já\b", re.I)
+FOCUS_DEMO_EN = re.compile(r"\b(this|that|these|those)\b", re.I)
+FOCUS_DEMO_CS = re.compile(r"\b(tento|tato|toto|tenhle|tahle|tohle|tyto|tihle|tyhle|tohoto|tohohle|této|téhle|"
+                           r"tomto|tomhle|touto|tímto|tímhle|těchto|těmito|tamten|tamta|tamto)\b", re.I)
+
+
+def focus_kind(row):
+    """Druh věty pro doladění, nebo None."""
+    tokens, en, cs = row[0], row[1], row[2]
+    if "<spk_f>" in tokens and "<adr_m>" in tokens:
+        return "žena → muž"
+    if "<spk_m>" in tokens and "<adr_f>" in tokens:
+        return "muž → žena"
+    if FOCUS_AND_I_EN.search(en) and FOCUS_AND_I_CS.search(cs):
+        return "X a já"
+    if FOCUS_DEMO_EN.search(en) and FOCUS_DEMO_CS.search(cs):
+        return "ukazovací zájmena"
+    return None
 
 # Ukázky s předchozí replikou (kontext): (předchozí en, předchozí cs, aktuální en, co se čeká).
 CONTEXT_PROBES = [
@@ -210,6 +237,9 @@ def main():
     parser.add_argument("--grad-accum", type=int, default=1,
                         help="sčítání gradientů přes více dávek (méně paměti GPU, stejná efektivní dávka)")
     parser.add_argument("--eval-size", type=int, default=600)
+    parser.add_argument("--focus-repeat", type=int, default=0,
+                        help="doladění: kolikrát navíc zopakovat věty žena→muž, „X a já“ a s ukazovacími zájmeny")
+    parser.add_argument("--focus-max", type=int, default=60_000, help="nejvýš vět jednoho druhu pro doladění")
     parser.add_argument("--hub-repo", default="", help="např. uživatel/opus-mt-tc-big-en-ces-slk-tagged")
     parser.add_argument("--smoke", action="store_true", help="pár kroků na CPU, kontrola celé cesty")
     args = parser.parse_args()
@@ -315,6 +345,20 @@ def main():
     neutral_rows = neutral(untagged)
     print("vět s neutrální značkou", sum(1 for r in neutral_rows if r[0]))
     train = encode(tagged, args.tag_dropout) + encode(neutral_rows, 0.0)
+    if args.focus_repeat > 0:
+        groups = {}
+        for row in tagged + neutral_rows:
+            kind = focus_kind(row)
+            if kind and len(groups.setdefault(kind, [])) < args.focus_max:
+                tokens = row[0]
+                # „X a já“: v aplikaci mluvčí značku má skoro vždy (z hlasu), sloveso přesto množné.
+                if kind == "X a já" and not any(t in tokens for t in ("<spk_f>", "<spk_m>")):
+                    tokens = tokens + [rng.choice(["<spk_f>", "<spk_m>"])]
+                groups[kind].append((tokens,) + tuple(row[1:]))
+        print("doladění:", ", ".join(f"{k} {len(v):,}" for k, v in groups.items()) or "nic", f"× {args.focus_repeat}")
+        for _ in range(args.focus_repeat):
+            for rows in groups.values():
+                train += encode(rows, args.tag_dropout / 2)
     rng.shuffle(train)
     print("trénovacích příkladů", len(train))
 

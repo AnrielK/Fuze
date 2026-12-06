@@ -39,7 +39,7 @@ jobs:
           # Malý náhodný model nic rozumného nepřeloží: na kontrolu čtení stačí ručně vyrobené řádky.
           printf 'Were you there?\tByli jste tam?\tByli jste tam?\t\t\nI was there.\tByla jsem tam.\tByla jsem tam.\tWhere were you?\tKde jsi byl?\n' | gzip > fake-teacher.tsv.gz
       - name: Train (smoke)
-        run: python scripts/train_tagged.py --data out-data/data.tsv.gz --smoke --out out-tagged --teacher fake-teacher.tsv.gz
+        run: python scripts/train_tagged.py --data out-data/data.tsv.gz --smoke --out out-tagged --teacher fake-teacher.tsv.gz --focus-repeat 1
       - name: Convert tuned model
         env:
           OPUS_MODEL: out-tagged/model
