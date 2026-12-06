@@ -425,8 +425,8 @@ def main():
         json.dump({"tokens": TOKENS, "prefix": prefix}, f)
     print("uloženo", final)
     if args.hub_repo and os.environ.get("HF_TOKEN"):
-        model.push_to_hub(args.hub_repo, token=os.environ["HF_TOKEN"])
-        tok.push_to_hub(args.hub_repo, token=os.environ["HF_TOKEN"])
+        model.push_to_hub(args.hub_repo, token=os.environ.get("HF_TOKEN"))
+        tok.push_to_hub(args.hub_repo, token=os.environ.get("HF_TOKEN"))
         print("nahráno na https://huggingface.co/" + args.hub_repo)
 
 
