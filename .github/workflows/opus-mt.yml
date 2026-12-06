@@ -83,6 +83,7 @@ jobs:
           if [ -z "$TAG" ]; then
             # Stejné značky jako OfflineModelStore.Variant.url(version: 3).
             case "$MODEL" in
+              *tagged4*) TAG="opus-mt-tc-big-en-ces-slk-tagged4-v3" ;;
               *tagged3*) TAG="opus-mt-tc-big-en-ces-slk-tagged3-v3" ;;
               *tagged2*) TAG="opus-mt-tc-big-en-ces-slk-tagged2-v3" ;;
               *tagged*) TAG="opus-mt-tc-big-en-ces-slk-tagged-v3" ;;
