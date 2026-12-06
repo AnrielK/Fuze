@@ -21,6 +21,7 @@ Kaggle (GPU T4): viz notebooks/train_tagged_kaggle.ipynb. Kontrola na CPU bez GP
   python scripts/train_tagged.py --data data.tsv.gz --smoke
 """
 import argparse
+import functools
 import gzip
 import json
 import math
@@ -330,11 +331,11 @@ def main():
         save_total_limit=2,
         fp16=device == "cuda",
         report_to=[],
-        dataloader_num_workers=2 if device == "cuda" else 0,
+        dataloader_num_workers=2 if device == "cuda" and os.name != "nt" else 0,
         remove_unused_columns=False,
     )
     trainer = Seq2SeqTrainer(model=model, args=training_args, train_dataset=train,
-                             data_collator=lambda features: collate(features, tok.pad_token_id))
+                             data_collator=functools.partial(collate, pad_id=tok.pad_token_id))
     trainer.train()
 
     # --- Srovnání ---
