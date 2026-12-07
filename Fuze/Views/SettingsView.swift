@@ -224,7 +224,7 @@ struct MetadataSettingsView: View {
         } header: {
             Text(title)
         } footer: {
-            Text("Hlavní zdroj určuje název, popis, obrázky a hodnocení. Druhý zdroj doplní, co hlavní nemá; s vypnutým doplňováním se bere jen hlavní zdroj. SCC = metadata z doplňku Stream Cinema (tvoje API). Obsazení, trailery a podobné tituly jsou vždy z TMDB.")
+            Text("Hlavní zdroj určuje název, popis, obrázky a hodnocení. Druhý zdroj doplní, co hlavní nemá; s vypnutým doplňováním se bere jen hlavní zdroj. SCC = metadata z doplňku Stream Cinema (tvoje API). S SCC bez doplňování se TMDB nepoužije vůbec (ani obsazení, informace, kde sledovat a podobné tituly).")
         }
     }
 

@@ -31,19 +31,33 @@ struct DetailView: View {
     private var current: MetaPreview { resolved ?? item }
     private var isSeries: Bool { current.type == "series" && !videos.isEmpty }
     /// Bez TMDB se použijí údaje, které posílá addon (např. Cinemeta).
+    /// Nastavení → Metadata: s vypnutým doplňováním se druhý zdroj nepoužije vůbec
+    /// (SCC jako hlavní → TMDB se ani nedotazuje; TMDB jako hlavní → z doplňku jen díly a zdroje).
+    private var usesTMDB: Bool {
+        MetadataPreferences.primary(for: item.type) == .tmdb || MetadataPreferences.fallback(for: item.type)
+    }
+    private var usesAddon: Bool {
+        MetadataPreferences.primary(for: item.type) == .addon || MetadataPreferences.fallback(for: item.type)
+    }
+
     private var trailers: [TMDBVideo] {
         if let list = info?.trailers, !list.isEmpty { return list }
+        guard usesAddon else { return [] }
         return (meta?.trailerStreams ?? []).compactMap(\.value).map { TMDBVideo(key: $0.ytId, name: $0.title ?? "Trailer") }
     }
 
     private var cast: [TMDBPerson] {
         if let list = info?.cast, !list.isEmpty { return list }
+        guard usesAddon else { return [] }
         return (meta?.cast ?? []).enumerated().map { TMDBPerson(id: $0.offset, name: $0.element, role: nil, photo: nil) }
     }
 
     private var about: [(String, String)] {
         var rows = info?.about ?? []
-        if let director = meta?.director, !director.isEmpty { rows.insert(("Režie", director.joined(separator: ", ")), at: 0) }
+        guard usesAddon else { return rows }
+        if let director = meta?.director, !director.isEmpty, !rows.contains(where: { $0.0 == "Režie" }) {
+            rows.insert(("Režie", director.joined(separator: ", ")), at: 0)
+        }
         if info == nil, let genres = meta?.genres, !genres.isEmpty { rows.append(("Žánr", genres.joined(separator: ", "))) }
         return rows
     }
@@ -101,7 +115,7 @@ struct DetailView: View {
                 }
                 if let tmdbError {
                     Text(tmdbError).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
-                } else if tmdb.client == nil && loaded {
+                } else if tmdb.client == nil && loaded && usesTMDB {
                     Label("Obsazení, trailery, komentáře a podobné tituly doplní TMDB. Klíč zadáš v Nastavení.",
                           systemImage: "info.circle")
                         .font(.caption)
@@ -157,7 +171,8 @@ struct DetailView: View {
         // V detailu je víc místa bez spodní lišty.
         .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: tmdb.credential) { await load() }
+        // Znovu i po změně zdroje metadat v Nastavení.
+        .task(id: "\(tmdb.credential)|\(MetadataPreferences.signature(for: item.type))") { await load() }
         // Zdroje se otevírají jako skleněné okno ve stylu vyhledávání.
         .sheet(item: $shuffled) { context in
             NavigationStack { StreamsView(context: context, modal: true) }
@@ -444,7 +459,8 @@ struct DetailView: View {
             meta = await store.meta(type: item.type, id: item.id)
             loaded = true
         }
-        let client = tmdb.client
+        let client = usesTMDB ? tmdb.client : nil
+        if !usesTMDB { info = nil }
         var found: TMDBInfo?
         if let client {
             let lookup = fromTMDB ? item.id : (TMDBClient.imdbID(in: item.id) ?? meta?.imdbID ?? item.id)

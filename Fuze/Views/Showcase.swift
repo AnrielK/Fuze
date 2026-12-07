@@ -60,7 +60,9 @@ struct Showcase {
     static func load(_ preview: MetaPreview, store: AddonStore, tmdb: TMDBClient?) async -> Showcase {
         let meta = await store.meta(type: preview.type, id: preview.id)
         var info: TMDBInfo?
-        if let tmdb {
+        // SCC jako jediný zdroj: TMDB se nedotazuje.
+        let skipTMDB = MetadataPreferences.primary(for: preview.type) == .addon && !MetadataPreferences.fallback(for: preview.type)
+        if let tmdb, !skipTMDB {
             let lookup = TMDBClient.imdbID(in: preview.id) ?? meta?.imdbID ?? preview.id
             info = try? await tmdb.info(id: lookup, type: preview.type, name: meta?.name ?? preview.name, year: preview.year)
         }
