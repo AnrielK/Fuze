@@ -931,7 +931,7 @@ private struct SubtitlePanel: View {
                 ForEach(embedded) { track in
                     // „Czech · Čeština[Forced] · subrip“ → jazyk nahoře, zbytek menším písmem.
                     let parts = track.label.components(separatedBy: " · ")
-                    panelRow(parts.first ?? track.label, detail: parts.dropFirst().joined(panelSeparator: " · "),
+                    panelRow(parts.first ?? track.label, detail: parts.dropFirst().joined(separator: " · "),
                         selected: track.selected) {
                         player.selectSubtitle(track.id)
                         close()
@@ -988,7 +988,7 @@ private struct SubtitlePanel: View {
         [verified.contains(subtitle.fileID) ? "sedí na délku" : subtitle.hashMatch ? "sedí na soubor" : nil,
          "\(subtitle.downloads.formatted(.number.notation(.compactName))) stažení",
          subtitle.hearingImpaired ? "pro neslyšící" : nil,
-         subtitle.machineTranslated ? "strojový překlad" : nil].compactMap { $0 }.joined(panelSeparator: " · ")
+         subtitle.machineTranslated ? "strojový překlad" : nil].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
