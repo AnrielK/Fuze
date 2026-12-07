@@ -173,7 +173,8 @@ actor OpenSubtitles {
             return result
         }
         // Dřívější výběr pro stejné video se použije bez dalšího stahování.
-        if let saved = savedPick(for: id, languages: languages) {
+        // Znovu se ověří délka: výběr mohl vzniknout s volnější kontrolou.
+        if let saved = savedPick(for: id, languages: languages), Self.fits(saved.file, duration: duration) {
             result.pick = saved
         }
         // Otisk jen když se bude vybírat (dva malé úseky souboru ze serveru).
