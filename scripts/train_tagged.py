@@ -222,7 +222,8 @@ def main():
     parser.add_argument("--data", default="out-data/data.tsv.gz")
     parser.add_argument("--base", default="Helsinki-NLP/opus-mt-tc-big-en-ces_slk",
                         help="základ; i dotrénovaný model (verze 2), chybějící značky se přidají")
-    parser.add_argument("--teacher", default="", help="překlady od většího modelu (scripts/teacher_translate.py)")
+    parser.add_argument("--teacher", default="",
+                        help="překlady od většího modelu (scripts/teacher_translate.py), víc souborů čárkou")
     parser.add_argument("--context-ratio", type=float, default=0.4,
                         help="podíl příkladů s předchozí replikou (jako v aplikaci)")
     parser.add_argument("--out", default="out-tagged")
@@ -261,7 +262,7 @@ def main():
     eval_plain, untagged = untagged[:args.eval_size], untagged[args.eval_size:]
     eval_context = eval_context_rows(eval_plain)
     if args.teacher:
-        teacher = read_teacher(args.teacher)
+        teacher = [row for path in args.teacher.split(",") if path.strip() for row in read_teacher(path.strip())]
         tagged += [r for r in teacher if r[0]]
         untagged += [r for r in teacher if not r[0]]
         print(f"od učitele {len(teacher):,} ({sum(1 for r in teacher if r[0]):,} se značkou)")

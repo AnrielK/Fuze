@@ -35,7 +35,7 @@ SYSTEM = ("You are a professional subtitle translator from English to Czech. Tra
           "Output only the Czech translation of the line.")
 
 
-def sample(zip_path, limit, count, seed):
+def sample(zip_path, limit, count, seed, exclude=frozenset(), min_words=2):
     """Reservoir výběr: (en, cs, předchozí en, předchozí cs, labels)."""
     rng = random.Random(seed)
     want_tagged = int(count * 0.6)
@@ -49,7 +49,7 @@ def sample(zip_path, limit, count, seed):
             continue
         row = (en, cs, previous[0], previous[1], labels(en, cs))
         previous = (en, cs)
-        if len(en.split()) < 2:
+        if len(en.split()) < min_words or en in exclude:
             continue
         if any(row[4]):
             seen_tagged += 1
@@ -106,7 +106,13 @@ def run(args):
         with gzip.open(path, "rt", encoding="utf-8") as f:
             done = {line.split("\t", 1)[0] for line in f}
         print("hotovo z minula:", len(done))
-    rows = [r for r in sample(args.zip, args.max_pairs, args.count, args.seed) if r[0] not in done]
+    exclude = set()
+    for extra in filter(None, args.exclude.split(",")):
+        with gzip.open(extra, "rt", encoding="utf-8") as f:
+            exclude.update(line.split("\t", 1)[0] for line in f)
+        print("vynechat (už přeložené):", len(exclude))
+    rows = [r for r in sample(args.zip, args.max_pairs, args.count, args.seed, frozenset(exclude), args.min_words)
+            if r[0] not in done]
     print("k překladu:", len(rows))
 
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -166,5 +172,9 @@ if __name__ == "__main__":
     parser.add_argument("--teacher", default="tencent/Hy-MT3-7B")
     parser.add_argument("--batch", type=int, default=48)
     parser.add_argument("--seed", type=int, default=3)
+    parser.add_argument("--exclude", default="",
+                        help="teacher.tsv.gz z dřívějších běhů (čárkou), jejich věty se znovu nepřekládají")
+    parser.add_argument("--min-words", type=int, default=2,
+                        help="nejméně slov v replice (delší věty: víc příležitostí naučit se nevynechávat slova)")
     parser.add_argument("--out", default="teacher")
     run(parser.parse_args())
