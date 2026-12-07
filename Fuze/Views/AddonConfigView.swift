@@ -330,11 +330,12 @@ private struct ConfigWebView: UIViewRepresentable {
     p, small, .hint, .note, .muted { color: rgba(235,235,245,.6) !important; font-size: 15px !important;
       line-height: 1.35 !important; margin: 4px 4px 10px !important; }
     fieldset { position: relative; border: none !important; border-radius: 22px !important;
-      background: rgba(118,118,128,.18) !important; padding: 4px 16px 14px !important; margin: 40px 0 8px !important;
+      background: rgba(118,118,128,.18) !important; padding: 4px 16px 14px !important; margin: 52px 0 8px !important;
       min-width: 0; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08) !important; }
-    legend { position: absolute; top: -28px; left: 16px; right: 16px; padding: 0 !important;
-      font-size: 13px !important; font-weight: 400 !important; text-transform: uppercase; letter-spacing: .3px;
-      color: rgba(235,235,245,.6) !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    legend { position: absolute; top: -38px; left: 4px; right: 4px; padding: 0 !important;
+      font-size: 22px !important; font-weight: 700 !important; letter-spacing: .2px;
+      color: #fff !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    fieldset > .hint:first-of-type { margin: 12px 2px 0 !important; font-size: 13px !important; }
     label { display: block; font-size: 13px !important; font-weight: 500 !important;
       color: rgba(235,235,245,.6) !important; margin: 12px 2px 6px !important; }
     input:not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]), select, textarea {

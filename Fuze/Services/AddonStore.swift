@@ -60,6 +60,11 @@ final class AddonStore {
         failures[base] = nil
     }
 
+    /// Znovu stáhne manifest jednoho addonu (nové katalogy, verze).
+    func refresh(_ base: String) async {
+        await load(base)
+    }
+
     /// Nahradí addon novou adresou (jiné nastavení); zachová pořadí i zapnutí.
     /// Nová adresa se nejdřív ověří stažením manifestu, při chybě zůstane původní.
     @discardableResult
