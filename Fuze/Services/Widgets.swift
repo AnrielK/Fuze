@@ -222,11 +222,11 @@ enum ArtCache {
 
     /// Už načtené údaje bez čekání (nil = ještě nejsou).
     static func cached(_ preview: MetaPreview, tmdb: Bool) -> Showcase? {
-        done["\(preview.type)|\(preview.id)|\(tmdb ? 1 : 0)"]
+        done["\(preview.type)|\(preview.id)|\(tmdb ? 1 : 0)|\(MetadataPreferences.signature(for: preview.type))"]
     }
 
     static func art(_ preview: MetaPreview, store: AddonStore, tmdb: TMDBClient?) async -> Showcase {
-        let key = "\(preview.type)|\(preview.id)|\(tmdb == nil ? 0 : 1)"
+        let key = "\(preview.type)|\(preview.id)|\(tmdb == nil ? 0 : 1)|\(MetadataPreferences.signature(for: preview.type))"
         if let hit = done[key] { return hit }
         if let task = running[key] { return await task.value }
         let task = Task { await Showcase.load(preview, store: store, tmdb: tmdb) }

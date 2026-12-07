@@ -72,11 +72,22 @@ struct ArtLoader<Content: View>: View {
 }
 
 struct ItemLink<Label: View>: View {
+    @Environment(Ambient.self) private var ambient
     let item: WidgetItem
     @ViewBuilder let label: () -> Label
+    @State private var streams: PlaybackContext?
 
     var body: some View {
-        if let context = item.context {
+        if let context = item.context, context.item.type != WebDAVFile.type {
+            // Zdroje jako skleněné okno ve stylu vyhledávání (stejně jako z detailu).
+            Button { streams = context } label: label
+                .buttonStyle(.plain)
+                .sheet(item: $streams) { context in
+                    NavigationStack { StreamsView(context: context, modal: true) }
+                        .presentationDetents([.large])
+                        .presentationBackground { GlassSheetBackground(url: ambient.url) }
+                }
+        } else if let context = item.context {
             NavigationLink(value: context, label: label).buttonStyle(.plain)
         } else {
             NavigationLink(value: item.preview, label: label).buttonStyle(.plain)

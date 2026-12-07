@@ -26,27 +26,32 @@ struct StreamsView: View {
     @State private var resolveError: String?
 
     var body: some View {
-        List {
-            ForEach(sources) { source in
-                Button { open(source) } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(source.stream.name ?? source.addonName).font(.headline)
-                        if let details = source.stream.description ?? source.stream.title {
-                            Text(details).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Text(source.addonName).font(.caption2).foregroundStyle(.tertiary)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                // Po addonech: nadpis skupiny, pod ním karty zdrojů.
+                ForEach(groups, id: \.self) { addon in
+                    Text(addon)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.top, 10)
+                    ForEach(sources.filter { $0.addonName == addon }) { source in
+                        Button { open(source) } label: { StreamCard(stream: source.stream) }
+                            .buttonStyle(.plain)
+                            .contextMenu { externalPlayers(source.stream) }
                     }
                 }
-                .tint(.primary)
-                .listRowBackground(Color.white.opacity(0.07))
-                .contextMenu { externalPlayers(source.stream) }
+                ForEach(failed, id: \.self) {
+                    Label($0, systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
+                }
+                if !loaded {
+                    ForEach(0..<4, id: \.self) { _ in StreamCard.placeholder }
+                }
             }
-            ForEach(failed, id: \.self) {
-                Text($0).font(.caption).foregroundStyle(.secondary).listRowBackground(Color.white.opacity(0.07))
-            }
-            if !loaded { ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear) }
+            .padding(.horizontal)
+            .padding(.bottom, 24)
         }
-        .scrollContentBackground(.hidden)
         .containerBackground(.clear, for: .navigation)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -115,6 +120,12 @@ struct StreamsView: View {
         }
     }
 
+    /// Addony v pořadí, jak přišly jejich zdroje.
+    private var groups: [String] {
+        var seen = Set<String>()
+        return sources.map(\.addonName).filter { seen.insert($0).inserted }
+    }
+
     private func load() async {
         guard !loaded else { return }
         sources = []
@@ -146,5 +157,99 @@ struct StreamsView: View {
             }
         }
         if !Task.isCancelled { loaded = true }
+    }
+}
+
+
+/// Karta zdroje ve stylu aplikace: odznak kvality vlevo, název a popis, štítky (HDR, Atmos…),
+/// vpravo tlačítko přehrát.
+private struct StreamCard: View {
+    let stream: StreamItem
+
+    private var text: String { [stream.name, stream.title, stream.description].compactMap { $0 }.joined(separator: " ") }
+
+    /// 4K / 1080p / 720p… z názvu nebo popisu.
+    private var quality: String? {
+        let lower = text.lowercased()
+        if lower.contains("2160") || lower.range(of: #"\b4k\b"#, options: .regularExpression) != nil { return "4K" }
+        for value in ["1440p", "1080p", "720p", "576p", "480p"] where lower.contains(value) { return value }
+        return nil
+    }
+
+    private var badges: [String] {
+        let lower = text.lowercased()
+        var list: [String] = []
+        if lower.contains("dolby vision") || lower.range(of: #"\bdv\b"#, options: .regularExpression) != nil { list.append("DV") }
+        if lower.contains("hdr10+") { list.append("HDR10+") } else if lower.contains("hdr") { list.append("HDR") }
+        if lower.contains("atmos") { list.append("Atmos") }
+        if lower.contains("hevc") || lower.contains("x265") || lower.contains("h.265") { list.append("HEVC") }
+        return list
+    }
+
+    /// První řádek názvu (scc-api posílá do názvu víc řádků).
+    private var title: String {
+        let lines = (stream.name ?? "").split(separator: "\n").map(String.init)
+        return lines.first ?? stream.title ?? "Zdroj"
+    }
+
+    private var details: [String] {
+        let extra = (stream.name ?? "").split(separator: "\n").dropFirst().map(String.init)
+        let body = (stream.description ?? stream.title ?? "").split(separator: "\n").map(String.init)
+        return (extra + body).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(quality ?? "SD")
+                .font(.system(size: 13, weight: .heavy, design: .rounded))
+                .frame(width: 52, height: 34)
+                .background(.white.opacity(quality == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline).lineLimit(2)
+                ForEach(Array(details.prefix(4).enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if !badges.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(badges, id: \.self) { badge in
+                            Text(badge)
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(.white.opacity(0.1), in: .capsule)
+                                .overlay(Capsule().stroke(.white.opacity(0.15)))
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 4)
+            Image(systemName: stream.url != nil ? "play.fill" : "arrow.up.right")
+                .font(.subheadline.weight(.bold))
+                .frame(width: 36, height: 36)
+                .background(.white.opacity(0.12), in: .circle)
+                .padding(.top, 2)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.08)))
+        .contentShape(.rect(cornerRadius: 20))
+    }
+
+    /// Zástupce během načítání.
+    static var placeholder: some View {
+        HStack(alignment: .top, spacing: 12) {
+            RoundedRectangle(cornerRadius: 9).fill(.white.opacity(0.1)).frame(width: 52, height: 34)
+            VStack(alignment: .leading, spacing: 8) {
+                SkeletonLine(width: 180, height: 14)
+                SkeletonLine(width: 240, height: 10)
+                SkeletonLine(width: 140, height: 10)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.08)))
     }
 }

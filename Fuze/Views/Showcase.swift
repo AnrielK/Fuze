@@ -58,16 +58,28 @@ struct Showcase {
 
     @MainActor
     static func load(_ preview: MetaPreview, store: AddonStore, tmdb: TMDBClient?) async -> Showcase {
-        var result = Showcase(preview: preview)
-        // Údaje z addonu jsou základ; TMDB je přepíše tam, kde je má.
         let meta = await store.meta(type: preview.type, id: preview.id)
-        if let meta { result.apply(meta) }
+        var info: TMDBInfo?
         if let tmdb {
             let lookup = TMDBClient.imdbID(in: preview.id) ?? meta?.imdbID ?? preview.id
-            if let info = try? await tmdb.info(id: lookup, type: preview.type,
-                                               name: meta?.name ?? preview.name, year: preview.year) {
-                result.apply(info)
-            }
+            info = try? await tmdb.info(id: lookup, type: preview.type, name: meta?.name ?? preview.name, year: preview.year)
+        }
+        return compose(preview, meta: meta, info: info)
+    }
+
+    /// Složí údaje podle Nastavení → Metadata: hlavní zdroj přepisuje, druhý (když je zapnutý)
+    /// doplní, co hlavní nemá. Když hlavní zdroj nic nevrátí, použije se druhý vždy.
+    static func compose(_ preview: MetaPreview, meta: MetaDetail?, info: TMDBInfo?) -> Showcase {
+        var result = Showcase(preview: preview)
+        let primary = MetadataPreferences.primary(for: preview.type)
+        let fallback = MetadataPreferences.fallback(for: preview.type)
+        switch primary {
+        case .tmdb:
+            if let meta, fallback || info == nil { result.apply(meta) }
+            if let info { result.apply(info) }
+        case .addon:
+            if let info, fallback || meta == nil { result.apply(info) }
+            if let meta { result.apply(meta) }
         }
         return result
     }

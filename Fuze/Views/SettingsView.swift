@@ -162,12 +162,19 @@ struct AccountsView: View {
 /// Metadata z TMDB: popisy, obrázky, obsazení a názvy dílů.
 struct MetadataSettingsView: View {
     @Environment(TMDBSettings.self) private var tmdb
+    @Environment(AddonStore.self) private var store
+    @AppStorage(MetadataPreferences.primaryKey("movie")) private var moviePrimary = MetadataPreferences.Source.tmdb.rawValue
+    @AppStorage(MetadataPreferences.fallbackKey("movie")) private var movieFallback = true
+    @AppStorage(MetadataPreferences.primaryKey("series")) private var seriesPrimary = MetadataPreferences.Source.tmdb.rawValue
+    @AppStorage(MetadataPreferences.fallbackKey("series")) private var seriesFallback = true
     @State private var input = ""
     @State private var message: String?
     @State private var busy = false
 
     var body: some View {
         Form {
+            sourceSection("Filmy", type: "movie", primary: $moviePrimary, fallback: $movieFallback)
+            sourceSection("Seriály", type: "series", primary: $seriesPrimary, fallback: $seriesFallback)
             Section {
                 LabeledContent("Stav", value: tmdb.credential.isEmpty ? "Nepřipojeno" : "Připojeno")
                 if tmdb.credential.isEmpty {
@@ -196,6 +203,32 @@ struct MetadataSettingsView: View {
             }
         }
         .navigationTitle("Metadata")
+    }
+
+    /// Název doplňku, který metadata dodává (např. Stream Cinema – data z vlastního API).
+    private func addonName(_ type: String) -> String {
+        store.addons.first { $0.manifest.resources.contains { $0.name == "meta" } && ($0.manifest.types.isEmpty || $0.manifest.types.contains(type)) }?
+            .manifest.name ?? "Doplněk"
+    }
+
+    private func sourceSection(_ title: String, type: String, primary: Binding<String>, fallback: Binding<Bool>) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Hlavní zdroj")
+                Picker("Hlavní zdroj", selection: primary) {
+                    Text("TMDB").tag(MetadataPreferences.Source.tmdb.rawValue)
+                    Text(addonName(type)).tag(MetadataPreferences.Source.addon.rawValue)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            .padding(.vertical, 4)
+            Toggle("Doplnit z druhého zdroje", isOn: fallback)
+        } header: {
+            Text(title)
+        } footer: {
+            Text("Hlavní zdroj určuje název, popis, obrázky a hodnocení. Druhý zdroj doplní, co hlavní nemá; když hlavní k titulu nic nemá, použije se vždy. \(addonName(type)) = metadata z doplňku (tvoje API). Obsazení, trailery a podobné tituly jsou vždy z TMDB.")
+        }
     }
 
     private func save() async {

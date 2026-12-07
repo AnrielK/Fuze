@@ -48,7 +48,11 @@ struct DetailView: View {
         return rows
     }
 
-    private var displayName: String { info?.title ?? meta?.name ?? current.name }
+    private var displayName: String {
+        MetadataPreferences.primary(for: current.type) == .addon
+            ? meta?.name ?? info?.title ?? current.name
+            : info?.title ?? meta?.name ?? current.name
+    }
 
     private var art: Showcase {
         // Dokud se údaje načítají: totéž co na domovské stránce (bez přeskočení obrázku),
@@ -56,10 +60,7 @@ struct DetailView: View {
         if !headerReady {
             return ArtCache.cached(item, tmdb: !tmdb.credential.isEmpty) ?? .placeholder(current)
         }
-        var art = Showcase(preview: current)
-        if let meta { art.apply(meta) }
-        if let info { art.apply(info) }
-        return art
+        return Showcase.compose(current, meta: meta, info: info)
     }
 
     /// Náhled s obrázkem pozadí pro řadu Pokračovat ve sledování.

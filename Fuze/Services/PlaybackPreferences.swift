@@ -381,3 +381,27 @@ enum TranslationCache {
         }
     }
 }
+
+
+/// Zdroj metadat (názvy, popisy, obrázky) zvlášť pro filmy a seriály: TMDB, nebo doplněk
+/// (Stream Cinema – data z vlastního API). Druhý zdroj může doplnit, co hlavní nemá.
+enum MetadataPreferences {
+    enum Source: String, CaseIterable, Identifiable {
+        case tmdb, addon
+        var id: String { rawValue }
+    }
+
+    static func primaryKey(_ type: String) -> String { type == "series" ? "metaPrimarySeries" : "metaPrimaryMovie" }
+    static func fallbackKey(_ type: String) -> String { type == "series" ? "metaFallbackSeries" : "metaFallbackMovie" }
+
+    static func primary(for type: String) -> Source {
+        Source(rawValue: UserDefaults.standard.string(forKey: primaryKey(type)) ?? "") ?? .tmdb
+    }
+
+    static func fallback(for type: String) -> Bool {
+        UserDefaults.standard.object(forKey: fallbackKey(type)) as? Bool ?? true
+    }
+
+    /// Do klíče mezipaměti: po změně nastavení se údaje složí znovu.
+    static func signature(for type: String) -> String { "\(primary(for: type).rawValue)\(fallback(for: type) ? 1 : 0)" }
+}
