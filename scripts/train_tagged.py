@@ -62,6 +62,10 @@ PROBES = [
     ("Paris and I will go together.", ["<spk_m>"], "Paris a já půjdeme spolu."),
     ("The ruler of Thessaly carries this scepter.", [], "…nosí toto žezlo."),
     ("This sword belonged to my father.", ["<spk_m>"], "Tento meč patřil mému otci."),
+    ("I'll remember the name.", ["<spk_m>"], "Zapamatuju si to jméno."),
+    ("He killed my brother.", ["<spk_m>"], "Zabil mého bratra."),
+    ("We fight for Troy.", ["<spk_m>"], "Bojujeme za Tróju."),
+    ("They will never forget this day.", [], "Na tento den nikdy nezapomenou."),
 ]
 
 # Doladění (--focus-repeat): věty, ve kterých model chyboval, se v tréninku zopakují.
@@ -94,7 +98,36 @@ CONTEXT_PROBES = [
 ]
 
 
-def read_data(path, max_tagged, untagged_ratio, seed):
+# Čas slovesa: titulky ho volně mění („I salute you“ → „pozdravili jsme vás“) a model se to od nich učí.
+# --tense-filter vyřadí páry, kde čas zjevně nesedí. Jen jasné případy, ať se nevyhazují dobré věty:
+# předpřítomný čas (have done), podmiňovací způsob a „going to“ se nehodnotí.
+EN_FUTURE = re.compile(r"\b(will|won't|shall|gonna)\b|\w'll\b", re.I)
+EN_PAST = re.compile(r"\b(was|were|did|didn't|wasn't|weren't)\b|\b(I|you|he|she|we|they|it)\s+\w{3,}ed\b", re.I)
+EN_OTHER = re.compile(r"\b(have|has|had|'ve|'d|would|could|should|might|must|going to|used to|if)\b|'s been", re.I)
+EN_PRESENT = re.compile(r"\b(I'm|you're|we're|they're|he's|she's|it's|I am|you are|is|are|am|do|does|don't|doesn't|"
+                        r"I|you|we|they)\b", re.I)
+CS_PAST = re.compile(r"\b\w+(l|la|lo|li|ly)\s+(jsem|jsi|jsme|jste)\b|\b(jsem|jsi|jsme|jste)\s+(?:\w{1,3}\s+)?\w+(l|la|lo|li|ly)\b|"
+                     r"\b(byl|byla|bylo|byli|byly)\b", re.I)
+CS_CONDITIONAL = re.compile(r"\b(bych|bys|by|bychom|byste|kdyby|kdybych|kdybys|aby|abych|abys)\b", re.I)
+CS_FUTURE = re.compile(r"\b(budu|budeš|bude|budeme|budete|budou)\b", re.I)
+
+
+def tense_mismatch(en, cs):
+    """True, když čas v českém titulku zjevně nesedí k angličtině (budoucí ↔ minulý, přítomný → minulý)."""
+    if CS_CONDITIONAL.search(cs) or EN_OTHER.search(en):
+        return False
+    future, past = bool(EN_FUTURE.search(en)), bool(EN_PAST.search(en))
+    cs_past = bool(CS_PAST.search(cs))
+    if future and not past and cs_past:
+        return True
+    if past and not future and CS_FUTURE.search(cs) and not cs_past:
+        return True
+    if not future and not past and EN_PRESENT.search(en) and cs_past:
+        return True
+    return False
+
+
+def read_data(path, max_tagged, untagged_ratio, seed, tense_filter=False, dropped=None):
     rng = random.Random(seed)
     tagged, untagged = [], []
     want_untagged = int(max_tagged * untagged_ratio)
@@ -107,6 +140,10 @@ def read_data(path, max_tagged, untagged_ratio, seed):
             if len(parts) != 5:
                 continue
             tags, en, cs, prev_en, prev_cs = parts
+            if tense_filter and tense_mismatch(en, cs):
+                if dropped is not None:
+                    dropped.append((en, cs))
+                continue
             tokens = [TAGS[t] for t in tags.split() if t in TAGS]
             row = (tokens, en, cs, prev_en, prev_cs)
             if tokens:
@@ -238,6 +275,8 @@ def main():
     parser.add_argument("--grad-accum", type=int, default=1,
                         help="sčítání gradientů přes více dávek (méně paměti GPU, stejná efektivní dávka)")
     parser.add_argument("--eval-size", type=int, default=600)
+    parser.add_argument("--tense-filter", action="store_true",
+                        help="vyřadit titulky, kde čas zjevně nesedí (budoucí ↔ minulý, přítomný → minulý)")
     parser.add_argument("--focus-repeat", type=int, default=0,
                         help="doladění: kolikrát navíc zopakovat věty žena→muž, „X a já“ a s ukazovacími zájmeny")
     parser.add_argument("--focus-max", type=int, default=60_000, help="nejvýš vět jednoho druhu pro doladění")
@@ -255,7 +294,13 @@ def main():
           "sdílené embeddingy", getattr(base_model.config, "share_encoder_decoder_embeddings", True))
 
     # --- Data ---
-    tagged, untagged = read_data(args.data, args.max_tagged + args.eval_size, args.untagged_ratio, seed=1)
+    tense_dropped = []
+    tagged, untagged = read_data(args.data, args.max_tagged + args.eval_size, args.untagged_ratio, seed=1,
+                                 tense_filter=args.tense_filter, dropped=tense_dropped)
+    if args.tense_filter:
+        print(f"čas nesedí, vyřazeno {len(tense_dropped):,} titulků, např.:")
+        for en, cs in tense_dropped[:8]:
+            print("   ", en, "→", cs)
     rng = random.Random(2)
     rng.shuffle(tagged)
     eval_tagged, tagged = tagged[:args.eval_size], tagged[args.eval_size:]
@@ -414,6 +459,9 @@ def main():
     for (prev_en, prev_cs, en, want), before, after in zip(CONTEXT_PROBES, base_context_probes, tuned_context_probes):
         report += [f"- {prev_en} → *{prev_cs}* · **{en}**", f"  - původní: {before}", f"  - dotrénovaný: {after}",
                    f"  - čeká se: {want}"]
+    if args.tense_filter:
+        report += ["", f"## Vyřazeno kvůli času ({len(tense_dropped):,} titulků)", ""]
+        report += [f"- {en} → {cs}" for en, cs in random.Random(5).sample(tense_dropped, min(20, len(tense_dropped)))]
     text = "\n".join(report)
     print(text)
     with open(os.path.join(args.out, "report.md"), "w", encoding="utf-8") as f:
@@ -425,7 +473,8 @@ def main():
     with open(os.path.join(final, "fuze_tags.json"), "w") as f:
         json.dump({"tokens": TOKENS, "prefix": prefix}, f)
     print("uloženo", final)
-    if args.hub_repo and os.environ.get("HF_TOKEN"):
+    if args.hub_repo:
+        # Token z HF_TOKEN, jinak z přihlášení (hf auth login).
         model.push_to_hub(args.hub_repo, token=os.environ.get("HF_TOKEN"))
         tok.push_to_hub(args.hub_repo, token=os.environ.get("HF_TOKEN"))
         print("nahráno na https://huggingface.co/" + args.hub_repo)
