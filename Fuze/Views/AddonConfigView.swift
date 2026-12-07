@@ -100,12 +100,37 @@ struct AddonConfigView: View {
             }
         }
         .sheet(isPresented: $showingPage) {
-            AddonConfigPage(url: URL(string: base + "/configure")) { url in
-                showingPage = false
-                Task { await apply(url.absoluteString) }
-            }
-            .presentationBackground { GlassSheetBackground(url: ambient.url) }
+            AddonConfigPage(url: URL(string: base + "/configure")) { url in await install(url) }
+                .presentationBackground { GlassSheetBackground(url: ambient.url) }
         }
+        // Doplněk se na stránce mohl přeinstalovat na novou adresu: tahle úprava už neplatí.
+        .onChange(of: showingPage) { if !showingPage && !store.urls.contains(base) { dismiss() } }
+    }
+
+    /// Instalace z tlačítka na stránce nastavení (stránka zůstane otevřená).
+    /// Adresa stejného druhu (hlavní / Webshare / Fastshare / Hellspy na stejném serveru)
+    /// nahradí nainstalovaný doplněk, jinak se přidá nový. Vrací chybu, nebo nil.
+    private func install(_ url: URL) async -> String? {
+        do {
+            let newBase = try AddonClient.baseURL(from: url.absoluteString)
+            let kind = Self.kind(newBase)
+            let host = URL(string: newBase)?.host()
+            if let existing = store.urls.first(where: { URL(string: $0)?.host() == host && Self.kind($0) == kind }) {
+                try await store.replace(existing, with: newBase)
+            } else {
+                try await store.add(newBase)
+            }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Část adresy za klíčem: `…/stremio/<klíč>/p/webshare` → „p/webshare“, hlavní doplněk → „“.
+    private static func kind(_ base: String) -> String {
+        let parts = (URL(string: base)?.path ?? "").split(separator: "/").map(String.init)
+        guard let index = parts.firstIndex(of: "stremio"), index + 1 < parts.count else { return parts.joined(separator: "/") }
+        return parts.dropFirst(index + 2).joined(separator: "/")
     }
 
     private var missingRequired: Bool {
@@ -248,21 +273,37 @@ private extension Data {
 /// nebo adresa končící `manifest.json`) se nezobrazí, ale předá se aplikaci.
 struct AddonConfigPage: View {
     let url: URL?
-    let onInstall: (URL) -> Void
+    /// Nainstaluje doplněk; vrací chybu, nebo nil. Stránka zůstává otevřená.
+    let onInstall: (URL) async -> String?
     @Environment(\.dismiss) private var dismiss
     @State private var loading = true
+    @State private var banner: String?
 
     var body: some View {
         NavigationStack {
             Group {
                 if let url {
-                    ConfigWebView(url: url, loading: $loading, onInstall: onInstall)
+                    ConfigWebView(url: url, loading: $loading, onInstall: onInstall) { banner = $0 }
                         .ignoresSafeArea(edges: .bottom)
                 } else {
                     ContentUnavailableView("Stránka nastavení není k dispozici", systemImage: "slider.horizontal.3")
                 }
             }
             .overlay { if loading { ProgressView() } }
+            .overlay(alignment: .top) {
+                if let banner {
+                    Text(banner)
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .glassEffect()
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .task(id: banner) {
+                            try? await Task.sleep(for: .seconds(3))
+                            withAnimation { self.banner = nil }
+                        }
+                }
+            }
             .containerBackground(.clear, for: .navigation)
             .navigationTitle("Nastavení doplňku")
             .navigationBarTitleDisplayMode(.inline)
@@ -271,7 +312,12 @@ struct AddonConfigPage: View {
                 ToolbarItem(placement: .primaryAction) {
                     // Některé stránky adresu jen zkopírují do schránky.
                     Button("Použít adresu ze schránky", systemImage: "doc.on.clipboard") {
-                        if let text = UIPasteboard.general.string, let link = Self.installURL(text) { onInstall(link) }
+                        if let text = UIPasteboard.general.string, let link = Self.installURL(text) {
+                            Task {
+                                let error = await onInstall(link)
+                                withAnimation { banner = error.map { "Chyba: \($0)" } ?? "Doplněk nainstalován" }
+                            }
+                        }
                     }
                 }
             }
@@ -293,7 +339,9 @@ struct AddonConfigPage: View {
 private struct ConfigWebView: UIViewRepresentable {
     let url: URL
     @Binding var loading: Bool
-    let onInstall: (URL) -> Void
+    let onInstall: (URL) async -> String?
+    /// Krátká zpráva nad stránkou (instalace zachycená z odkazu, ne z tlačítka).
+    let notify: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -305,6 +353,11 @@ private struct ConfigWebView: UIViewRepresentable {
         config.userContentController.addUserScript(WKUserScript(source: Self.styleScript,
                                                                 injectionTime: .atDocumentEnd,
                                                                 forMainFrameOnly: true))
+        // „Kopírovat“ u adres doplňku → „Instalovat“ (nainstaluje se rovnou, stránka zůstane).
+        config.userContentController.addUserScript(WKUserScript(source: Self.installScript,
+                                                                injectionTime: .atDocumentEnd,
+                                                                forMainFrameOnly: true))
+        config.userContentController.add(context.coordinator, name: "fuzeInstall")
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
@@ -315,6 +368,45 @@ private struct ConfigWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {}
+
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "fuzeInstall")
+    }
+
+    /// Tlačítka kopírující adresu manifestu a odkaz „Instalovat do Stremia“ pošlou adresu aplikaci.
+    /// Aplikace po instalaci zavolá `fuzeInstalled(id, chyba)` a tlačítko ukáže výsledek.
+    private static let installScript = """
+    (function(){
+      var next = 0;
+      function hook(el, url, label){
+        if (el.dataset.fuze) return;
+        el.dataset.fuze = String(++next);
+        el.removeAttribute('onclick');
+        el.textContent = label;
+        el.addEventListener('click', function(e){
+          e.preventDefault(); e.stopPropagation();
+          el.textContent = 'Instaluji…';
+          window.webkit.messageHandlers.fuzeInstall.postMessage({id: el.dataset.fuze, url: url});
+        }, true);
+      }
+      function convert(){
+        document.querySelectorAll('button, .btn').forEach(function(b){
+          var m = (b.getAttribute('onclick') || '').match(/writeText\\('([^']+)'\\)/);
+          if (m && /manifest\\.json$/.test(m[1])) hook(b, m[1], 'Instalovat');
+        });
+        document.querySelectorAll('a[href^="stremio://"]').forEach(function(a){
+          hook(a, 'https://' + a.getAttribute('href').slice('stremio://'.length), 'Instalovat');
+        });
+      }
+      window.fuzeInstalled = function(id, error){
+        var el = document.querySelector('[data-fuze="' + id + '"]');
+        if (!el) return;
+        el.textContent = error ? ('Chyba: ' + error) : 'Nainstalováno ✓';
+      };
+      convert();
+      new MutationObserver(convert).observe(document.documentElement, {childList: true, subtree: true});
+    })();
+    """
 
     /// Styl ve vzhledu iOS: skupiny polí jako karty, nadpisy sekcí nad nimi, zaoblená pole
     /// a bílé tlačítko jako v aplikaci. Platí pro běžné formuláře na stránkách addonů.
@@ -362,20 +454,37 @@ private struct ConfigWebView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let parent: ConfigWebView
-        private var handled = false
 
         init(_ parent: ConfigWebView) { self.parent = parent }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let body = message.body as? [String: Any], let id = body["id"] as? String,
+                  let text = body["url"] as? String, let url = AddonConfigPage.installURL(text) else { return }
+            let webView = message.webView
+            Task {
+                let error = await parent.onInstall(url)
+                let escaped = (error ?? "").replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+                // Bez čekání na výsledek: asynchronní varianta padá, když skript vrátí undefined.
+                webView?.evaluateJavaScript("window.fuzeInstalled('\(id)', \(error == nil ? "null" : "'\(escaped)'"))",
+                                            completionHandler: nil)
+            }
+        }
+
+        /// Instalace zachycená z odkazu (ne z tlačítka): výsledek jako zpráva nad stránkou.
+        private func installFromLink(_ url: URL) {
+            Task {
+                let error = await parent.onInstall(url)
+                parent.notify(error.map { "Chyba: \($0)" } ?? "Doplněk nainstalován")
+            }
+        }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             guard let target = action.request.url, let install = AddonConfigPage.installURL(target.absoluteString) else {
                 return .allow
             }
-            if !handled {
-                handled = true
-                parent.onInstall(install)
-            }
+            installFromLink(install)
             return .cancel
         }
 
@@ -384,7 +493,7 @@ private struct ConfigWebView: UIViewRepresentable {
                      for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             if let target = action.request.url {
                 if let install = AddonConfigPage.installURL(target.absoluteString) {
-                    if !handled { handled = true; parent.onInstall(install) }
+                    installFromLink(install)
                 } else {
                     webView.load(action.request)
                 }

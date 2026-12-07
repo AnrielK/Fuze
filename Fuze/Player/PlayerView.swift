@@ -201,9 +201,12 @@ struct PlayerView: View {
         .task(id: player.duration > 0) {
             guard player.duration > 0, OpenSubtitlesSettings.isConfigured, context.item.type != WebDAVFile.type else { return }
             // Dřív stažené titulky, které sedí, se nabídnou mezi stopami (bez stahování a bez výběru).
+            // Naposledy použité se rovnou zapnou (byla to tvoje volba).
+            let last = await OpenSubtitles.shared.lastUsed(for: context.videoID)
             for pick in await OpenSubtitles.shared.downloaded(for: context.videoID, duration: player.duration) {
-                player.addSubtitleFile(pick.file, title: "OpenSubtitles · \(pick.subtitle.languageName)",
-                                       lang: pick.subtitle.language, select: false)
+                let name = pick.subtitle.language == "und" ? "" : " · \(pick.subtitle.languageName)"
+                player.addSubtitleFile(pick.file, title: "OpenSubtitles\(name)",
+                                       lang: pick.subtitle.language, select: pick.subtitle.fileID == last)
             }
             guard OpenSubtitlesSettings.autoSearch else { return }
             await searchOpenSubtitles(auto: true)
@@ -815,6 +818,7 @@ struct PlayerView: View {
                 return
             }
             player.addSubtitleFile(file, title: "OpenSubtitles · \(subtitle.languageName)", lang: subtitle.language)
+            await OpenSubtitles.shared.remember(subtitle, file: file, for: context.videoID)
         } catch {
             player.subtitleError = error.localizedDescription
         }

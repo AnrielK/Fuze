@@ -146,9 +146,6 @@ struct AccountsView: View {
                 NavigationLink { OpenSubtitlesSettingsView() } label: {
                     LabeledContent("OpenSubtitles", value: OpenSubtitlesSettings.isConfigured ? "Připojeno" : "Nepřipojeno")
                 }
-                NavigationLink { WebshareSettingsView() } label: {
-                    LabeledContent("Webshare", value: WebshareAccount.isConfigured ? (WebshareAccount.username ?? "Připojeno") : "Nepřipojeno")
-                }
                 ForEach(LLMTranslator.Provider.allCases, id: \.self) { provider in
                     NavigationLink { LLMSettingsView(provider: provider) } label: {
                         LabeledContent(provider.name, value: provider.key == nil ? "Nepřipojeno" : "Připojeno")

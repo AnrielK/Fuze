@@ -296,14 +296,34 @@ actor OpenSubtitles {
     }
 
     /// Už stažené titulky k videu, které sedí na jeho délku (nic se nestahuje).
+    /// Soubory se hledají přímo ve složce (i stažené před zavedením seznamu); jazyk a název
+    /// vydání ze seznamu stažených nebo z uloženého výběru. Naposledy použité jsou první.
     func downloaded(for id: String, duration: Double) -> [Pick] {
-        (loadDownloads()[Self.digest(id)] ?? []).compactMap { saved in
-            let file = Self.directory.appending(path: "\(Self.digest(id))-\(saved.fileID).srt")
-            guard FileManager.default.fileExists(atPath: file.path), Self.fits(file, duration: duration) else { return nil }
-            return Pick(subtitle: Subtitle(fileID: saved.fileID, language: saved.language, release: saved.release,
-                                           hashMatch: saved.hashMatch, downloads: 0, machineTranslated: false,
+        let prefix = "\(Self.digest(id))-"
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: Self.directory.path)) ?? []
+        var known: [Int: SavedSubtitle] = [:]
+        for saved in loadDownloads()[Self.digest(id)] ?? [] { known[saved.fileID] = saved }
+        let last = loadPicks()[Self.digest(id)]?.subtitle
+        if let last { known[last.fileID] = last }
+        let picks: [Pick] = names.compactMap { name in
+            guard name.hasPrefix(prefix), name.hasSuffix(".srt"),
+                  let fileID = Int(name.dropFirst(prefix.count).dropLast(4)) else { return nil }
+            let file = Self.directory.appending(path: name)
+            guard Self.fits(file, duration: duration) else { return nil }
+            let saved = known[fileID]
+            return Pick(subtitle: Subtitle(fileID: fileID, language: saved?.language ?? "und", release: saved?.release ?? "",
+                                           hashMatch: saved?.hashMatch ?? false, downloads: 0, machineTranslated: false,
                                            hearingImpaired: false, trusted: false), file: file)
         }
+        return picks.sorted { ($0.subtitle.fileID == last?.fileID ? 0 : 1) < ($1.subtitle.fileID == last?.fileID ? 0 : 1) }
+    }
+
+    /// Naposledy použité titulky k videu (zapnou se samy při dalším přehrání).
+    func lastUsed(for id: String) -> Int? { loadPicks()[Self.digest(id)]?.subtitle.fileID }
+
+    /// Zapamatuje ručně vybrané titulky jako naposledy použité.
+    func remember(_ subtitle: Subtitle, file: URL, for id: String) {
+        save(Pick(subtitle: subtitle, file: file), for: id)
     }
 
     private static var downloadsFile: URL { directory.appending(path: "downloads.json") }

@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		C4B9BE4219FDD9B749265405 /* MD5Crypt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44183D4B9F617C911A0388E3 /* MD5Crypt.swift */; };
 		8E2F767C370205CD4BF09CA4 /* StreamResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCFFF807F72B40793BA6FEC5 /* StreamResolver.swift */; };
 		8FA1BC4AA1CD976C6D2251E8 /* AddonConfigView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A132224D55E8DE9E7C0B1A02 /* AddonConfigView.swift */; };
 		2F4A54B4551DE9498EFCBF81 /* OpenSubtitlesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05EAA1105D6029E933696796 /* OpenSubtitlesSettingsView.swift */; };
@@ -64,7 +63,6 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		44183D4B9F617C911A0388E3 /* MD5Crypt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MD5Crypt.swift; sourceTree = "<group>"; };
 		FCFFF807F72B40793BA6FEC5 /* StreamResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamResolver.swift; sourceTree = "<group>"; };
 		A132224D55E8DE9E7C0B1A02 /* AddonConfigView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddonConfigView.swift; sourceTree = "<group>"; };
 		05EAA1105D6029E933696796 /* OpenSubtitlesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenSubtitlesSettingsView.swift; sourceTree = "<group>"; };
@@ -238,7 +236,6 @@
 				C4A59DFF7102FF60FC34475E /* AddonClient.swift */,
 				14761D47C827BC434CC57A5C /* AddonStore.swift */,
 				FCFB7B4DB04E613DE9015174 /* Keychain.swift */,
-				44183D4B9F617C911A0388E3 /* MD5Crypt.swift */,
 				FCFFF807F72B40793BA6FEC5 /* StreamResolver.swift */,
 				EFB6BD58CBBAE8426AFB9F16 /* OpenSubtitles.swift */,
 				1A824AEA269CD25A237B07B2 /* TMDB.swift */,
@@ -330,7 +327,6 @@
 				DD04BE96ED2E9A32C48B50DF /* FuzeApp.swift in Sources */,
 				6EE162C679D78B74F8E454AC /* HomeView.swift in Sources */,
 				AE2A33198C8919279E9E61FC /* Keychain.swift in Sources */,
-				C4B9BE4219FDD9B749265405 /* MD5Crypt.swift in Sources */,
 				8E2F767C370205CD4BF09CA4 /* StreamResolver.swift in Sources */,
 				38FDB8AE78BBF622A5DB0338 /* OpenSubtitles.swift in Sources */,
 				FDEF06EAFD5327DC7FF1C0CC /* LibraryView.swift in Sources */,
