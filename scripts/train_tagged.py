@@ -102,8 +102,13 @@ CONTEXT_PROBES = [
 # --tense-filter vyřadí páry, kde čas zjevně nesedí. Jen jasné případy, ať se nevyhazují dobré věty:
 # předpřítomný čas (have done), podmiňovací způsob a „going to“ se nehodnotí.
 EN_FUTURE = re.compile(r"\b(will|won't|shall|gonna)\b|\w'll\b", re.I)
-EN_PAST = re.compile(r"\b(was|were|did|didn't|wasn't|weren't)\b|\b(I|you|he|she|we|they|it)\s+\w{3,}ed\b", re.I)
-EN_OTHER = re.compile(r"\b(have|has|had|'ve|'d|would|could|should|might|must|going to|used to|if)\b|'s been", re.I)
+EN_IRREGULAR = "arose awoke became began bent bit bled blew broke brought built burnt bought caught chose came crept dealt dug dove drew dreamt drank drove ate fell fed felt fought found fled flew forbade forgot forgave froze got gave went grew hung heard hid held kept knelt knew laid led leant leapt learnt left lent lay lit lost made meant met paid proved ran rang rose said saw sought sold sent sewed shook shone shot showed shrank sang sank sat slept slid spoke sped spent spilt spun spat split spoilt sprang stood stole stuck stung stank struck swore swept swam swung took taught tore told thought threw understood woke wore wove wept won wound wrote"
+EN_PAST = re.compile(r"\b(was|were|did|didn't|wasn't|weren't|ago|yesterday|" + "|".join(EN_IRREGULAR.split()) + r")\b|"
+                     r"\b(I|you|he|she|we|they|it)\s+\w{3,}ed\b", re.I)
+# Tvar stejný v přítomném i minulém čase (put, read…) a předpřítomný čas či podmínka: čas se nehodnotí.
+EN_AMBIGUOUS = "put cut let set hit read hurt cost quit shut spread bet burst cast fit rid split thrust upset"
+EN_OTHER = re.compile(r"\b(have|has|had|'ve|'d|would|could|should|might|must|going to|used to|if|"
+                      + "|".join(EN_AMBIGUOUS.split()) + r")\b|'s been", re.I)
 EN_PRESENT = re.compile(r"\b(I'm|you're|we're|they're|he's|she's|it's|I am|you are|is|are|am|do|does|don't|doesn't|"
                         r"I|you|we|they)\b", re.I)
 CS_PAST = re.compile(r"\b\w+(l|la|lo|li|ly)\s+(jsem|jsi|jsme|jste)\b|\b(jsem|jsi|jsme|jste)\s+(?:\w{1,3}\s+)?\w+(l|la|lo|li|ly)\b|"
