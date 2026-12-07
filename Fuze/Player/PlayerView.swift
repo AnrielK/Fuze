@@ -658,7 +658,7 @@ struct PlayerView: View {
                         .labelStyle(.iconOnly)
                         .buttonStyle(.glass)
                 }
-                TrackMenus(player: player, subtitles: subtitles, openSubtitles: openSubtitles,
+                TrackMenus(player: player, subtitles: subtitles,
                            openSubtitlesAvailable: OpenSubtitlesSettings.isConfigured && context.item.type != WebDAVFile.type,
                            onOpenSubtitles: {
                                showingOpenSubtitles = true
