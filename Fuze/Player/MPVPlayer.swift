@@ -13,7 +13,7 @@ final class MPVPlayer {
     private(set) var isLoaded = false
     private(set) var hasEnded = false
     private(set) var tracks: [Track] = []
-    private(set) var error: String?
+    var error: String?
     /// Právě hraje HDR obraz (PQ nebo HLG).
     private(set) var isHDR = false
     var subtitleError: String?

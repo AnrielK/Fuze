@@ -23,6 +23,7 @@ struct StreamsView: View {
     @State private var failed: [String] = []
     @State private var loaded = false
     @State private var playing: Playback?
+    @State private var resolveError: String?
 
     var body: some View {
         List {
@@ -63,12 +64,17 @@ struct StreamsView: View {
         .navigationTitle(context.title)
         .task { await load() }
         .fullScreenCover(item: $playing) { PlayerScreen(playback: $0) }
+        .alert("Nelze přehrát", isPresented: Binding(get: { resolveError != nil }, set: { if !$0 { resolveError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(resolveError ?? "")
+        }
     }
 
     private func open(_ source: Source) {
         // Výchozí přehrávač z Nastavení → Přehrávač.
-        if let raw = source.stream.url, let external = PlaybackPreferences.defaultPlayer.url(for: raw) {
-            openURL(external)
+        if let raw = source.stream.url, PlaybackPreferences.defaultPlayer != .fuze {
+            openExternal(raw, in: PlaybackPreferences.defaultPlayer)
         } else if source.stream.url != nil {
             playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
         } else if let url = source.stream.externalUrl.flatMap(URL.init(string:)) {
@@ -88,10 +94,24 @@ struct StreamsView: View {
                 }
             }
             ForEach(PlaybackPreferences.Player.allCases.filter { $0 != .fuze }) { player in
-                if let url = player.url(for: raw) {
-                    Button("Otevřít v \(player.name)") { openURL(url) }
+                if player.url(for: raw) != nil {
+                    Button("Otevřít v \(player.name)") { openExternal(raw, in: player) }
                 }
             }
+        }
+    }
+
+    /// Do jiné aplikace jde už odkaz vyžádaný z telefonu (Webshare je vázaný na IP adresu).
+    private func openExternal(_ raw: String, in player: PlaybackPreferences.Player) {
+        Task {
+            var link = raw
+            if let url = URL(string: raw) {
+                do { link = try await StreamResolver.resolve(url).absoluteString } catch {
+                    resolveError = error.localizedDescription
+                    return
+                }
+            }
+            if let external = player.url(for: link) { openURL(external) }
         }
     }
 

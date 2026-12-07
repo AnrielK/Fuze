@@ -16,6 +16,8 @@ struct PlayerView: View {
 
     @State private var player = MPVPlayer()
     @State private var subtitles: [SubtitleItem] = []
+    /// Skutečná adresa videa (u Webshare odkaz vyžádaný z telefonu).
+    @State private var playURL: URL?
     /// Nalezené titulky z OpenSubtitles (nabídka titulků) a zda se právě hledá.
     @State private var openSubtitles: [OpenSubtitles.Subtitle] = []
     @State private var searchingOpenSubtitles = false
@@ -164,7 +166,14 @@ struct PlayerView: View {
                let target = PlaybackPreferences.activeTarget {
                 translation = TranslationSession.Configuration(source: nil, target: Locale.Language(identifier: target))
             }
-            player.load(url: playback.url, headers: playback.headers, start: watch.position(for: context))
+            // Webshare přes Stream Cinema: odkaz se vyžádá z telefonu (je vázaný na IP adresu).
+            do {
+                playURL = try await StreamResolver.resolve(playback.url)
+            } catch {
+                player.error = error.localizedDescription
+                return
+            }
+            player.load(url: playURL ?? playback.url, headers: playback.headers, start: watch.position(for: context))
             subtitles = playback.subtitles
             // Adresa vlastního souboru se addonům neposílá.
             guard context.item.type != WebDAVFile.type else { return }
@@ -743,7 +752,7 @@ struct PlayerView: View {
         defer { searchingOpenSubtitles = false }
         if !auto {
             let languages = language == "en" ? ["en"] : [language, "en"]
-            let hash = OpenSubtitlesSettings.usesHash ? await OpenSubtitles.hash(playback.url, headers: playback.headers) : nil
+            let hash = OpenSubtitlesSettings.usesHash ? await OpenSubtitles.hash(playURL ?? playback.url, headers: playback.headers) : nil
             do {
                 openSubtitles = try await OpenSubtitles.shared.search(id: context.videoID, type: context.item.type,
                                                                       season: context.season, episode: context.episode,
@@ -761,7 +770,7 @@ struct PlayerView: View {
         if fallback, englishTrack == nil, language != "en" { languages.append("en") }
         let result = await OpenSubtitles.shared.autoPick(id: context.videoID, type: context.item.type,
                                                          season: context.season, episode: context.episode,
-                                                         video: playback.url, headers: playback.headers,
+                                                         video: playURL ?? playback.url, headers: playback.headers,
                                                          release: playback.releaseName,
                                                          duration: player.duration, languages: languages)
         guard !Task.isCancelled else { return }
@@ -779,7 +788,7 @@ struct PlayerView: View {
     }
 
     /// Název souboru a zdroje pro porovnání s názvy vydání titulků.
-    private var releaseName: String { OpenSubtitles.releaseName(playback.url) + " " + playback.releaseName }
+    private var releaseName: String { OpenSubtitles.releaseName(playURL ?? playback.url) + " " + playback.releaseName }
 
     private func loadOpenSubtitle(_ subtitle: OpenSubtitles.Subtitle) async {
         do {
@@ -950,8 +959,15 @@ private struct SubtitlePanel: View {
         }
         .scrollIndicators(.visible)
         .frame(width: 330)
-        .frame(maxHeight: 520)
+        .frame(maxHeight: maxHeight)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Panel se musí vejít pod tlačítko celý, jinak iOS ořízne první a poslední položku
+    /// (na šířku je displej nízký).
+    private var maxHeight: CGFloat {
+        let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }.first ?? 700
+        return max(min(520, screen - 150), 200)
     }
 
     private func header(_ title: String) -> some View {
