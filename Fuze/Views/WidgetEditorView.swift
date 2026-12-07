@@ -2,10 +2,13 @@ import SwiftUI
 import UIKit
 
 enum EditorRoute: Hashable {
+    /// Úprava existujícího widgetu začíná výběrem stylu, stejně jako přidání.
     case settings(String)
     case styles
     case source(WidgetStyle)
     case new(WidgetStyle, WidgetSource?)
+    case editSource(String, WidgetStyle)
+    case edit(String, WidgetStyle, WidgetSource?)
 }
 
 struct WidgetEditorView: View {
@@ -78,10 +81,18 @@ struct WidgetEditorView: View {
             }
             .navigationDestination(for: EditorRoute.self) { route in
                 switch route {
-                case .settings(let id): WidgetSettingsView(widgetID: id)
+                case .settings(let id):
+                    let widget = list.first { $0.id == id }
+                    ChooseStyleView(initial: widget?.style ?? .classic, sample: widget?.source) {
+                        path.append(.editSource(id, $0))
+                    }
                 case .styles: ChooseStyleView { path.append(.source($0)) }
-                case .source(let style): ChooseSourceView(style: style) { path.append($0) }
+                case .source(let style): ChooseSourceView { path.append(.new(style, $0)) }
                 case .new(let style, let source): NewWidgetView(style: style, fixedSource: source) { path = [] }
+                case .editSource(let id, let style):
+                    ChooseSourceView(current: list.first { $0.id == id }?.source) { path.append(.edit(id, style, $0)) }
+                case .edit(let id, let style, let source):
+                    NewWidgetView(style: style, fixedSource: source, editingID: id) { path = [] }
                 }
             }
             .confirmationDialog("Odebrat všechny widgety?", isPresented: $confirmRemoveAll, titleVisibility: .visible) {
@@ -142,12 +153,20 @@ struct RadioMark: View {
 
 private struct ChooseStyleView: View {
     @Environment(AddonStore.self) private var store
+    /// Obsah náhledů; u úpravy katalogového widgetu jeho vlastní katalog.
+    let sample: WidgetSource?
     let onContinue: (WidgetStyle) -> Void
-    @State private var selected: WidgetStyle = .classic
+    @State private var selected: WidgetStyle
+
+    init(initial: WidgetStyle = .classic, sample: WidgetSource? = nil, onContinue: @escaping (WidgetStyle) -> Void) {
+        _selected = State(initialValue: initial)
+        self.onContinue = onContinue
+        if case .catalog? = sample { self.sample = sample } else { self.sample = nil }
+    }
 
     var body: some View {
-        // Náhledy používají první katalog, aby bylo vidět, jak bude styl vypadat s opravdovými plakáty.
-        StyleGallery(selected: $selected, sample: HomeRow.all(store.addons).first?.source ?? .watchlist)
+        // Náhledy jinak používají první katalog, aby bylo vidět, jak bude styl vypadat s opravdovými plakáty.
+        StyleGallery(selected: $selected, sample: sample ?? HomeRow.all(store.addons).first?.source ?? .watchlist)
             .containerBackground(.clear, for: .navigation)
             .navigationTitle("Vyber styl")
             .navigationBarTitleDisplayMode(.inline)
@@ -220,21 +239,32 @@ private struct StyleGallery: View {
 }
 
 private struct ChooseSourceView: View {
-    let style: WidgetStyle
-    let onPick: (EditorRoute) -> Void
+    /// Zdroj upravovaného widgetu, zvýrazní se.
+    var current: WidgetSource? = nil
+    /// nil = katalogy addonů, vybere se v dalším kroku.
+    let onPick: (WidgetSource?) -> Void
+
+    private var currentKind: Int? {
+        switch current {
+        case .catalog?: 0
+        case .watchlist?: 1
+        case .continueWatching?: 2
+        case nil: nil
+        }
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("VYBER ZDROJ OBSAHU").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                option("Katalogy addonů", "Položky z katalogů nainstalovaných addonů", "square.3.layers.3d") {
-                    onPick(.new(style, nil))
+                option("Katalogy addonů", "Položky z katalogů nainstalovaných addonů", "square.3.layers.3d", on: currentKind == 0) {
+                    onPick(nil)
                 }
-                option("Můj seznam", "Uloženo v tomto zařízení", "bookmark.fill") {
-                    onPick(.new(style, .watchlist))
+                option("Můj seznam", "Uloženo v tomto zařízení", "bookmark.fill", on: currentKind == 1) {
+                    onPick(.watchlist)
                 }
-                option("Pokračovat ve sledování", "Rozkoukané filmy a díly", "play.circle.fill") {
-                    onPick(.new(style, .continueWatching))
+                option("Pokračovat ve sledování", "Rozkoukané filmy a díly", "play.circle.fill", on: currentKind == 2) {
+                    onPick(.continueWatching)
                 }
             }
             .padding()
@@ -244,7 +274,8 @@ private struct ChooseSourceView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func option(_ title: String, _ detail: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    private func option(_ title: String, _ detail: String, _ symbol: String, on: Bool = false,
+                        action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: symbol)
@@ -256,10 +287,11 @@ private struct ChooseSourceView: View {
                     Text(detail).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
+                if on { RadioMark(on: true).padding(.trailing, 8) }
             }
             .padding(12)
             .background(.white.opacity(0.07), in: .capsule)
-            .overlay(Capsule().stroke(.white.opacity(0.15)))
+            .overlay(Capsule().stroke(.white.opacity(on ? 0.5 : 0.15), lineWidth: on ? 1.5 : 1))
         }
         .buttonStyle(.plain)
     }
@@ -271,10 +303,13 @@ private struct NewWidgetView: View {
     let style: WidgetStyle
     /// Pevný zdroj (Můj seznam, rozkoukané); bez něj se vybírá katalog.
     let fixedSource: WidgetSource?
+    /// Při úpravě ID widgetu: název a katalog se předvyplní a Uložit ho přepíše.
+    var editingID: String? = nil
     let onAdded: () -> Void
 
     @State private var title = ""
     @State private var picked: WidgetSource?
+    @State private var loaded = false
 
     private var source: WidgetSource? { fixedSource ?? picked }
 
@@ -296,20 +331,33 @@ private struct NewWidgetView: View {
             .padding()
         }
         .containerBackground(.clear, for: .navigation)
-        .navigationTitle("Nový widget")
+        .navigationTitle(editingID == nil ? "Nový widget" : "Upravit widget")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Přidat") {
+                Button(editingID == nil ? "Přidat" : "Uložit") {
                     guard let source else { return }
                     let name = title.trimmingCharacters(in: .whitespaces)
-                    widgets.edit(store.addons) {
-                        $0.append(HomeWidget(style: style, source: source, title: name.isEmpty ? nil : name))
+                    widgets.edit(store.addons) { list in
+                        if let editingID, let index = list.firstIndex(where: { $0.id == editingID }) {
+                            list[index].style = style
+                            list[index].source = source
+                            list[index].title = name.isEmpty ? nil : name
+                        } else {
+                            list.append(HomeWidget(style: style, source: source, title: name.isEmpty ? nil : name))
+                        }
                     }
                     onAdded()
                 }
                 .disabled(source == nil)
             }
+        }
+        .onAppear {
+            guard !loaded, let editingID,
+                  let widget = widgets.widgets(store.addons).first(where: { $0.id == editingID }) else { return }
+            loaded = true
+            title = widget.title ?? ""
+            if case .catalog = widget.source { picked = widget.source }
         }
     }
 }
@@ -328,12 +376,12 @@ private struct CatalogPicker: View {
                 Text("Nemáš nainstalovaný žádný addon s katalogy.").foregroundStyle(.secondary)
             }
         }
-        .onAppear {
-            guard !prepared else { return }
+        // Vybraný katalog může dorazit až po zobrazení (předvyplnění při úpravě), skupina se otevře jednou.
+        .onChange(of: picked, initial: true) {
+            guard !prepared, case let .catalog(id, _, _)? = picked,
+                  let addon = store.addons.first(where: { $0.manifest.id == id }) else { return }
             prepared = true
-            if case let .catalog(id, _, _)? = picked, let addon = store.addons.first(where: { $0.manifest.id == id }) {
-                open.insert(addon.id)
-            }
+            open.insert(addon.id)
         }
     }
 
@@ -724,157 +772,5 @@ private struct WidgetTile: View {
                 if index < urls.count { RemoteImage(url: urls[index]) }
             }
             .clipped()
-    }
-}
-
-/// Úprava existujícího widgetu: změny se drží v konceptu a uloží až tlačítkem Uložit.
-private struct WidgetSettingsView: View {
-    @Environment(Ambient.self) private var ambient
-    @Environment(AddonStore.self) private var store
-    @Environment(WidgetStore.self) private var widgets
-    @Environment(\.dismiss) private var dismiss
-    let widgetID: String
-
-    @State private var title = ""
-    @State private var style: WidgetStyle = .classic
-    @State private var source: WidgetSource?
-    /// Vybírá se z katalogů addonů (zdroj může být zatím nil).
-    @State private var catalogMode = false
-    @State private var loaded = false
-    @State private var choosingStyle = false
-
-    private var widget: HomeWidget? { widgets.widgets(store.addons).first { $0.id == widgetID } }
-
-    private var isCatalog: Bool { catalogMode }
-
-    private var hasChanges: Bool {
-        guard let widget else { return false }
-        let name = title.trimmingCharacters(in: .whitespaces)
-        return name != (widget.title ?? "") || style != widget.style || source != widget.source
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Spacer()
-                    sourceMenu
-                }
-
-                HStack(spacing: 10) {
-                    HStack(spacing: 12) {
-                        Text("Aa").font(.title3).foregroundStyle(.secondary)
-                        TextField(source.map { WidgetStore.sourceName($0, addons: store.addons) } ?? "Název widgetu",
-                                  text: $title)
-                            .font(.title3)
-                        if !title.isEmpty {
-                            Button("Smazat název", systemImage: "xmark.circle.fill") { title = "" }
-                                .labelStyle(.iconOnly)
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
-                                .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 14)
-                    .background(.white.opacity(0.07), in: .capsule)
-
-                    Button {
-                        choosingStyle = true
-                    } label: {
-                        Label("Styl", systemImage: "rectangle.split.2x1")
-                            .font(.headline)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 14)
-                            .background(.white.opacity(0.07), in: .capsule)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityValue(style.name)
-                }
-
-                Text("Styl: \(style.name)").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
-
-                if isCatalog {
-                    CatalogPicker(picked: $source)
-                } else if let source {
-                    EditorCard {
-                        Label(WidgetStore.sourceName(source, addons: store.addons),
-                              systemImage: source == .watchlist ? "bookmark.fill" : "play.circle.fill")
-                            .font(.headline)
-                        Text("Zdroj změníš tlačítkem Změnit zdroj.").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .padding()
-        }
-        .containerBackground(.clear, for: .navigation)
-        .navigationTitle("Upravit widget")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Uložit") { save() }
-                    .disabled(!hasChanges || source == nil)
-            }
-        }
-        .sheet(isPresented: $choosingStyle) {
-            NavigationStack {
-                StyleGallery(selected: $style, sample: sample)
-                    .containerBackground(.clear, for: .navigation)
-                    .navigationTitle("Styl")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Hotovo") { choosingStyle = false }
-                        }
-                    }
-            }
-            .presentationBackground { GlassSheetBackground(url: ambient.url) }
-        }
-        .onAppear {
-            guard !loaded, let widget else { return }
-            loaded = true
-            title = widget.title ?? ""
-            style = widget.style
-            source = widget.source
-            if case .catalog = widget.source { catalogMode = true }
-        }
-    }
-
-    /// Náhledy stylů ukazují obsah tohoto widgetu, u rozkoukaných a seznamu první katalog.
-    private var sample: WidgetSource {
-        if case .catalog? = source, let source { return source }
-        return HomeRow.all(store.addons).first?.source ?? source ?? .watchlist
-    }
-
-    private var sourceMenu: some View {
-        Menu {
-            Button("Katalogy addonů", systemImage: "square.3.layers.3d") {
-                guard !catalogMode else { return }
-                catalogMode = true
-                // Vrátí původní katalog, pokud ho widget měl, jinak čeká na výběr.
-                if case .catalog? = widget?.source { source = widget?.source } else { source = nil }
-            }
-            Button("Můj seznam", systemImage: "bookmark.fill") { catalogMode = false; source = .watchlist }
-            Button("Pokračovat ve sledování", systemImage: "play.circle.fill") { catalogMode = false; source = .continueWatching }
-        } label: {
-            Label("Změnit zdroj", systemImage: "arrow.up.arrow.down")
-                .font(.headline)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
-                .background(.white.opacity(0.07), in: .capsule)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func save() {
-        guard let source else { return }
-        let name = title.trimmingCharacters(in: .whitespaces)
-        widgets.edit(store.addons) { list in
-            guard let index = list.firstIndex(where: { $0.id == widgetID }) else { return }
-            list[index].title = name.isEmpty ? nil : name
-            list[index].style = style
-            list[index].source = source
-        }
-        dismiss()
     }
 }
