@@ -426,6 +426,7 @@ actor OpenSubtitles {
     }
 
     private struct Empty: Encodable {}
+    private struct ErrorMessage: Decodable { let message: String?; let errors: [String]? }
 
     private func request<T: Decodable>(_ path: String, method: String = "GET", query: [(String, String)] = [],
                                        authorized: Bool = true) async throws -> T {
@@ -461,8 +462,7 @@ actor OpenSubtitles {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard (200..<300).contains(status) else {
-            struct Message: Decodable { let message: String?; let errors: [String]? }
-            let message = (try? decoder.decode(Message.self, from: data)).flatMap { $0.message ?? $0.errors?.first }
+            let message = (try? decoder.decode(ErrorMessage.self, from: data)).flatMap { $0.message ?? $0.errors?.first }
             if status == 406 { throw Failure.quota(message) }
             if status == 401, authorized, token != nil {
                 // Prošlé přihlášení: jednou znovu.
