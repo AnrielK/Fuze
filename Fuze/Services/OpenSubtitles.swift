@@ -214,9 +214,28 @@ actor OpenSubtitles {
         return result
     }
 
+    /// Hledá každý jazyk zvlášť: společný dotaz vrací jen první stránku seřazenou napříč jazyky,
+    /// takže by v ní české titulky zapadly mezi anglickými.
     func search(id: String, type: String, season: Int?, episode: Int?, languages: [String],
                 hash: String?) async throws -> [Subtitle] {
-        var query: [(String, String)] = [("languages", languages.joined(separator: ","))]
+        var result: [Subtitle] = []
+        var firstError: Error?
+        for language in languages {
+            do {
+                result += try await search(id: id, type: type, season: season, episode: episode,
+                                           language: language, hash: hash)
+            } catch {
+                firstError = firstError ?? error
+            }
+        }
+        if result.isEmpty, let firstError { throw firstError }
+        return result
+    }
+
+    private func search(id: String, type: String, season: Int?, episode: Int?, language: String,
+                        hash: String?) async throws -> [Subtitle] {
+        var query: [(String, String)] = [("languages", language), ("order_by", "download_count"),
+                                         ("order_direction", "desc")]
         let ids = Self.parse(id: id, season: season, episode: episode)
         let isEpisode = type == "series" || ids.season != nil
         if let imdb = ids.imdb {
@@ -236,7 +255,9 @@ actor OpenSubtitles {
         return (reply.data ?? []).compactMap(\.value).flatMap { item -> [Subtitle] in
             let a = item.attributes
             return (a.files ?? []).map { file in
-                Subtitle(fileID: file.fileId, language: a.language ?? "", release: a.release ?? file.fileName ?? "",
+                // Server někdy vrací jazyk jinak zapsaný (pt-PT…); řadí se podle dotazu.
+                Subtitle(fileID: file.fileId, language: a.language.map { $0.lowercased().hasPrefix(language) ? language : $0 } ?? language,
+                         release: a.release ?? file.fileName ?? "",
                          hashMatch: a.moviehashMatch ?? false, downloads: a.downloadCount ?? 0,
                          machineTranslated: (a.machineTranslated ?? false) || (a.aiTranslated ?? false),
                          hearingImpaired: a.hearingImpaired ?? false, trusted: a.fromTrusted ?? false)
