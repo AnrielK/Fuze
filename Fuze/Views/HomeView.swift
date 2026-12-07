@@ -68,18 +68,9 @@ struct HomeView: View {
                 WidgetEditorView()
                     .presentationBackground { GlassSheetBackground(url: ambient.url) }
             }
-            .sheet(isPresented: $managingProfiles) {
-                NavigationStack {
-                    ProfilesView()
-                        .scrollContentBackground(.hidden)
-                        .containerBackground(.clear, for: .navigation)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Zavřít", systemImage: "xmark") { managingProfiles = false }
-                            }
-                        }
-                }
-                .presentationBackground { GlassSheetBackground(url: ambient.url) }
+            .fullScreenCover(isPresented: $managingProfiles) {
+                ProfileGallery { managingProfiles = false }
+                    .presentationBackground(.clear)
             }
             .fuzeDestinations()
         }

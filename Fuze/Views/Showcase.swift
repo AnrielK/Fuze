@@ -12,6 +12,16 @@ struct Showcase {
     var rating: Double?
     var votes: Int?
     var facts: [String]
+    /// Údaje se teprve načítají: místo textu se ukážou zástupné obdélníčky a hlavní banner
+    /// ještě nezobrazí obrázek, aby se po načtení nevyměnil za jiný.
+    var pending = false
+
+    /// Zástupce, dokud ArtCache nevrátí opravdové údaje.
+    static func placeholder(_ preview: MetaPreview) -> Showcase {
+        var result = Showcase(preview: preview)
+        result.pending = true
+        return result
+    }
 
     init(preview: MetaPreview) {
         self.preview = preview
@@ -99,7 +109,7 @@ struct ArtHeader<Extra: View>: View {
             ZStack {
                 Color.clear
                     .overlay {
-                        CachedImage(url: art.image) { $0.resizable().scaledToFill() } placeholder: {
+                        CachedImage(url: art.pending ? nil : art.image) { $0.resizable().scaledToFill() } placeholder: {
                             Color.clear
                         }
                     }
@@ -124,15 +134,24 @@ struct ArtHeader<Extra: View>: View {
                     .frame(height: height * 3)
             }
             VStack(spacing: 10) {
-                if let logo = art.logo {
+                if art.pending {
+                    SkeletonLine(width: compact ? 200 : 240, height: compact ? 34 : 40)
+                    SkeletonLine(width: 190, height: 12)
+                    if showOverview {
+                        VStack(spacing: 6) {
+                            SkeletonLine(width: 320, height: 11)
+                            SkeletonLine(width: 250, height: 11)
+                        }
+                    }
+                } else if let logo = art.logo {
                     CachedImage(url: logo) { $0.resizable().scaledToFit() } placeholder: { title }
                         .frame(maxWidth: compact ? 320 : 340, maxHeight: compact ? 120 : 140)
                         .accessibilityLabel(art.title)
                 } else {
                     title
                 }
-                FactsLine(rating: art.rating, votes: art.votes, facts: art.facts)
-                if showOverview, let overview = art.overview {
+                if !art.pending { FactsLine(rating: art.rating, votes: art.votes, facts: art.facts) }
+                if showOverview, !art.pending, let overview = art.overview {
                     Text(overview)
                         .font(.footnote)
                         .multilineTextAlignment(.center)
@@ -169,6 +188,43 @@ extension ArtHeader where Extra == EmptyView {
     init(art: Showcase, height: CGFloat, showOverview: Bool = true) {
         self.init(art: art, height: height, showOverview: showOverview, compact: false, stretchy: false,
                   compactMotion: false) { EmptyView() }
+    }
+}
+
+/// Šedý zaoblený obdélníček na místě textu, který se ještě načítá.
+struct SkeletonLine: View {
+    /// nil = přes celou šířku.
+    var width: CGFloat? = nil
+    var height: CGFloat = 12
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: min(height / 2, 6), style: .continuous)
+            .fill(.white.opacity(0.12))
+            .frame(width: width, height: height)
+            .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Název karty: vlastní popisek, jinak název z údajů, a během načítání obdélníček.
+struct ArtTitle: View {
+    let label: String?
+    let art: Showcase
+    var font: Font = .footnote.weight(.medium)
+    var lines = 1
+    var skeletonWidth: CGFloat = 140
+    var skeletonHeight: CGFloat = 11
+
+    var body: some View {
+        if let label {
+            Text(label).font(font).lineLimit(lines)
+        } else if art.pending {
+            // Výška jako řádek textu, aby se karta po načtení neposunula.
+            Text(" ").font(font).hidden()
+                .overlay(alignment: .leading) { SkeletonLine(width: skeletonWidth, height: skeletonHeight) }
+        } else {
+            Text(art.title).font(font).lineLimit(lines)
+        }
     }
 }
 

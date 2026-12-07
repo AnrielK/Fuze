@@ -336,10 +336,14 @@ struct PersonView: View {
                 Image(systemName: "chevron.down").font(.caption.weight(.bold))
             }
             .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(.white.opacity(0.1), in: .capsule)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
         }
+        // Skleněná kapsle s okrajem jako ostatní tlačítka; bez vlastního pozadí, které přetékalo.
+        .menuStyle(.button)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
     }
 
     private func creditRow(_ credit: TMDBClient.Credit) -> some View {
