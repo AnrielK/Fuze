@@ -66,13 +66,13 @@ struct DetailView: View {
         return (meta.trailerStreams ?? []).compactMap(\.value).map { TMDBVideo(key: $0.ytId, name: $0.title ?? "Trailer") }
     }
 
-    private var videos: [TMDBVideo] {
+    private var allVideos: [TMDBVideo] {
         merge(usesTMDB ? info?.trailers ?? [] : [], sccVideos, key: \.key)
     }
 
     private var videoTypes: [String] {
         var seen = Set<String>()
-        return videos.map(\.type).filter { seen.insert($0).inserted }
+        return allVideos.map(\.type).filter { seen.insert($0).inserted }
             .sorted { (TMDBVideo.typeOrder.firstIndex(of: $0) ?? 99) < (TMDBVideo.typeOrder.firstIndex(of: $1) ?? 99) }
     }
 
@@ -87,7 +87,7 @@ struct DetailView: View {
     }
 
     private var shownVideos: [TMDBVideo] {
-        currentVideoType == "all" ? videos : videos.filter { $0.type == currentVideoType }
+        currentVideoType == "all" ? allVideos : allVideos.filter { $0.type == currentVideoType }
     }
 
     // MARK: Lidé
@@ -224,7 +224,7 @@ struct DetailView: View {
                         .padding(.horizontal)
                 }
                 if isSeries { episodesSection }
-                if !videos.isEmpty {
+                if !allVideos.isEmpty {
                     PickerSection(options: videoOptions,
                                   selection: Binding(get: { currentVideoType }, set: { videoType = $0 })) {
                         trailerRow(shownVideos)
