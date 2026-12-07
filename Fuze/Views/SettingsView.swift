@@ -205,11 +205,8 @@ struct MetadataSettingsView: View {
         .navigationTitle("Metadata")
     }
 
-    /// Název doplňku, který metadata dodává (např. Stream Cinema – data z vlastního API).
-    private func addonName(_ type: String) -> String {
-        store.addons.first { $0.manifest.resources.contains { $0.name == "meta" } && ($0.manifest.types.isEmpty || $0.manifest.types.contains(type)) }?
-            .manifest.name ?? "Doplněk"
-    }
+    /// Metadata z doplňku Stream Cinema (vlastní API, MongoDB).
+    private func addonName(_ type: String) -> String { "SCC" }
 
     private func sourceSection(_ title: String, type: String, primary: Binding<String>, fallback: Binding<Bool>) -> some View {
         Section {
@@ -227,7 +224,7 @@ struct MetadataSettingsView: View {
         } header: {
             Text(title)
         } footer: {
-            Text("Hlavní zdroj určuje název, popis, obrázky a hodnocení. Druhý zdroj doplní, co hlavní nemá; když hlavní k titulu nic nemá, použije se vždy. \(addonName(type)) = metadata z doplňku (tvoje API). Obsazení, trailery a podobné tituly jsou vždy z TMDB.")
+            Text("Hlavní zdroj určuje název, popis, obrázky a hodnocení. Druhý zdroj doplní, co hlavní nemá; s vypnutým doplňováním se bere jen hlavní zdroj. SCC = metadata z doplňku Stream Cinema (tvoje API). Obsazení, trailery a podobné tituly jsou vždy z TMDB.")
         }
     }
 

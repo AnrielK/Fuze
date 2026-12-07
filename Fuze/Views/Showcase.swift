@@ -67,18 +67,18 @@ struct Showcase {
         return compose(preview, meta: meta, info: info)
     }
 
-    /// Složí údaje podle Nastavení → Metadata: hlavní zdroj přepisuje, druhý (když je zapnutý)
-    /// doplní, co hlavní nemá. Když hlavní zdroj nic nevrátí, použije se druhý vždy.
+    /// Složí údaje podle Nastavení → Metadata: hlavní zdroj přepisuje, druhý doplní, co hlavní nemá.
+    /// S vypnutým doplňováním jen hlavní zdroj (když k titulu nic nemá, zůstanou údaje z katalogu).
     static func compose(_ preview: MetaPreview, meta: MetaDetail?, info: TMDBInfo?) -> Showcase {
         var result = Showcase(preview: preview)
         let primary = MetadataPreferences.primary(for: preview.type)
         let fallback = MetadataPreferences.fallback(for: preview.type)
         switch primary {
         case .tmdb:
-            if let meta, fallback || info == nil { result.apply(meta) }
+            if let meta, fallback { result.apply(meta) }
             if let info { result.apply(info) }
         case .addon:
-            if let info, fallback || meta == nil { result.apply(info) }
+            if let info, fallback { result.apply(info) }
             if let meta { result.apply(meta) }
         }
         return result
@@ -156,7 +156,7 @@ struct ArtHeader<Extra: View>: View {
                         }
                     }
                 } else if let logo = art.logo {
-                    CachedImage(url: logo) { $0.resizable().scaledToFit() } placeholder: { title }
+                    LogoImage(url: logo, compact: compact) { title }
                         .frame(maxWidth: compact ? 320 : 340, maxHeight: compact ? 120 : 140)
                         .accessibilityLabel(art.title)
                 } else {
@@ -200,6 +200,38 @@ extension ArtHeader where Extra == EmptyView {
     init(art: Showcase, height: CGFloat, showOverview: Bool = true) {
         self.init(art: art, height: height, showOverview: showOverview, compact: false, stretchy: false,
                   compactMotion: false) { EmptyView() }
+    }
+}
+
+/// Logo titulu: během načítání obdélníček (ne textový název, ať se neprostřídají tři podoby),
+/// název jen když se logo nepodaří načíst.
+private struct LogoImage<Fallback: View>: View {
+    let url: URL
+    let compact: Bool
+    @ViewBuilder let fallback: () -> Fallback
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let image = image ?? ImageCache.shared.cached(url) {
+                Image(uiImage: image).resizable().scaledToFit()
+                    .transition(.opacity)
+            } else if failed {
+                fallback()
+            } else {
+                SkeletonLine(width: compact ? 200 : 240, height: compact ? 34 : 40)
+            }
+        }
+        .task(id: url) {
+            guard ImageCache.shared.cached(url) == nil else { return }
+            let result = await ImageCache.shared.image(for: url)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) {
+                image = result
+                failed = result == nil
+            }
+        }
     }
 }
 
