@@ -2,13 +2,10 @@ import SwiftUI
 import UIKit
 
 enum EditorRoute: Hashable {
-    /// Úprava existujícího widgetu začíná výběrem stylu, stejně jako přidání.
     case settings(String)
     case styles
     case source(WidgetStyle)
     case new(WidgetStyle, WidgetSource?)
-    case editSource(String, WidgetStyle)
-    case edit(String, WidgetStyle, WidgetSource?)
 }
 
 struct WidgetEditorView: View {
@@ -81,18 +78,10 @@ struct WidgetEditorView: View {
             }
             .navigationDestination(for: EditorRoute.self) { route in
                 switch route {
-                case .settings(let id):
-                    let widget = list.first { $0.id == id }
-                    ChooseStyleView(initial: widget?.style ?? .classic, sample: widget?.source) {
-                        path.append(.editSource(id, $0))
-                    }
+                case .settings(let id): WidgetSettingsView(widgetID: id)
                 case .styles: ChooseStyleView { path.append(.source($0)) }
                 case .source(let style): ChooseSourceView { path.append(.new(style, $0)) }
                 case .new(let style, let source): NewWidgetView(style: style, fixedSource: source) { path = [] }
-                case .editSource(let id, let style):
-                    ChooseSourceView(current: list.first { $0.id == id }?.source) { path.append(.edit(id, style, $0)) }
-                case .edit(let id, let style, let source):
-                    NewWidgetView(style: style, fixedSource: source, editingID: id) { path = [] }
                 }
             }
             .confirmationDialog("Odebrat všechny widgety?", isPresented: $confirmRemoveAll, titleVisibility: .visible) {
@@ -772,5 +761,154 @@ private struct WidgetTile: View {
                 if index < urls.count { RemoteImage(url: urls[index]) }
             }
             .clipped()
+    }
+}
+
+/// Úprava existujícího widgetu: změny se drží v konceptu a uloží až tlačítkem Uložit.
+private struct WidgetSettingsView: View {
+    @Environment(AddonStore.self) private var store
+    @Environment(WidgetStore.self) private var widgets
+    @Environment(\.dismiss) private var dismiss
+    let widgetID: String
+
+    @State private var title = ""
+    @State private var style: WidgetStyle = .classic
+    @State private var source: WidgetSource?
+    /// Vybírá se z katalogů addonů (zdroj může být zatím nil).
+    @State private var catalogMode = false
+    @State private var loaded = false
+    @State private var choosingStyle = false
+
+    private var widget: HomeWidget? { widgets.widgets(store.addons).first { $0.id == widgetID } }
+
+    private var isCatalog: Bool { catalogMode }
+
+    private var hasChanges: Bool {
+        guard let widget else { return false }
+        let name = title.trimmingCharacters(in: .whitespaces)
+        return name != (widget.title ?? "") || style != widget.style || source != widget.source
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Spacer()
+                    sourceMenu
+                }
+
+                HStack(spacing: 10) {
+                    HStack(spacing: 12) {
+                        Text("Aa").font(.title3).foregroundStyle(.secondary)
+                        TextField(source.map { WidgetStore.sourceName($0, addons: store.addons) } ?? "Název widgetu",
+                                  text: $title)
+                            .font(.title3)
+                        if !title.isEmpty {
+                            Button("Smazat název", systemImage: "xmark.circle.fill") { title = "" }
+                                .labelStyle(.iconOnly)
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .background(.white.opacity(0.07), in: .capsule)
+
+                    Button {
+                        choosingStyle = true
+                    } label: {
+                        Label("Styl", systemImage: "rectangle.split.2x1")
+                            .font(.headline)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 14)
+                            .background(.white.opacity(0.07), in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(style.name)
+                }
+
+                Text("Styl: \(style.name)").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
+
+                if isCatalog {
+                    CatalogPicker(picked: $source)
+                } else if let source {
+                    EditorCard {
+                        Label(WidgetStore.sourceName(source, addons: store.addons),
+                              systemImage: source == .watchlist ? "bookmark.fill" : "play.circle.fill")
+                            .font(.headline)
+                        Text("Zdroj změníš tlačítkem Změnit zdroj.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding()
+        }
+        .containerBackground(.clear, for: .navigation)
+        .navigationTitle("Upravit widget")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Uložit") { save() }
+                    .disabled(!hasChanges || source == nil)
+            }
+        }
+        // Stejná stránka se styly jako při přidávání widgetu, výběr se propisuje do konceptu.
+        .navigationDestination(isPresented: $choosingStyle) {
+            StyleGallery(selected: $style, sample: sample)
+                .containerBackground(.clear, for: .navigation)
+                .navigationTitle("Vyber styl")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Hotovo") { choosingStyle = false }
+                    }
+                }
+        }
+        .onAppear {
+            guard !loaded, let widget else { return }
+            loaded = true
+            title = widget.title ?? ""
+            style = widget.style
+            source = widget.source
+            if case .catalog = widget.source { catalogMode = true }
+        }
+    }
+
+    /// Náhledy stylů ukazují obsah tohoto widgetu, u rozkoukaných a seznamu první katalog.
+    private var sample: WidgetSource {
+        if case .catalog? = source, let source { return source }
+        return HomeRow.all(store.addons).first?.source ?? source ?? .watchlist
+    }
+
+    private var sourceMenu: some View {
+        Menu {
+            Button("Katalogy addonů", systemImage: "square.3.layers.3d") {
+                guard !catalogMode else { return }
+                catalogMode = true
+                // Vrátí původní katalog, pokud ho widget měl, jinak čeká na výběr.
+                if case .catalog? = widget?.source { source = widget?.source } else { source = nil }
+            }
+            Button("Můj seznam", systemImage: "bookmark.fill") { catalogMode = false; source = .watchlist }
+            Button("Pokračovat ve sledování", systemImage: "play.circle.fill") { catalogMode = false; source = .continueWatching }
+        } label: {
+            Label("Změnit zdroj", systemImage: "arrow.up.arrow.down")
+                .font(.headline)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .background(.white.opacity(0.07), in: .capsule)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func save() {
+        guard let source else { return }
+        let name = title.trimmingCharacters(in: .whitespaces)
+        widgets.edit(store.addons) { list in
+            guard let index = list.firstIndex(where: { $0.id == widgetID }) else { return }
+            list[index].title = name.isEmpty ? nil : name
+            list[index].style = style
+            list[index].source = source
+        }
+        dismiss()
     }
 }
