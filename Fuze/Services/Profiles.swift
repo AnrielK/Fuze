@@ -168,7 +168,10 @@ struct ProfileGallery: View {
     @State private var renaming: Profile?
     @State private var renameText = ""
 
-    private let columns = [GridItem(.adaptive(minimum: 104, maximum: 130), spacing: 20)]
+    /// Pevná velikost dlaždic, nejvýš tři vedle sebe, na střed.
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.fixed(92), spacing: 22), count: min(profiles.profiles.count + 1, 3))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -180,7 +183,7 @@ struct ProfileGallery: View {
 
             Spacer(minLength: 24)
 
-            LazyVGrid(columns: columns, spacing: 28) {
+            LazyVGrid(columns: columns, spacing: 24) {
                 ForEach(Array(profiles.profiles.enumerated()), id: \.element.id) { index, profile in
                     Button {
                         withAnimation { profiles.select(profile.id) }
@@ -257,20 +260,21 @@ struct ProfileGallery: View {
 
     private func tile(symbol: String, title: String, subtitle: String?, current: Bool, dim: Bool = false) -> some View {
         VStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(.white.opacity(current ? 0.16 : 0.1))
-                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .stroke(.white.opacity(current ? 0.35 : 0.08), lineWidth: current ? 1.5 : 1))
-                .aspectRatio(1, contentMode: .fit)
+                .frame(width: 84, height: 84)
                 .overlay {
                     Image(systemName: symbol)
-                        .font(.system(size: dim ? 36 : 46, weight: dim ? .light : .regular))
+                        .font(.system(size: dim ? 26 : 34, weight: dim ? .light : .regular))
                         .foregroundStyle(.secondary)
                 }
-            VStack(spacing: 2) {
-                Text(title).font(.headline).foregroundStyle(dim ? .secondary : .primary).lineLimit(1)
+            VStack(spacing: 1) {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(dim ? .secondary : .primary)
+                    .lineLimit(1).minimumScaleFactor(0.8)
                 // Stejná výška pod všemi dlaždicemi, aby jména byla v jedné řadě.
-                Text(subtitle ?? " ").font(.subheadline).foregroundStyle(.secondary)
+                Text(subtitle ?? " ").font(.caption).foregroundStyle(.secondary)
             }
         }
         .contentShape(.rect)

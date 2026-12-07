@@ -69,7 +69,7 @@ struct AddonsView: View {
             .foregroundStyle(.primary)
         }
         .navigationTitle("Doplňky")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .refreshable { await store.reload() }
         .navigationDestination(item: $editing) { AddonConfigView(base: $0) }
         .sheet(isPresented: $exporting) {

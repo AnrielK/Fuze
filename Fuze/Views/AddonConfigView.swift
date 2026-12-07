@@ -7,6 +7,7 @@ import WebKit
 /// - ruční úprava adresy manifestu.
 struct AddonConfigView: View {
     @Environment(AddonStore.self) private var store
+    @Environment(Ambient.self) private var ambient
     @Environment(\.dismiss) private var dismiss
     let base: String
 
@@ -53,17 +54,19 @@ struct AddonConfigView: View {
             }
 
             Section {
-                Group {
-                    if revealAddress {
-                        TextField("https://…/manifest.json", text: $address, axis: .vertical)
-                    } else {
-                        SecureField("https://…/manifest.json", text: $address)
-                    }
+                if revealAddress {
+                    TextField("https://…/manifest.json", text: $address, axis: .vertical)
+                        .font(.footnote.monospaced())
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } else {
+                    // Skrytá: jen server, zbytek (může obsahovat token) zakrytý.
+                    Text("https://\(URL(string: address)?.host() ?? "…")/••••••/manifest.json")
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                .font(.footnote.monospaced())
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
                 Toggle("Zobrazit adresu", isOn: $revealAddress)
                 HStack {
                     Button("Vložit ze schránky", systemImage: "doc.on.clipboard") {
@@ -86,7 +89,7 @@ struct AddonConfigView: View {
             }
         }
         .navigationTitle(addon?.manifest.name ?? "Doplněk")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .onAppear {
             guard !loaded else { return }
             loaded = true
@@ -101,6 +104,7 @@ struct AddonConfigView: View {
                 showingPage = false
                 Task { await apply(url.absoluteString) }
             }
+            .presentationBackground { GlassSheetBackground(url: ambient.url) }
         }
     }
 
@@ -259,6 +263,7 @@ struct AddonConfigPage: View {
                 }
             }
             .overlay { if loading { ProgressView() } }
+            .containerBackground(.clear, for: .navigation)
             .navigationTitle("Nastavení doplňku")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -296,6 +301,10 @@ private struct ConfigWebView: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         // Nastavení se nemá míchat s jinými weby ani zůstávat v Safari.
         config.websiteDataStore = .nonPersistent()
+        // Vzhled stránky addonu sladěný s aplikací (iOS formulář, průsvitné pozadí).
+        config.userContentController.addUserScript(WKUserScript(source: Self.styleScript,
+                                                                injectionTime: .atDocumentEnd,
+                                                                forMainFrameOnly: true))
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
@@ -306,6 +315,50 @@ private struct ConfigWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {}
+
+    /// Styl ve vzhledu iOS: skupiny polí jako karty, nadpisy sekcí nad nimi, zaoblená pole
+    /// a bílé tlačítko jako v aplikaci. Platí pro běžné formuláře na stránkách addonů.
+    private static let css = """
+    :root { color-scheme: dark; }
+    html, body { background: transparent !important; color: #fff !important;
+      font-family: -apple-system, system-ui, sans-serif !important; -webkit-text-size-adjust: 100%; }
+    body { margin: 0 !important; padding: 4px 16px 40px !important; max-width: none !important; }
+    body > *, main, .container, .wrap, .card, form { background: transparent !important; box-shadow: none !important;
+      border: none !important; max-width: none !important; }
+    h1 { font-size: 28px !important; font-weight: 700 !important; margin: 8px 4px 6px !important; letter-spacing: .2px; }
+    h2, h3 { font-size: 20px !important; font-weight: 600 !important; margin: 18px 4px 6px !important; }
+    p, small, .hint, .note, .muted { color: rgba(235,235,245,.6) !important; font-size: 15px !important;
+      line-height: 1.35 !important; margin: 4px 4px 10px !important; }
+    fieldset { position: relative; border: none !important; border-radius: 22px !important;
+      background: rgba(118,118,128,.18) !important; padding: 4px 16px 14px !important; margin: 40px 0 8px !important;
+      min-width: 0; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08) !important; }
+    legend { position: absolute; top: -28px; left: 16px; right: 16px; padding: 0 !important;
+      font-size: 13px !important; font-weight: 400 !important; text-transform: uppercase; letter-spacing: .3px;
+      color: rgba(235,235,245,.6) !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    label { display: block; font-size: 13px !important; font-weight: 500 !important;
+      color: rgba(235,235,245,.6) !important; margin: 12px 2px 6px !important; }
+    input:not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]), select, textarea {
+      width: 100% !important; box-sizing: border-box !important; -webkit-appearance: none; appearance: none;
+      background: rgba(118,118,128,.24) !important; color: #fff !important; border: none !important;
+      border-radius: 12px !important; font: 17px -apple-system, system-ui !important; padding: 12px 14px !important;
+      outline: none !important; box-shadow: none !important; }
+    input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 2px rgba(255,255,255,.35) !important; }
+    input::placeholder { color: rgba(235,235,245,.3); }
+    input[type=checkbox], input[type=radio] { accent-color: #34c759; width: 22px; height: 22px; vertical-align: middle; }
+    button, input[type=submit], input[type=button], .btn, a.button {
+      display: block; width: 100% !important; box-sizing: border-box; -webkit-appearance: none; appearance: none;
+      border: none !important; border-radius: 999px !important; background: rgba(255,255,255,.92) !important;
+      color: #000 !important; font: 600 17px -apple-system, system-ui !important; padding: 15px 18px !important;
+      margin: 22px 0 8px !important; text-align: center; text-decoration: none !important; }
+    button:active, input[type=submit]:active { opacity: .7; }
+    a { color: #7cb7ff; }
+    hr { border: none; height: 1px; background: rgba(255,255,255,.12); }
+    """
+
+    private static var styleScript: String {
+        let escaped = css.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "`", with: "\\`")
+        return "(function(){var s=document.createElement('style');s.textContent=`\(escaped)`;document.head.appendChild(s);})();"
+    }
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
