@@ -80,7 +80,7 @@ struct ItemLink<Label: View>: View {
     var body: some View {
         if let context = item.context, context.item.type != WebDAVFile.type {
             // Zdroje jako skleněné okno ve stylu vyhledávání (stejně jako z detailu).
-            Button { streams = context } label: label
+            Button(action: { streams = context }, label: label)
                 .buttonStyle(.plain)
                 .sheet(item: $streams) { context in
                     NavigationStack { StreamsView(context: context, modal: true) }
