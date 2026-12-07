@@ -21,6 +21,8 @@ enum StreamResolver {
         let ident: String
         let wst: String
         let deviceUuid: String
+        /// Platí přihlášení z nastavení doplňku? (Starší server pole neposílá.)
+        let tokenAlive: Bool?
     }
 
     /// Adresa k přehrání. Jiné adresy než scc-api `/play/` vrací beze změny;
@@ -52,6 +54,10 @@ enum StreamResolver {
                 let fresh = try await WebshareAccount.token(forceLogin: true)
                 return try await webshareLink(ident: info.ident, token: fresh, device: info.deviceUuid)
             }
+        }
+        if info.tokenAlive == false {
+            throw Failure.webshare("přihlášení v nastavení doplňku propadlo. Přihlas se znovu v Nastavení → Doplňky → "
+                                   + "Nastavení doplňku, nebo přidej svůj účet v Nastavení → Účty → Webshare (Fuze se pak přihlašuje sama).")
         }
         do {
             return try await webshareLink(ident: info.ident, token: info.wst, device: info.deviceUuid)
