@@ -6,6 +6,7 @@ struct HomeView: View {
     @Environment(WidgetStore.self) private var widgets
     @Environment(Ambient.self) private var ambient
     @State private var editing = false
+    @State private var managingProfiles = false
 
     var body: some View {
         let list = widgets.widgets(store.addons)
@@ -33,15 +34,20 @@ struct HomeView: View {
             // Pevně vpravo nahoře, neposouvá se s obsahem.
             .overlay(alignment: .topTrailing) {
                 Menu {
-                    Button("Upravit domovskou obrazovku", systemImage: "square.grid.2x2") { editing = true }
-                    if profiles.profiles.count > 1 {
-                        Section("Profily") {
-                            ForEach(profiles.profiles) { profile in
-                                Button(profile.name, systemImage: profile.id == profiles.currentID ? "checkmark" : "person") {
-                                    profiles.select(profile.id)
-                                }
+                    // Nahoře profily (aktuální první), pod oddělovačem správa profilů a úprava domovské obrazovky.
+                    Section("Ty") {
+                        ForEach(orderedProfiles) { profile in
+                            Button {
+                                profiles.select(profile.id)
+                            } label: {
+                                Label(profile.name, systemImage: profile.id == profiles.currentID
+                                      ? "person.crop.circle.fill" : "person.crop.circle")
                             }
                         }
+                    }
+                    Section {
+                        Button("Spravovat profily", systemImage: "person.2") { managingProfiles = true }
+                        Button("Upravit domovskou obrazovku", systemImage: "square.grid.2x2") { editing = true }
                     }
                 } label: {
                     Image(systemName: "person.crop.circle")
@@ -62,8 +68,25 @@ struct HomeView: View {
                 WidgetEditorView()
                     .presentationBackground { GlassSheetBackground(url: ambient.url) }
             }
+            .sheet(isPresented: $managingProfiles) {
+                NavigationStack {
+                    ProfilesView()
+                        .scrollContentBackground(.hidden)
+                        .containerBackground(.clear, for: .navigation)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Zavřít", systemImage: "xmark") { managingProfiles = false }
+                            }
+                        }
+                }
+                .presentationBackground { GlassSheetBackground(url: ambient.url) }
+            }
             .fuzeDestinations()
         }
+    }
+
+    private var orderedProfiles: [Profile] {
+        profiles.profiles.filter { $0.id == profiles.currentID } + profiles.profiles.filter { $0.id != profiles.currentID }
     }
 }
 
