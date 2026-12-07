@@ -283,7 +283,33 @@ actor OpenSubtitles {
         }
         try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
         try data.write(to: file, options: .atomic)
+        // Seznam stažených k videu: při dalším přehrání se nabídnou mezi stopami bez stahování.
+        var index = loadDownloads()
+        var list = index[Self.digest(id)] ?? []
+        if !list.contains(where: { $0.fileID == subtitle.fileID }) {
+            list.append(SavedSubtitle(fileID: subtitle.fileID, language: subtitle.language, release: subtitle.release,
+                                      hashMatch: subtitle.hashMatch))
+        }
+        index[Self.digest(id)] = list
+        try? JSONEncoder().encode(index).write(to: Self.downloadsFile, options: .atomic)
         return file
+    }
+
+    /// Už stažené titulky k videu, které sedí na jeho délku (nic se nestahuje).
+    func downloaded(for id: String, duration: Double) -> [Pick] {
+        (loadDownloads()[Self.digest(id)] ?? []).compactMap { saved in
+            let file = Self.directory.appending(path: "\(Self.digest(id))-\(saved.fileID).srt")
+            guard FileManager.default.fileExists(atPath: file.path), Self.fits(file, duration: duration) else { return nil }
+            return Pick(subtitle: Subtitle(fileID: saved.fileID, language: saved.language, release: saved.release,
+                                           hashMatch: saved.hashMatch, downloads: 0, machineTranslated: false,
+                                           hearingImpaired: false, trusted: false), file: file)
+        }
+    }
+
+    private static var downloadsFile: URL { directory.appending(path: "downloads.json") }
+
+    private func loadDownloads() -> [String: [SavedSubtitle]] {
+        (try? Data(contentsOf: Self.downloadsFile)).flatMap { try? JSONDecoder().decode([String: [SavedSubtitle]].self, from: $0) } ?? [:]
     }
 
     // MARK: Výběr

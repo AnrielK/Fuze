@@ -128,3 +128,64 @@ struct OpenSubtitlesSettingsView: View {
         }
     }
 }
+
+/// Vlastní Webshare účet: Fuze si odkaz na video vyžádá z telefonu (odkaz je vázaný na IP adresu).
+struct WebshareSettingsView: View {
+    @State private var username = WebshareAccount.username ?? ""
+    @State private var password = ""
+    @State private var connected = WebshareAccount.isConfigured
+    @State private var vipUntil: String?
+    @State private var loading = false
+    @State private var message: String?
+
+    var body: some View {
+        Form {
+            Section {
+                if connected {
+                    LabeledContent("Účet", value: WebshareAccount.username ?? "")
+                    LabeledContent("VIP do", value: vipUntil ?? (loading ? "…" : "—"))
+                    Button("Odhlásit", role: .destructive) {
+                        WebshareAccount.logout()
+                        connected = false
+                        vipUntil = nil
+                    }
+                } else {
+                    TextField("Jméno nebo e-mail", text: $username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .textContentType(.username)
+                    SecureField("Heslo", text: $password)
+                        .textContentType(.password)
+                    Button(loading ? "Přihlašuji…" : "Přihlásit") { Task { await login() } }
+                        .disabled(loading || username.isEmpty || password.isEmpty)
+                }
+                if let message { Text(message).font(.caption).foregroundStyle(.red) }
+            } footer: {
+                Text("Webshare vydává odkaz na video jen pro IP adresu, ze které si o něj někdo řekl. Fuze si ho proto vyžádá přímo z telefonu přes tvůj účet, stejně jako iOS-SCC. Platí pro streamy z doplňku Stream Cinema. Heslo je v Keychainu a když přihlášení propadne, Fuze se přihlásí znovu sama.")
+            }
+        }
+        .navigationTitle("Webshare")
+        .task { await refresh() }
+    }
+
+    private func login() async {
+        loading = true
+        defer { loading = false }
+        do {
+            try await WebshareAccount.login(username: username.trimmingCharacters(in: .whitespaces), password: password)
+            password = ""
+            message = nil
+            connected = true
+            await refresh()
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    private func refresh() async {
+        guard connected else { return }
+        loading = true
+        vipUntil = await WebshareAccount.vipUntil()
+        loading = false
+    }
+}

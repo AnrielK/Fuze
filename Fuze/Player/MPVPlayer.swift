@@ -262,10 +262,15 @@ final class MPVPlayer {
     }
 
     /// Místní soubor titulků (např. z OpenSubtitles); soubor se nemaže, patří schránce.
-    func addSubtitleFile(_ file: URL, title: String, lang: String) {
+    func addSubtitleFile(_ file: URL, title: String, lang: String, select: Bool = true) {
         guard !isStopped else { return }
+        // Už přidaný soubor se jen vybere (žádná dvojitá stopa).
+        if let track = tracks.first(where: { $0.externalFile == file.path }) {
+            if select { selectSubtitle(track.id) }
+            return
+        }
         addedSubtitles.append((file.path, title, lang))
-        core?.command(["sub-add", file.path, "select", title, lang])
+        core?.command(["sub-add", file.path, select ? "select" : "auto", title, lang])
         subtitleError = nil
     }
 

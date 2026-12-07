@@ -18,6 +18,7 @@ struct PlayerView: View {
     @State private var subtitles: [SubtitleItem] = []
     /// Skutečná adresa videa (u Webshare odkaz vyžádaný z telefonu).
     @State private var playURL: URL?
+    @State private var subtitlePanel = false
     /// Nalezené titulky z OpenSubtitles (nabídka titulků) a zda se právě hledá.
     @State private var openSubtitles: [OpenSubtitles.Subtitle] = []
     @State private var searchingOpenSubtitles = false
@@ -181,8 +182,10 @@ struct PlayerView: View {
         }
         .task(id: interaction) {
             try? await Task.sleep(for: .seconds(5))
-            if !Task.isCancelled && !player.isPaused && scrub == nil { showControls = false }
+            if !Task.isCancelled && !player.isPaused && scrub == nil && !subtitlePanel { showControls = false }
         }
+        // Po zavření panelu titulků běží odpočet skrytí ovládání znovu od začátku.
+        .onChange(of: subtitlePanel) { if !subtitlePanel { showControls = true; interaction += 1 } }
         .onChange(of: Int(player.currentTime / 5)) { saveProgress() }
         // Rozkoukané na jiném zařízení (Trakt) se dohledá, až je známá délka.
         .onChange(of: player.duration) {
@@ -192,7 +195,13 @@ struct PlayerView: View {
         }
         // OpenSubtitles: až je známá délka videa (podle ní se ověří, že titulky sedí).
         .task(id: player.duration > 0) {
-            guard player.duration > 0, OpenSubtitlesSettings.autoSearch else { return }
+            guard player.duration > 0, OpenSubtitlesSettings.isConfigured, context.item.type != WebDAVFile.type else { return }
+            // Dřív stažené titulky, které sedí, se nabídnou mezi stopami (bez stahování a bez výběru).
+            for pick in await OpenSubtitles.shared.downloaded(for: context.videoID, duration: player.duration) {
+                player.addSubtitleFile(pick.file, title: "OpenSubtitles · \(pick.subtitle.languageName)",
+                                       lang: pick.subtitle.language, select: false)
+            }
+            guard OpenSubtitlesSettings.autoSearch else { return }
             await searchOpenSubtitles(auto: true)
         }
         .onChange(of: player.isLoaded) { if player.isLoaded { scrobble(.start) } }
@@ -248,7 +257,7 @@ struct PlayerView: View {
         }
     }
 
-    private var visible: Bool { showControls || player.isPaused || player.error != nil }
+    private var visible: Bool { showControls || player.isPaused || player.error != nil || subtitlePanel }
 
     private var playing: Bool { !player.isPaused }
 
@@ -664,7 +673,8 @@ struct PlayerView: View {
                            preferredLanguage: OpenSubtitlesSettings.language,
                            searching: searchingOpenSubtitles,
                            onSearch: { Task { await searchOpenSubtitles(auto: false) } },
-                           onPick: { subtitle in Task { await loadOpenSubtitle(subtitle) } })
+                           onPick: { subtitle in Task { await loadOpenSubtitle(subtitle) } },
+                           showingSubtitles: $subtitlePanel)
             }
             if let message = player.subtitleError {
                 Text(message).font(.caption).padding(8).glassEffect()
@@ -830,7 +840,8 @@ private struct TrackMenus: View {
     var onSearch: () -> Void = {}
     var onPick: (OpenSubtitles.Subtitle) -> Void = { _ in }
 
-    @State private var showingSubtitles = false
+    /// Otevřený panel titulků (řídí ho přehrávač, aby se mezitím neschovalo ovládání).
+    @Binding var showingSubtitles: Bool
 
     private var openLanguages: [String] {
         var seen = Set<String>()
