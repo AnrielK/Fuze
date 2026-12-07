@@ -511,7 +511,10 @@ struct PlayerView: View {
         if let provider = engine.llm {
             await pretranslateWithModel(cues, provider: provider, target: target, total: total, showsProgress: false)
         } else if engine == .offline {
+            // Rozpis oslovení i pro titulky vložené ve videu: doplní jen nově přečtené repliky.
+            async let planned: Void = planAddress(cues)
             await pretranslateOffline(cues, target: target, total: total, showsProgress: false)
+            await planned
         } else {
             var previous: [String] = []
             for cue in cues where cue.start >= player.time - 1 && translated[cue.text] == nil {

@@ -22,12 +22,13 @@ struct AddressNote: Codable, Hashable, Sendable {
 }
 
 extension GenderHint {
-    /// Nápověda doplněná o rozpis od jazykového modelu. Rod mluvčího z hlasu má přednost (slyšel ho),
-    /// oslovený a oslovení podle modelu (zná postavy a vztahy mezi nimi).
+    /// Nápověda doplněná o rozpis od jazykového modelu. Model zná postavy, vztahy a jména mluvčích,
+    /// takže jeho rod mluvčího má přednost i před hlasem: rozpoznání hlasu chybuje u dětí (chlapec
+    /// zní jako žena) a u šepotu. Hlas zůstává tam, kde model rod mluvčího neuvede.
     func merged(with note: AddressNote?) -> GenderHint {
         guard let note else { return self }
         var hint = self
-        if let speaker = note.speaker, !speakerCertain {
+        if let speaker = note.speaker {
             hint.speaker = speaker
             hint.speakerCertain = true
         }

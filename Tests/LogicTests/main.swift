@@ -397,7 +397,9 @@ check(AddressPrompt.parse("```json\n{\"lines\": [\"TMM a>b\", \"--- ?\"]}\n```",
 check(AddressPrompt.parse("{\"lines\": [\"TMM\"]}", count: 2) == nil, true, "nesedí počet")
 let heardMale = GenderHint(speaker: .male, addressee: .female, speakerCertain: true, addresseeCertain: false)
 let mergedHint = heardMale.merged(with: AddressNote(address: .formal, speaker: .female, addressee: .male))
-check([mergedHint.speaker, mergedHint.addressee], [.male, .male], "hlas mluvčího má přednost, oslovený podle AI")
+check([mergedHint.speaker, mergedHint.addressee], [.female, .male], "rod mluvčího i osloveného podle AI (hlas u dětí chybuje)")
+let heardOnly = heardMale.merged(with: AddressNote(address: .informal, speaker: nil, addressee: nil))
+check(heardOnly.speaker, .male, "bez rodu od AI zůstává hlas")
 check(mergedHint.address, .formal, "oslovení podle AI")
 check(AddressNote.merged([nil, AddressNote(speaker: .male), AddressNote(address: .plural)]),
       AddressNote(address: .plural, speaker: .male), "poznámka pro skupinu titulků")

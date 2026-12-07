@@ -30,23 +30,29 @@ actor AddressPlanner {
         var seen = Set<String>()
         let unique = lines.filter { SubtitleText.hasLetters($0) && seen.insert($0).inserted }
         guard !unique.isEmpty else { return }
-        let file = Self.file(for: unique, work: work, provider: provider)
+        // Rozpis je uložený pro dílo (ne pro celý soubor titulků), takže se dá doplňovat po částech:
+        // u titulků vložených ve videu repliky přibývají, jak se čtou dopředu z mezipaměti.
+        let file = Self.file(work: work, provider: provider)
         var notes: [String: AddressNote] = (try? Data(contentsOf: file))
             .flatMap { try? JSONDecoder().decode([String: AddressNote].self, from: $0) } ?? [:]
         var codes: [String: String] = [:]
         if !notes.isEmpty { await update(notes) }
 
-        let chunks = stride(from: 0, to: unique.count, by: Self.batchSize).map {
-            $0..<min($0 + Self.batchSize, unique.count)
+        // Jen repliky bez rozpisu, po dávkách v pořadí titulků; první dávka od aktuální pozice.
+        let missing = unique.indices.filter { notes[unique[$0]] == nil }
+        guard !missing.isEmpty else { return }
+        let chunks = stride(from: 0, to: missing.count, by: Self.batchSize).map {
+            Array(missing[$0..<min($0 + Self.batchSize, missing.count)])
         }
         let startText = start < lines.count ? lines[start] : unique[0]
-        let first = chunks.firstIndex { unique[$0].contains(startText) } ?? 0
+        let startIndex = unique.firstIndex(of: startText) ?? 0
+        let first = chunks.firstIndex { ($0.last ?? 0) >= startIndex } ?? 0
         let ordered = Array(chunks[first...]) + Array(chunks[..<first])
-        for range in ordered {
+        for indices in ordered {
             try Task.checkCancellation()
-            let chunk = Array(unique[range])
-            guard chunk.contains(where: { notes[$0] == nil }) else { continue }
-            let previous = unique[max(0, range.lowerBound - 10)..<range.lowerBound].map {
+            let chunk = indices.map { unique[$0] }
+            let lower = indices[0]
+            let previous = unique[max(0, lower - 10)..<lower].map {
                 (line: SubtitleText.flatten($0), code: codes[$0] ?? "")
             }
             let result = try await request(chunk.map(SubtitleText.flatten), previous: previous, work: work,
@@ -90,8 +96,8 @@ actor AddressPlanner {
         }
     }
 
-    private static func file(for lines: [String], work: String, provider: LLMTranslator.Provider) -> URL {
-        let raw = ([work, provider.rawValue, provider.model] + lines).joined(separator: "\n")
+    private static func file(work: String, provider: LLMTranslator.Provider) -> URL {
+        let raw = ["v2", work, provider.rawValue, provider.model].joined(separator: "\n")
         let hash = SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
         return directory.appending(path: "\(hash).json")
     }
