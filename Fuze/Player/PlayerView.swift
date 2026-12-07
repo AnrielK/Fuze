@@ -821,6 +821,8 @@ private struct TrackMenus: View {
     var onSearch: () -> Void = {}
     var onPick: (OpenSubtitles.Subtitle) -> Void = { _ in }
 
+    @State private var showingSubtitles = false
+
     private var openLanguages: [String] {
         var seen = Set<String>()
         return openSubtitles.map(\.language).filter { seen.insert($0).inserted }
@@ -838,51 +840,24 @@ private struct TrackMenus: View {
             }
             .accessibilityLabel("Zvuk")
 
-            Menu {
-                // Jedna nabídka se sekcemi (ne podnabídky): dlouhý seznam se dá posouvat.
-                let embedded = player.tracks.filter { $0.type == "sub" }
-                Section("Titulky") {
-                    item("Vypnuto", selected: !embedded.contains(where: \.selected)) { player.selectSubtitle(nil) }
-                    ForEach(embedded) { track in
-                        item(track.label, selected: track.selected) { player.selectSubtitle(track.id) }
-                    }
-                }
-                if !subtitles.isEmpty {
-                    Section("Z doplňků") {
-                        ForEach(Array(subtitles.enumerated()), id: \.offset) { index, subtitle in
-                            Button("\(subtitle.languageName) (\(index + 1))", systemImage: "puzzlepiece.extension") {
-                                Task { await player.addSubtitle(subtitle) }
-                            }
-                        }
-                    }
-                }
-                if openSubtitlesAvailable {
-                    Section("OpenSubtitles") {
-                        Button(searching ? "Hledám…" : openSubtitles.isEmpty ? "Hledat titulky" : "Hledat znovu",
-                               systemImage: "magnifyingglass", action: onSearch)
-                            .disabled(searching)
-                        if hiddenOpenSubtitles > 0 {
-                            Text("Nesedí na délku videa: \(hiddenOpenSubtitles) (skryté)")
-                        }
-                    }
-                    ForEach(openLanguages, id: \.self) { language in
-                        Section(Locale.current.localizedString(forLanguageCode: language)?.capitalized ?? language) {
-                            ForEach(openSubtitles.filter { $0.language == language }.prefix(15)) { subtitle in
-                                Button { onPick(subtitle) } label: {
-                                    // Název vydání, pod ním údaje; ikona: ✓ ověřeno / sedí na soubor.
-                                    Text(subtitle.release.isEmpty ? "Bez názvu" : subtitle.release)
-                                    Text(notes(subtitle))
-                                    Image(systemName: verified.contains(subtitle.fileID) || subtitle.hashMatch
-                                          ? "checkmark.seal.fill" : subtitle.machineTranslated ? "cpu" : "captions.bubble")
-                                }
-                            }
-                        }
-                    }
-                }
-            } label: {
+            // Vlastní panel místo systémové nabídky: ta se po otevření neaktualizuje (výsledky hledání)
+            // a při překreslování přehrávače nejde posouvat.
+            Button { showingSubtitles = true } label: {
                 Image(systemName: "captions.bubble").frame(width: 28, height: 28)
             }
             .accessibilityLabel("Titulky")
+            .popover(isPresented: $showingSubtitles, arrowEdge: .top) {
+                SubtitlePanel(player: player, subtitles: subtitles, openSubtitlesAvailable: openSubtitlesAvailable,
+                              openSubtitles: openSubtitles, hiddenOpenSubtitles: hiddenOpenSubtitles,
+                              verified: verified, languages: openLanguages, searching: searching,
+                              onSearch: onSearch,
+                              onPick: { subtitle in
+                                  showingSubtitles = false
+                                  onPick(subtitle)
+                              },
+                              close: { showingSubtitles = false })
+                    .presentationCompactAdaptation(.popover)
+            }
 
             Menu {
                 ForEach([0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { speed in
@@ -896,17 +871,136 @@ private struct TrackMenus: View {
         .buttonStyle(.glass)
     }
 
-    private func notes(_ subtitle: OpenSubtitles.Subtitle) -> String {
-        [verified.contains(subtitle.fileID) ? "sedí na délku" : subtitle.hashMatch ? "sedí na soubor" : nil,
-         "\(subtitle.downloads.formatted(.number.notation(.compactName))) stažení",
-         subtitle.hearingImpaired ? "pro neslyšící" : nil,
-         subtitle.machineTranslated ? "strojový překlad" : nil].compactMap { $0 }.joined(separator: " · ")
-    }
 
     private func item(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             if selected { Label(title, systemImage: "checkmark") } else { Text(title) }
         }
+    }
+}
+
+/// Panel titulků ve vzhledu systémové nabídky: sekce s nadpisy, zaškrtnutí, ikony vpravo.
+private struct SubtitlePanel: View {
+    let player: MPVPlayer
+    let subtitles: [SubtitleItem]
+    let openSubtitlesAvailable: Bool
+    let openSubtitles: [OpenSubtitles.Subtitle]
+    let hiddenOpenSubtitles: Int
+    let verified: Set<Int>
+    let languages: [String]
+    let searching: Bool
+    let onSearch: () -> Void
+    let onPick: (OpenSubtitles.Subtitle) -> Void
+    let close: () -> Void
+
+    var body: some View {
+        let embedded = player.tracks.filter { $0.type == "sub" }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header("Titulky")
+                row("Vypnuto", selected: !embedded.contains(where: \.selected)) {
+                    player.selectSubtitle(nil)
+                    close()
+                }
+                ForEach(embedded) { track in
+                    // „Czech · Čeština[Forced] · subrip“ → jazyk nahoře, zbytek menším písmem.
+                    let parts = track.label.components(separatedBy: " · ")
+                    row(parts.first ?? track.label, detail: parts.dropFirst().joined(separator: " · "),
+                        selected: track.selected) {
+                        player.selectSubtitle(track.id)
+                        close()
+                    }
+                }
+                if !subtitles.isEmpty {
+                    separator
+                    header("Z doplňků")
+                    ForEach(Array(subtitles.enumerated()), id: \.offset) { index, subtitle in
+                        row("\(subtitle.languageName) (\(index + 1))", icon: "puzzlepiece.extension") {
+                            close()
+                            Task { await player.addSubtitle(subtitle) }
+                        }
+                    }
+                }
+                if openSubtitlesAvailable {
+                    separator
+                    header("OpenSubtitles")
+                    row(searching ? "Hledám…" : openSubtitles.isEmpty ? "Hledat titulky" : "Hledat znovu",
+                        icon: searching ? nil : "magnifyingglass", progress: searching, action: onSearch)
+                        .disabled(searching)
+                    if hiddenOpenSubtitles > 0 {
+                        Text("Nesedí na délku videa: \(hiddenOpenSubtitles) (skryté)")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .padding(.horizontal, 16).padding(.bottom, 8)
+                    }
+                    ForEach(languages, id: \.self) { language in
+                        separator
+                        header(Locale.current.localizedString(forLanguageCode: language)?.capitalized ?? language)
+                        ForEach(openSubtitles.filter { $0.language == language }.prefix(25)) { subtitle in
+                            row(subtitle.release.isEmpty ? "Bez názvu" : subtitle.release, detail: notes(subtitle),
+                                icon: verified.contains(subtitle.fileID) || subtitle.hashMatch ? "checkmark.seal.fill"
+                                    : subtitle.machineTranslated ? "cpu" : "captions.bubble",
+                                tint: verified.contains(subtitle.fileID) || subtitle.hashMatch ? .green : nil) {
+                                onPick(subtitle)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .scrollIndicators(.visible)
+        .frame(width: 330)
+        .frame(maxHeight: 520)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func header(_ title: String) -> some View {
+        Text(title)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
+    }
+
+    private var separator: some View {
+        Rectangle().fill(.white.opacity(0.1)).frame(height: 1).padding(.horizontal, 14).padding(.vertical, 6)
+    }
+
+    private func row(_ title: String, detail: String = "", selected: Bool = false, icon: String? = nil,
+                     tint: Color? = nil, progress: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark")
+                    .font(.body.weight(.semibold))
+                    .opacity(selected ? 1 : 0)
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body).lineLimit(2).multilineTextAlignment(.leading)
+                    if !detail.isEmpty {
+                        Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 8)
+                if progress {
+                    ProgressView()
+                } else if let icon {
+                    Image(systemName: icon).foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func notes(_ subtitle: OpenSubtitles.Subtitle) -> String {
+        [verified.contains(subtitle.fileID) ? "sedí na délku" : subtitle.hashMatch ? "sedí na soubor" : nil,
+         "\(subtitle.downloads.formatted(.number.notation(.compactName))) stažení",
+         subtitle.hearingImpaired ? "pro neslyšící" : nil,
+         subtitle.machineTranslated ? "strojový překlad" : nil].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
