@@ -166,7 +166,7 @@ actor OpenSubtitles {
     /// - `languages`: v pořadí přednosti (např. čeština, pak angličtina k překladu).
     /// - `duration`: délka videa v sekundách (0 = neznámá, délka se pak neověřuje).
     func autoPick(id: String, type: String, season: Int?, episode: Int?, video: URL, headers: [String: String],
-                  duration: Double, languages: [String]) async -> Result {
+                  release: String = "", duration: Double, languages: [String]) async -> Result {
         var result = Result()
         guard OpenSubtitlesSettings.isConfigured else {
             result.message = Failure.missingKey.errorDescription
@@ -186,7 +186,7 @@ actor OpenSubtitles {
             return result
         }
         if result.pick != nil { return result }
-        let name = Self.releaseName(video)
+        let name = Self.releaseName(video) + " " + release
         for language in languages {
             let ranked = result.candidates.filter { $0.language == language }
                 .sorted { Self.score($0, name: name) > Self.score($1, name: name) }
@@ -194,7 +194,8 @@ actor OpenSubtitles {
             for candidate in ranked.prefix(2) {
                 do {
                     let file = try await download(candidate, for: id)
-                    if candidate.hashMatch || Self.fits(file, duration: duration) {
+                    // I shoda otisku se ověří (otisky se v databázi občas spletou).
+                    if Self.fits(file, duration: duration) {
                         let pick = Pick(subtitle: candidate, file: file)
                         save(pick, for: id)
                         result.pick = pick
@@ -293,12 +294,35 @@ actor OpenSubtitles {
         guard let data = try? Data(contentsOf: file) else { return false }
         let cues = SubtitleFile.parse(data, fileExtension: "srt")
         guard let last = cues.map(\.end).max(), let first = cues.map(\.start).min() else { return false }
-        return last <= duration + 3 && last >= duration * 0.8 && first < duration * 0.25
+        // Na titulky tvůrců na konci zbývá 10 % délky, nejméně 5 a nejvýš 15 minut. Užší než dřív:
+        // kino verze (163 min) na režisérské (196 min) by s pětinou rezervy prošla.
+        let credits = min(max(duration * 0.1, 300), 900)
+        return last <= duration + 3 && last >= duration - credits && first < duration * 0.25
+    }
+
+    /// Verdikt u titulků, které už jsou stažené (nic se nestahuje): sedí / nesedí na délku.
+    func verdicts(_ subtitles: [Subtitle], for id: String, duration: Double) -> [Int: Bool] {
+        var result: [Int: Bool] = [:]
+        for subtitle in subtitles {
+            let file = Self.directory.appending(path: "\(Self.digest(id))-\(subtitle.fileID).srt")
+            if FileManager.default.fileExists(atPath: file.path) { result[subtitle.fileID] = Self.fits(file, duration: duration) }
+        }
+        return result
+    }
+
+    /// Edice (režisérská, prodloužená…) má jinou délku: shoda edice s názvem zdroje je důležitá.
+    static func edition(_ text: String) -> String? {
+        let lower = text.lowercased()
+        let patterns = [("dc", #"(^|[^a-z])(dc|director'?s[ ._-]?cut|directors)([^a-z]|$)"#),
+                        ("extended", #"extended"#), ("unrated", #"unrated|uncut"#), ("theatrical", #"theatrical"#)]
+        return patterns.first { lower.range(of: $0.1, options: .regularExpression) != nil }?.0
     }
 
     static func score(_ subtitle: Subtitle, name: String) -> Double {
         var value: Double = subtitle.hashMatch ? 1000 : 0
         value += similarity(subtitle.release, name) * 200
+        let wanted = edition(name), offered = edition(subtitle.release)
+        if wanted != offered, (wanted ?? "theatrical") != (offered ?? "theatrical") { value -= 150 }
         if subtitle.trusted { value += 10 }
         if subtitle.machineTranslated { value -= 80 }
         if subtitle.hearingImpaired { value -= 3 }

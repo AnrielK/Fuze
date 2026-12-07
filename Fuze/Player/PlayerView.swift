@@ -19,7 +19,8 @@ struct PlayerView: View {
     /// Nalezené titulky z OpenSubtitles (nabídka titulků) a zda se právě hledá.
     @State private var openSubtitles: [OpenSubtitles.Subtitle] = []
     @State private var searchingOpenSubtitles = false
-    @State private var showingOpenSubtitles = false
+    /// Stažené titulky: sedí (true) / nesedí (false) na délku videa; nestažené tu nejsou.
+    @State private var openVerdicts: [Int: Bool] = [:]
     @State private var showControls = true
     @State private var interaction = 0
     @State private var scrub: Double?
@@ -94,18 +95,6 @@ struct PlayerView: View {
                     .padding(.bottom, 64)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
-        }
-        // Seznam titulků z OpenSubtitles jako okno: dá se posouvat a je rozdělený podle jazyka.
-        .sheet(isPresented: $showingOpenSubtitles) {
-            OpenSubtitlesSheet(results: openSubtitles, searching: searchingOpenSubtitles,
-                               preferred: OpenSubtitlesSettings.language,
-                               onSearch: { Task { await searchOpenSubtitles(auto: false) } },
-                               onPick: { subtitle in
-                                   showingOpenSubtitles = false
-                                   Task { await loadOpenSubtitle(subtitle) }
-                               })
-                .presentationDetents([.medium, .large])
-                .presentationBackground(.ultraThinMaterial)
         }
         .statusBarHidden(!visible)
         .persistentSystemOverlays(visible ? .automatic : .hidden)
@@ -660,10 +649,13 @@ struct PlayerView: View {
                 }
                 TrackMenus(player: player, subtitles: subtitles,
                            openSubtitlesAvailable: OpenSubtitlesSettings.isConfigured && context.item.type != WebDAVFile.type,
-                           onOpenSubtitles: {
-                               showingOpenSubtitles = true
-                               if openSubtitles.isEmpty { Task { await searchOpenSubtitles(auto: false) } }
-                           })
+                           openSubtitles: openSubtitles.filter { openVerdicts[$0.fileID] != false },
+                           hiddenOpenSubtitles: openSubtitles.filter { openVerdicts[$0.fileID] == false }.count,
+                           verified: Set(openVerdicts.filter(\.value).keys),
+                           preferredLanguage: OpenSubtitlesSettings.language,
+                           searching: searchingOpenSubtitles,
+                           onSearch: { Task { await searchOpenSubtitles(auto: false) } },
+                           onPick: { subtitle in Task { await loadOpenSubtitle(subtitle) } })
             }
             if let message = player.subtitleError {
                 Text(message).font(.caption).padding(8).glassEffect()
@@ -756,8 +748,8 @@ struct PlayerView: View {
                 openSubtitles = try await OpenSubtitles.shared.search(id: context.videoID, type: context.item.type,
                                                                       season: context.season, episode: context.episode,
                                                                       languages: languages, hash: hash)
-                    .sorted { OpenSubtitles.score($0, name: OpenSubtitles.releaseName(playback.url))
-                        > OpenSubtitles.score($1, name: OpenSubtitles.releaseName(playback.url)) }
+                    .sorted { OpenSubtitles.score($0, name: releaseName) > OpenSubtitles.score($1, name: releaseName) }
+                openVerdicts = await OpenSubtitles.shared.verdicts(openSubtitles, for: context.videoID, duration: player.duration)
                 if openSubtitles.isEmpty { player.subtitleError = "OpenSubtitles k tomuto videu nic nenašel." }
             } catch {
                 player.subtitleError = error.localizedDescription
@@ -770,9 +762,12 @@ struct PlayerView: View {
         let result = await OpenSubtitles.shared.autoPick(id: context.videoID, type: context.item.type,
                                                          season: context.season, episode: context.episode,
                                                          video: playback.url, headers: playback.headers,
+                                                         release: playback.releaseName,
                                                          duration: player.duration, languages: languages)
         guard !Task.isCancelled else { return }
         openSubtitles = result.candidates
+            .sorted { OpenSubtitles.score($0, name: releaseName) > OpenSubtitles.score($1, name: releaseName) }
+        openVerdicts = await OpenSubtitles.shared.verdicts(openSubtitles, for: context.videoID, duration: player.duration)
         if let pick = result.pick {
             player.addSubtitleFile(pick.file, title: "OpenSubtitles · \(pick.subtitle.languageName)",
                                    lang: pick.subtitle.language)
@@ -783,9 +778,19 @@ struct PlayerView: View {
         }
     }
 
+    /// Název souboru a zdroje pro porovnání s názvy vydání titulků.
+    private var releaseName: String { OpenSubtitles.releaseName(playback.url) + " " + playback.releaseName }
+
     private func loadOpenSubtitle(_ subtitle: OpenSubtitles.Subtitle) async {
         do {
             let file = try await OpenSubtitles.shared.download(subtitle, for: context.videoID)
+            // Nesedící titulky se nezapnou a ze seznamu zmizí.
+            let fits = OpenSubtitles.fits(file, duration: player.duration)
+            openVerdicts[subtitle.fileID] = fits
+            guard fits else {
+                player.subtitleError = "Titulky „\(subtitle.release)“ nesedí na délku videa (jiný střih nebo verze), vyber jiné."
+                return
+            }
             player.addSubtitleFile(file, title: "OpenSubtitles · \(subtitle.languageName)", lang: subtitle.language)
         } catch {
             player.subtitleError = error.localizedDescription
@@ -808,7 +813,19 @@ private struct TrackMenus: View {
     let player: MPVPlayer
     let subtitles: [SubtitleItem]
     var openSubtitlesAvailable = false
-    var onOpenSubtitles: () -> Void = {}
+    var openSubtitles: [OpenSubtitles.Subtitle] = []
+    var hiddenOpenSubtitles = 0
+    var verified: Set<Int> = []
+    var preferredLanguage = "cs"
+    var searching = false
+    var onSearch: () -> Void = {}
+    var onPick: (OpenSubtitles.Subtitle) -> Void = { _ in }
+
+    private var openLanguages: [String] {
+        var seen = Set<String>()
+        return openSubtitles.map(\.language).filter { seen.insert($0).inserted }
+            .sorted { ($0 == preferredLanguage ? 0 : 1, $0) < ($1 == preferredLanguage ? 0 : 1, $1) }
+    }
 
     var body: some View {
         HStack {
@@ -822,19 +839,42 @@ private struct TrackMenus: View {
             .accessibilityLabel("Zvuk")
 
             Menu {
+                // Jedna nabídka se sekcemi (ne podnabídky): dlouhý seznam se dá posouvat.
                 let embedded = player.tracks.filter { $0.type == "sub" }
-                item("Vypnuto", selected: !embedded.contains(where: \.selected)) { player.selectSubtitle(nil) }
-                ForEach(embedded) { track in
-                    item(track.label, selected: track.selected) { player.selectSubtitle(track.id) }
-                }
-                if openSubtitlesAvailable {
-                    Button("OpenSubtitles…", systemImage: "magnifyingglass", action: onOpenSubtitles)
+                Section("Titulky") {
+                    item("Vypnuto", selected: !embedded.contains(where: \.selected)) { player.selectSubtitle(nil) }
+                    ForEach(embedded) { track in
+                        item(track.label, selected: track.selected) { player.selectSubtitle(track.id) }
+                    }
                 }
                 if !subtitles.isEmpty {
-                    Menu("Externí") {
+                    Section("Z doplňků") {
                         ForEach(Array(subtitles.enumerated()), id: \.offset) { index, subtitle in
-                            Button("\(subtitle.languageName) (\(index + 1))") {
+                            Button("\(subtitle.languageName) (\(index + 1))", systemImage: "puzzlepiece.extension") {
                                 Task { await player.addSubtitle(subtitle) }
+                            }
+                        }
+                    }
+                }
+                if openSubtitlesAvailable {
+                    Section("OpenSubtitles") {
+                        Button(searching ? "Hledám…" : openSubtitles.isEmpty ? "Hledat titulky" : "Hledat znovu",
+                               systemImage: "magnifyingglass", action: onSearch)
+                            .disabled(searching)
+                        if hiddenOpenSubtitles > 0 {
+                            Text("Nesedí na délku videa: \(hiddenOpenSubtitles) (skryté)")
+                        }
+                    }
+                    ForEach(openLanguages, id: \.self) { language in
+                        Section(Locale.current.localizedString(forLanguageCode: language)?.capitalized ?? language) {
+                            ForEach(openSubtitles.filter { $0.language == language }.prefix(15)) { subtitle in
+                                Button { onPick(subtitle) } label: {
+                                    // Název vydání, pod ním údaje; ikona: ✓ ověřeno / sedí na soubor.
+                                    Text(subtitle.release.isEmpty ? "Bez názvu" : subtitle.release)
+                                    Text(notes(subtitle))
+                                    Image(systemName: verified.contains(subtitle.fileID) || subtitle.hashMatch
+                                          ? "checkmark.seal.fill" : subtitle.machineTranslated ? "cpu" : "captions.bubble")
+                                }
                             }
                         }
                     }
@@ -856,80 +896,17 @@ private struct TrackMenus: View {
         .buttonStyle(.glass)
     }
 
+    private func notes(_ subtitle: OpenSubtitles.Subtitle) -> String {
+        [verified.contains(subtitle.fileID) ? "sedí na délku" : subtitle.hashMatch ? "sedí na soubor" : nil,
+         "\(subtitle.downloads.formatted(.number.notation(.compactName))) stažení",
+         subtitle.hearingImpaired ? "pro neslyšící" : nil,
+         subtitle.machineTranslated ? "strojový překlad" : nil].compactMap { $0 }.joined(separator: " · ")
+    }
+
     private func item(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             if selected { Label(title, systemImage: "checkmark") } else { Text(title) }
         }
-    }
-}
-
-/// Titulky z OpenSubtitles po jazycích (nejdřív požadovaný), nejlepší shoda nahoře.
-private struct OpenSubtitlesSheet: View {
-    let results: [OpenSubtitles.Subtitle]
-    let searching: Bool
-    let preferred: String
-    let onSearch: () -> Void
-    let onPick: (OpenSubtitles.Subtitle) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    private var languages: [String] {
-        var seen = Set<String>()
-        let list = results.map(\.language).filter { seen.insert($0).inserted }
-        return list.sorted { ($0 == preferred ? 0 : 1, $0) < ($1 == preferred ? 0 : 1, $1) }
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if results.isEmpty {
-                    if searching {
-                        HStack { ProgressView(); Text("Hledám…").foregroundStyle(.secondary) }
-                    } else {
-                        Text("Nic nenalezeno.").foregroundStyle(.secondary)
-                    }
-                }
-                if !results.isEmpty, !results.contains(where: { $0.language == preferred }) {
-                    Text("V jazyce \(Locale.current.localizedString(forLanguageCode: preferred) ?? preferred) nic není.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                ForEach(languages, id: \.self) { language in
-                    Section(Locale.current.localizedString(forLanguageCode: language)?.capitalized ?? language) {
-                        ForEach(results.filter { $0.language == language }) { subtitle in
-                            Button { onPick(subtitle) } label: { row(subtitle) }
-                                .foregroundStyle(.primary)
-                        }
-                    }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .navigationTitle("OpenSubtitles")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Zavřít", systemImage: "xmark") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Hledat znovu", systemImage: "arrow.clockwise", action: onSearch).disabled(searching)
-                }
-            }
-        }
-    }
-
-    private func row(_ subtitle: OpenSubtitles.Subtitle) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            // Odznak: titulky jsou k přesně tomuto souboru (shoda otisku).
-            Image(systemName: subtitle.hashMatch ? "checkmark.seal.fill" : subtitle.machineTranslated ? "cpu" : "captions.bubble")
-                .foregroundStyle(subtitle.hashMatch ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
-                .frame(width: 22)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(subtitle.release.isEmpty ? "Bez názvu" : subtitle.release)
-                    .font(.subheadline).lineLimit(3)
-                let notes = [subtitle.hashMatch ? "sedí na soubor" : nil,
-                             "\(subtitle.downloads.formatted(.number.notation(.compactName))) stažení",
-                             subtitle.hearingImpaired ? "pro neslyšící" : nil,
-                             subtitle.machineTranslated ? "strojový překlad" : nil].compactMap { $0 }
-                Text(notes.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 2)
     }
 }
 
