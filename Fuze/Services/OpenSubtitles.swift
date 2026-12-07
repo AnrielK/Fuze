@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import NaturalLanguage
 
 /// Nastavení OpenSubtitles (opensubtitles.com, REST API v1).
 /// API klíč a heslo jsou v Keychainu, ostatní v UserDefaults zařízení.
@@ -310,12 +311,37 @@ actor OpenSubtitles {
                   let fileID = Int(name.dropFirst(prefix.count).dropLast(4)) else { return nil }
             let file = Self.directory.appending(path: name)
             guard Self.fits(file, duration: duration) else { return nil }
-            let saved = known[fileID]
+            var saved = known[fileID]
+            // Starší stažení bez zapsaného jazyka: pozná se z textu a zapíše, ať se to příště nepočítá.
+            if saved == nil || saved?.language.isEmpty == true || saved?.language == "und",
+               let language = Self.detectLanguage(file) {
+                saved = SavedSubtitle(fileID: fileID, language: language, release: saved?.release ?? "",
+                                      hashMatch: saved?.hashMatch ?? false)
+                record(saved!, for: id)
+            }
             return Pick(subtitle: Subtitle(fileID: fileID, language: saved?.language ?? "und", release: saved?.release ?? "",
                                            hashMatch: saved?.hashMatch ?? false, downloads: 0, machineTranslated: false,
                                            hearingImpaired: false, trusted: false), file: file)
         }
         return picks.sorted { ($0.subtitle.fileID == last?.fileID ? 0 : 1) < ($1.subtitle.fileID == last?.fileID ? 0 : 1) }
+    }
+
+    /// Jazyk titulků podle textu (prvních pár set replik), kód ISO 639-1.
+    static func detectLanguage(_ file: URL) -> String? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        let text = SubtitleFile.parse(data, fileExtension: "srt").prefix(300).map(\.text).joined(separator: "\n")
+        guard text.count > 100 else { return nil }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        return recognizer.dominantLanguage.map { String($0.rawValue.prefix(2)) }
+    }
+
+    private func record(_ subtitle: SavedSubtitle, for id: String) {
+        var index = loadDownloads()
+        var list = (index[Self.digest(id)] ?? []).filter { $0.fileID != subtitle.fileID }
+        list.append(subtitle)
+        index[Self.digest(id)] = list
+        try? JSONEncoder().encode(index).write(to: Self.downloadsFile, options: .atomic)
     }
 
     /// Naposledy použité titulky k videu (zapnou se samy při dalším přehrání).
