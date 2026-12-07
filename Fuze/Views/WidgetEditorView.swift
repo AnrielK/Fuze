@@ -100,17 +100,28 @@ struct WidgetEditorView: View {
 
     private func actionButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Image(systemName: symbol)
-                    .frame(width: 38, height: 38)
+                    .font(.subheadline)
+                    .frame(width: 30, height: 30)
                     .background(.white.opacity(0.1), in: .circle)
-                Text(title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
             }
-            .padding(12)
-            .background(.white.opacity(0.06), in: .capsule)
+            .editorPill(horizontal: 8, vertical: 7)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Nízká kapsle s jemným okrajem pro tlačítka a pole v editoru.
+private extension View {
+    func editorPill(horizontal: CGFloat = 14, vertical: CGFloat = 9) -> some View {
+        padding(.horizontal, horizontal)
+            .padding(.vertical, vertical)
+            .background(.white.opacity(0.07), in: .capsule)
+            .overlay(Capsule().stroke(.white.opacity(0.15)))
+            .contentShape(.capsule)
     }
 }
 
@@ -385,9 +396,10 @@ private struct CatalogPicker: View {
                         if expanded { open.remove(addon.id) } else { open.insert(addon.id) }
                     }
                 } label: {
-                    HStack(spacing: 14) {
+                    HStack(spacing: 12) {
                         Image(systemName: "square.3.layers.3d")
-                            .frame(width: 40, height: 40)
+                            .font(.subheadline)
+                            .frame(width: 34, height: 34)
                             .background(.white.opacity(0.1), in: .circle)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(addon.manifest.name).font(.headline)
@@ -396,10 +408,9 @@ private struct CatalogPicker: View {
                         }
                         Spacer()
                         Image(systemName: "chevron.down").rotationEffect(.degrees(expanded ? 180 : 0))
+                            .padding(.trailing, 6)
                     }
-                    .padding(12)
-                    .background(.white.opacity(0.07), in: .capsule)
-                    .overlay(Capsule().stroke(.white.opacity(0.15)))
+                    .editorPill(horizontal: 8, vertical: 8)
                 }
                 .buttonStyle(.plain)
                 if expanded {
@@ -407,17 +418,17 @@ private struct CatalogPicker: View {
                         Button {
                             picked = row.source
                         } label: {
+                            // Jeden řádek: název katalogu a typ, ať je řádek nízký.
                             HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(row.title)
-                                    Text(row.subtitle).font(.caption).foregroundStyle(.secondary)
-                                }
+                                Text(row.title).lineLimit(1)
+                                Text(row.typeName).foregroundStyle(.secondary).lineLimit(1)
                                 Spacer()
                                 RadioMark(on: picked == row.source)
                             }
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 14)
-                            .background(.white.opacity(0.05), in: .rect(cornerRadius: 22))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(.white.opacity(0.05), in: .rect(cornerRadius: 18))
+                            .overlay(RoundedRectangle(cornerRadius: 18).stroke(.white.opacity(picked == row.source ? 0.35 : 0.1)))
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
@@ -798,31 +809,26 @@ private struct WidgetSettingsView: View {
                 }
 
                 HStack(spacing: 10) {
-                    HStack(spacing: 12) {
-                        Text("Aa").font(.title3).foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Text("Aa").foregroundStyle(.secondary)
                         TextField(source.map { WidgetStore.sourceName($0, addons: store.addons) } ?? "Název widgetu",
                                   text: $title)
-                            .font(.title3)
                         if !title.isEmpty {
                             Button("Smazat název", systemImage: "xmark.circle.fill") { title = "" }
                                 .labelStyle(.iconOnly)
-                                .font(.title3)
                                 .foregroundStyle(.secondary)
                                 .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 14)
-                    .background(.white.opacity(0.07), in: .capsule)
+                    .font(.body)
+                    .editorPill(horizontal: 16, vertical: 11)
 
                     Button {
                         choosingStyle = true
                     } label: {
                         Label("Styl", systemImage: "rectangle.split.2x1")
-                            .font(.headline)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 14)
-                            .background(.white.opacity(0.07), in: .capsule)
+                            .font(.subheadline.weight(.semibold))
+                            .editorPill(horizontal: 14, vertical: 11)
                     }
                     .buttonStyle(.plain)
                     .accessibilityValue(style.name)
@@ -892,10 +898,8 @@ private struct WidgetSettingsView: View {
             Button("Pokračovat ve sledování", systemImage: "play.circle.fill") { catalogMode = false; source = .continueWatching }
         } label: {
             Label("Změnit zdroj", systemImage: "arrow.up.arrow.down")
-                .font(.headline)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
-                .background(.white.opacity(0.07), in: .capsule)
+                .font(.subheadline.weight(.semibold))
+                .editorPill()
         }
         .buttonStyle(.plain)
     }
