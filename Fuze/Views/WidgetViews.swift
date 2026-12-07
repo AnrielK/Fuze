@@ -320,6 +320,7 @@ struct WideCard: View {
                 FramedImage(url: art.backdrop ?? art.image, ratio: 16 / 9, corner: 14)
                     .overlay(alignment: .bottom) { ProgressOverlay(progress: item.progress) }
                 ArtTitle(label: item.label, art: art, skeletonWidth: 160)
+                ArtYear(year: item.preview.year, art: art)
             }
         }
     }
@@ -342,10 +343,16 @@ struct CinematicRow: View {
                                                    startPoint: .center, endPoint: .bottom)
                                 }
                                 .overlay(alignment: .bottom) {
-                                    VStack(spacing: 2) {
-                                        Text(item.label ?? art.title).font(.title3.bold()).lineLimit(1)
-                                        if let year = item.preview.year ?? art.facts.first {
-                                            Text(year).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                                    VStack(spacing: 4) {
+                                        if item.label == nil && art.pending {
+                                            // Zástupné obdélníčky na středu, dokud se nenačte název a rok.
+                                            SkeletonLine(width: 170, height: 20)
+                                            SkeletonLine(width: 60, height: 12)
+                                        } else {
+                                            Text(item.label ?? art.title).font(.title3.bold()).lineLimit(1)
+                                            if let year = item.preview.year ?? art.facts.first {
+                                                Text(year).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                                            }
                                         }
                                     }
                                     .padding(16)

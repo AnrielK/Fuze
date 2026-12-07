@@ -48,7 +48,8 @@ final class ProfileStore {
         let current = list.first { $0.id == stored }?.id ?? list[0].id
         profiles = list
         currentID = current
-        needsSelection = UserDefaults.standard.bool(forKey: Self.selectAtLaunchKey) && list.count > 1
+        // Zobrazí se i s jediným profilem, aby šel přidat další.
+        needsSelection = UserDefaults.standard.bool(forKey: Self.selectAtLaunchKey)
         persist()
     }
 

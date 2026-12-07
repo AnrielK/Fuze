@@ -270,6 +270,7 @@ struct PersonView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 FramedImage(url: credit.backdrop, ratio: 16 / 9, corner: 16)
                                 Text(credit.preview.name).font(.footnote.weight(.medium)).lineLimit(1)
+                                Text(credit.year.map(String.init) ?? " ").font(.caption).foregroundStyle(.secondary)
                             }
                             .frame(width: 240)
                         }

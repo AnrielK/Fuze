@@ -228,6 +228,25 @@ struct ArtTitle: View {
     }
 }
 
+/// Rok pod názvem karty; během načítání krátký obdélníček.
+struct ArtYear: View {
+    let year: String?
+    let art: Showcase
+
+    var body: some View {
+        let value = year ?? (art.pending ? nil : art.facts.first.flatMap { $0.count == 4 && Int($0) != nil ? $0 : nil })
+        if let value {
+            Text(value).font(.caption).foregroundStyle(.secondary)
+        } else {
+            // Výška jako řádek roku, aby karty v řadě lícovaly.
+            Text(" ").font(.caption).hidden()
+                .overlay(alignment: .leading) {
+                    if art.pending { SkeletonLine(width: 44, height: 9) }
+                }
+        }
+    }
+}
+
 struct PageDots: View {
     let count: Int
     /// Plynulá poloha (0 = první stránka); čárka se při listování přelévá mezi tečkami.
