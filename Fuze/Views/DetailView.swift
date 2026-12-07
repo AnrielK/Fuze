@@ -10,6 +10,8 @@ struct DetailView: View {
 
     @State private var meta: MetaDetail?
     @State private var loaded = false
+    /// Hlavička má finální údaje (addon i TMDB); do té doby se nemění obrázek ani text.
+    @State private var headerReady = false
     @State private var info: TMDBInfo?
     @State private var episodes: [Int: [Int: TMDBEpisode]] = [:]
     @State private var tmdbError: String?
@@ -49,6 +51,11 @@ struct DetailView: View {
     private var displayName: String { info?.title ?? meta?.name ?? current.name }
 
     private var art: Showcase {
+        // Dokud se údaje načítají: totéž co na domovské stránce (bez přeskočení obrázku),
+        // jinak zástupce s obdélníčky.
+        if !headerReady {
+            return ArtCache.cached(item, tmdb: !tmdb.credential.isEmpty) ?? .placeholder(current)
+        }
         var art = Showcase(preview: current)
         if let meta { art.apply(meta) }
         if let info { art.apply(info) }
@@ -73,7 +80,12 @@ struct DetailView: View {
                 ArtHeader(art: art, height: 640, showOverview: false, compact: true, stretchy: true) {
                     VStack(spacing: 14) {
                         actions.padding(.top, 4)
-                        if let overview = art.overview {
+                        if art.pending {
+                            VStack(spacing: 6) {
+                                SkeletonLine(width: 320, height: 11)
+                                SkeletonLine(width: 250, height: 11)
+                            }
+                        } else if let overview = art.overview {
                             Text(overview)
                                 .font(.footnote)
                                 .multilineTextAlignment(.center)
@@ -126,7 +138,7 @@ struct DetailView: View {
         }
         .ignoresSafeArea(edges: .top)
         .scrollEdgeEffectHidden(true, for: .top)
-        .background(AmbientBackground(url: art.backdrop ?? art.image))
+        .background(AmbientBackground(url: art.pending ? nil : art.backdrop ?? art.image))
         .sheet(isPresented: $showingOverview) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -451,6 +463,7 @@ struct DetailView: View {
             meta = await store.meta(type: current.type, id: current.id)
             loaded = true
         }
+        headerReady = true
         guard let client, let found else { return }
         providers = try? await client.providers(found.id, series: found.isSeries)
         if let id = found.collectionID, let result = try? await client.collection(id), result.parts.count > 1 {

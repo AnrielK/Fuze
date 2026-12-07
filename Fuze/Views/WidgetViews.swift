@@ -63,7 +63,8 @@ struct ArtLoader<Content: View>: View {
     @State private var art: Showcase?
 
     var body: some View {
-        content(art ?? Showcase(preview: preview))
+        // Už načtené údaje se použijí hned, ať karta po návratu nebliká přes zástupce.
+        content(art ?? ArtCache.cached(preview, tmdb: !tmdb.credential.isEmpty) ?? .placeholder(preview))
             .task(id: "\(preview.type)|\(preview.id)|\(tmdb.credential.isEmpty)") {
                 art = await ArtCache.art(preview, store: store, tmdb: tmdb.client)
             }
@@ -318,7 +319,8 @@ struct WideCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 FramedImage(url: art.backdrop ?? art.image, ratio: 16 / 9, corner: 14)
                     .overlay(alignment: .bottom) { ProgressOverlay(progress: item.progress) }
-                Text(item.label ?? art.title).font(.footnote.weight(.medium)).lineLimit(1)
+                ArtTitle(label: item.label, art: art, skeletonWidth: 160)
+                ArtYear(year: item.preview.year, art: art)
             }
         }
     }
@@ -341,10 +343,16 @@ struct CinematicRow: View {
                                                    startPoint: .center, endPoint: .bottom)
                                 }
                                 .overlay(alignment: .bottom) {
-                                    VStack(spacing: 2) {
-                                        Text(item.label ?? art.title).font(.title3.bold()).lineLimit(1)
-                                        if let year = item.preview.year ?? art.facts.first {
-                                            Text(year).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                                    VStack(spacing: 4) {
+                                        if item.label == nil && art.pending {
+                                            // Zástupné obdélníčky na středu, dokud se nenačte název a rok.
+                                            SkeletonLine(width: 170, height: 20)
+                                            SkeletonLine(width: 60, height: 12)
+                                        } else {
+                                            Text(item.label ?? art.title).font(.title3.bold()).lineLimit(1)
+                                            if let year = item.preview.year ?? art.facts.first {
+                                                Text(year).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                                            }
                                         }
                                     }
                                     .padding(16)
@@ -414,7 +422,8 @@ struct SpotlightCard: View {
                             }
                             .overlay(alignment: .topLeading) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(first.label ?? art.title).font(.title2.bold()).lineLimit(2)
+                                    ArtTitle(label: first.label, art: art, font: .title2.bold(), lines: 2,
+                                             skeletonWidth: 180, skeletonHeight: 22)
                                     if let year = first.preview.year ?? art.facts.first {
                                         Text(year).font(.subheadline).foregroundStyle(.white.opacity(0.8))
                                     }
@@ -431,7 +440,8 @@ struct SpotlightCard: View {
                                 ArtLoader(preview: item.preview) { art in
                                     VStack(alignment: .leading, spacing: 4) {
                                         FramedImage(url: art.backdrop ?? art.image, ratio: 16 / 9, corner: 10)
-                                        Text(item.label ?? art.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                                        ArtTitle(label: item.label, art: art, font: .subheadline.weight(.medium),
+                                                 skeletonWidth: 110)
                                         Text(item.preview.year ?? " ").font(.caption).foregroundStyle(.secondary)
                                     }
                                     .frame(width: 150)

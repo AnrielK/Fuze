@@ -220,6 +220,11 @@ enum ArtCache {
     private static var done: [String: Showcase] = [:]
     private static var running: [String: Task<Showcase, Never>] = [:]
 
+    /// Už načtené údaje bez čekání (nil = ještě nejsou).
+    static func cached(_ preview: MetaPreview, tmdb: Bool) -> Showcase? {
+        done["\(preview.type)|\(preview.id)|\(tmdb ? 1 : 0)"]
+    }
+
     static func art(_ preview: MetaPreview, store: AddonStore, tmdb: TMDBClient?) async -> Showcase {
         let key = "\(preview.type)|\(preview.id)|\(tmdb == nil ? 0 : 1)"
         if let hit = done[key] { return hit }

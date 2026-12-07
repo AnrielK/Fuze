@@ -21,14 +21,14 @@ struct HomeRow: Identifiable, Hashable {
         else { return nil }
         return HomeRow(addon: addon, catalog: catalog)
     }
-    var subtitle: String {
-        let type = switch catalog.type {
+    var typeName: String {
+        switch catalog.type {
         case "movie": "Filmy"
         case "series": "Seriály"
         default: catalog.type
         }
-        return "\(addon.manifest.name) · \(type)"
     }
+    var subtitle: String { "\(addon.manifest.name) · \(typeName)" }
 
     static func all(_ addons: [Addon]) -> [HomeRow] {
         var seen = Set<String>()

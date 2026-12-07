@@ -48,7 +48,8 @@ final class ProfileStore {
         let current = list.first { $0.id == stored }?.id ?? list[0].id
         profiles = list
         currentID = current
-        needsSelection = UserDefaults.standard.bool(forKey: Self.selectAtLaunchKey) && list.count > 1
+        // Zobrazí se i s jediným profilem, aby šel přidat další.
+        needsSelection = UserDefaults.standard.bool(forKey: Self.selectAtLaunchKey)
         persist()
     }
 
@@ -152,25 +153,135 @@ struct ProfileAvatar: View {
 
 /// Výběr profilu při spuštění.
 struct ProfilePickerView: View {
+    var body: some View { ProfileGallery() }
+}
+
+/// Mřížka profilů: výběr, přidání a podržením přejmenování nebo smazání.
+/// Při spuštění bez tlačítka zavřít, z menu na domovské obrazovce s ním.
+struct ProfileGallery: View {
     @Environment(ProfileStore.self) private var profiles
+    @Environment(Ambient.self) private var ambient
+    var onClose: (() -> Void)? = nil
+
+    @State private var adding = false
+    @State private var newName = ""
+    @State private var renaming: Profile?
+    @State private var renameText = ""
+
+    private let columns = [GridItem(.adaptive(minimum: 104, maximum: 130), spacing: 20)]
 
     var body: some View {
-        VStack(spacing: 32) {
-            Text("Kdo se dívá?").font(.largeTitle.bold())
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 24)], spacing: 28) {
-                ForEach(profiles.profiles) { profile in
-                    Button { withAnimation { profiles.select(profile.id) } } label: {
-                        VStack(spacing: 10) {
-                            ProfileAvatar(profile: profile, size: 88)
-                            Text(profile.name).font(.headline).foregroundStyle(.white)
-                        }
+        VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                Text(onClose == nil ? "Vítej zpět" : "Profily").font(.subheadline).foregroundStyle(.secondary)
+                Text("Vyber svůj profil").font(.largeTitle.bold()).multilineTextAlignment(.center)
+            }
+            .padding(.top, 70)
+
+            Spacer(minLength: 24)
+
+            LazyVGrid(columns: columns, spacing: 28) {
+                ForEach(Array(profiles.profiles.enumerated()), id: \.element.id) { index, profile in
+                    Button {
+                        withAnimation { profiles.select(profile.id) }
+                        onClose?()
+                    } label: {
+                        tile(symbol: profile.id == profiles.currentID ? "person.crop.circle.fill" : "person.crop.circle",
+                             title: profile.name, subtitle: index == 0 ? "Hlavní" : nil,
+                             current: profile.id == profiles.currentID)
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Přejmenovat", systemImage: "pencil") {
+                            renameText = profile.name
+                            renaming = profile
+                        }
+                        if profile.id != profiles.currentID {
+                            Button("Smazat", systemImage: "trash", role: .destructive) {
+                                withAnimation { profiles.delete(profile.id) }
+                            }
+                        }
+                    }
                 }
+                Button {
+                    newName = ""
+                    adding = true
+                } label: {
+                    tile(symbol: "plus", title: "Přidat profil", subtitle: nil, current: false, dim: true)
+                }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 32)
+            .padding(.horizontal, 28)
+
+            Text("Podržením profilu ho přejmenuješ nebo smažeš.")
+                .font(.caption).foregroundStyle(.tertiary)
+                .padding(.top, 28)
+
+            Spacer(minLength: 24)
+
+            VStack(spacing: 2) {
+                Text("Fuze").font(.headline).foregroundStyle(.secondary)
+                Text(Self.version).font(.caption).foregroundStyle(.tertiary)
+            }
+            .padding(.bottom, 24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black)
+        .background(GlassSheetBackground(url: ambient.url))
+        .overlay(alignment: .topTrailing) {
+            if let onClose {
+                Button("Zavřít", systemImage: "xmark") { onClose() }
+                    .labelStyle(.iconOnly)
+                    .font(.title3)
+                    .frame(width: 44, height: 44)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .padding(.trailing, 16)
+                    .padding(.top, 8)
+            }
+        }
+        .alert("Nový profil", isPresented: $adding) {
+            TextField("Jméno", text: $newName)
+            Button("Zrušit", role: .cancel) {}
+            Button("Vytvořit") { profiles.add(name: newName) }
+        } message: {
+            Text("Nový profil začíná s čistým nastavením, widgety a addony.")
+        }
+        .alert("Přejmenovat profil", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Jméno", text: $renameText)
+            Button("Zrušit", role: .cancel) {}
+            Button("Uložit") {
+                if let renaming { profiles.rename(renaming.id, to: renameText) }
+            }
+        }
+    }
+
+    private func tile(symbol: String, title: String, subtitle: String?, current: Bool, dim: Bool = false) -> some View {
+        VStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(.white.opacity(current ? 0.16 : 0.1))
+                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(.white.opacity(current ? 0.35 : 0.08), lineWidth: current ? 1.5 : 1))
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    Image(systemName: symbol)
+                        .font(.system(size: dim ? 36 : 46, weight: dim ? .light : .regular))
+                        .foregroundStyle(.secondary)
+                }
+            VStack(spacing: 2) {
+                Text(title).font(.headline).foregroundStyle(dim ? .secondary : .primary).lineLimit(1)
+                // Stejná výška pod všemi dlaždicemi, aby jména byla v jedné řadě.
+                Text(subtitle ?? " ").font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(current ? .isSelected : [])
+    }
+
+    private static var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "v\(short) (\(build))"
     }
 }
