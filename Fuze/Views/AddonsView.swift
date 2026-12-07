@@ -11,6 +11,8 @@ struct AddonsView: View {
     @State private var expanded: Set<String> = []
     @State private var exporting = false
     @State private var importing = false
+    /// Adresa addonu otevřeného k úpravě.
+    @State private var editing: String?
 
     var body: some View {
         List {
@@ -40,7 +42,7 @@ struct AddonsView: View {
                         offsets.map { store.urls[$0] }.forEach(store.remove)
                     }
                 } footer: {
-                    Text("Přepínačem doplněk zapneš nebo vypneš. Šipkou zobrazíš, co umí. Podržením nebo přejetím doleva ho odebereš.")
+                    Text("Přepínačem doplněk zapneš nebo vypneš. Šipkou zobrazíš, co umí, a nastavení upravíš tlačítkem Upravit. Podržením nebo přejetím doleva ho odebereš.")
                 }
             }
 
@@ -69,6 +71,7 @@ struct AddonsView: View {
         .navigationTitle("Doplňky")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await store.reload() }
+        .navigationDestination(item: $editing) { AddonConfigView(base: $0) }
         .sheet(isPresented: $exporting) {
             ExportAddonsView()
                 .presentationDetents([.medium, .large])
@@ -146,6 +149,19 @@ struct AddonsView: View {
                 .padding(.leading, 40)
                 .transition(.opacity)
             }
+            if open {
+                Button {
+                    editing = base
+                } label: {
+                    Label(addon?.manifest.isConfigurable == true ? "Upravit nastavení" : "Upravit adresu",
+                          systemImage: "slider.horizontal.3")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .padding(.leading, 40)
+                .padding(.top, 4)
+            }
         }
         .opacity(enabled ? 1 : 0.5)
         .padding(.vertical, 4)
@@ -153,6 +169,7 @@ struct AddonsView: View {
             Button(enabled ? "Vypnout" : "Zapnout", systemImage: enabled ? "pause.circle" : "play.circle") {
                 store.setEnabled(base, !enabled)
             }
+            Button("Upravit", systemImage: "slider.horizontal.3") { editing = base }
             Button("Kopírovat adresu", systemImage: "doc.on.doc") { UIPasteboard.general.string = base + "/manifest.json" }
             Button("Odebrat", systemImage: "trash", role: .destructive) { store.remove(base) }
         }

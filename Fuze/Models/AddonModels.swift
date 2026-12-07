@@ -11,6 +11,42 @@ struct Manifest: Decodable, Hashable {
     let idPrefixes: [String]?
     let resources: [Resource]
     let catalogs: [Catalog]
+    /// Nastavitelné volby addonu (Stremio SDK); hodnoty jsou zakódované v adrese.
+    let config: [ConfigField]
+    let behaviorHints: Hints?
+
+    struct Hints: Decodable, Hashable {
+        let configurable: Bool?
+        let configurationRequired: Bool?
+    }
+
+    /// Volba v nastavení addonu: text, číslo, heslo, zaškrtávátko nebo výběr.
+    struct ConfigField: Decodable, Hashable {
+        let key: String
+        let type: String
+        let title: String?
+        let defaultValue: String?
+        let options: [String]
+        let required: Bool
+
+        private enum Keys: String, CodingKey { case key, type, title, `default`, options, required }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            key = try c.decode(String.self, forKey: .key)
+            type = (try? c.decode(String.self, forKey: .type)) ?? "text"
+            title = try? c.decode(String.self, forKey: .title)
+            // Výchozí hodnota bývá text, číslo i true/false.
+            defaultValue = (try? c.decode(String.self, forKey: .default))
+                ?? (try? c.decode(Bool.self, forKey: .default)).map { $0 ? "true" : "false" }
+                ?? (try? c.decode(Double.self, forKey: .default)).map { $0.formatted(.number.grouping(.never)) }
+            options = (try? c.decode([String].self, forKey: .options)) ?? []
+            required = (try? c.decode(Bool.self, forKey: .required)) ?? false
+        }
+    }
+
+    /// Addon má vlastní stránku s nastavením (`/configure`).
+    var isConfigurable: Bool { behaviorHints?.configurable == true || behaviorHints?.configurationRequired == true || !config.isEmpty }
 
     /// Položka `resources` je buď řetězec, nebo objekt.
     struct Resource: Decodable, Hashable {
@@ -63,7 +99,7 @@ struct Manifest: Decodable, Hashable {
     }
 
     private enum Keys: String, CodingKey {
-        case id, name, version, description, types, idPrefixes, resources, catalogs
+        case id, name, version, description, types, idPrefixes, resources, catalogs, config, behaviorHints
     }
 
     init(from decoder: Decoder) throws {
@@ -76,6 +112,8 @@ struct Manifest: Decodable, Hashable {
         idPrefixes = try c.decodeIfPresent([String].self, forKey: .idPrefixes)
         resources = try c.decodeIfPresent([Resource].self, forKey: .resources) ?? []
         catalogs = try c.decodeIfPresent([Catalog].self, forKey: .catalogs) ?? []
+        config = (try? c.decodeIfPresent([Lossy<ConfigField>].self, forKey: .config))?.compactMap(\.value) ?? []
+        behaviorHints = try? c.decodeIfPresent(Hints.self, forKey: .behaviorHints)
     }
 
     /// Umí addon obsloužit daný zdroj pro tento typ a ID?

@@ -143,6 +143,9 @@ struct AccountsView: View {
                 NavigationLink { DeepLSettingsView() } label: {
                     LabeledContent("DeepL", value: OnlineTranslator.deeplKey == nil ? "Nepřipojeno" : "Připojeno")
                 }
+                NavigationLink { OpenSubtitlesSettingsView() } label: {
+                    LabeledContent("OpenSubtitles", value: OpenSubtitlesSettings.isConfigured ? "Připojeno" : "Nepřipojeno")
+                }
                 ForEach(LLMTranslator.Provider.allCases, id: \.self) { provider in
                     NavigationLink { LLMSettingsView(provider: provider) } label: {
                         LabeledContent(provider.name, value: provider.key == nil ? "Nepřipojeno" : "Připojeno")
@@ -363,6 +366,15 @@ struct SubtitleLanguageSettingsView: View {
                 Text("Výchozí titulky")
             } footer: {
                 Text("Vyberou se titulky v preferovaném jazyce, když chybí, tak v záložním, a pak podle jazyků zařízení. Změna platí od dalšího spuštění videa.")
+            }
+
+            Section {
+                NavigationLink { OpenSubtitlesSettingsView() } label: {
+                    LabeledContent("OpenSubtitles", value: OpenSubtitlesSettings.autoSearch ? "Automaticky"
+                                   : OpenSubtitlesSettings.isConfigured ? "Ručně" : "Nepřipojeno")
+                }
+            } footer: {
+                Text("Titulky, které sedí na délku videa; chybějící může přeložit z angličtiny offline model.")
             }
 
             Section {

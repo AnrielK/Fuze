@@ -88,7 +88,8 @@ final class MPVPlayer {
     }
 
     /// Titulky se překládají na zařízení a kreslí v aplikaci.
-    let translating = PlaybackPreferences.translate && PlaybackPreferences.translateTarget != nil
+    /// Zapnuté v Nastavení, nebo kvůli anglickým titulkům z OpenSubtitles (přeloží je offline model).
+    let translating = PlaybackPreferences.translationActive
     /// Řádek titulků s časem, kdy se má ukázat (jen při překladu).
     typealias TimedLine = SubtitleCue
 
@@ -254,12 +255,18 @@ final class MPVPlayer {
                 return
             }
             temporaryFiles.append(file)
-            addedSubtitles.append((file.path, subtitle.languageName, subtitle.lang))
-            core?.command(["sub-add", file.path, "select", subtitle.languageName, subtitle.lang])
-            subtitleError = nil
+            addSubtitleFile(file, title: subtitle.languageName, lang: subtitle.lang)
         } catch {
             subtitleError = "Titulky se nepodařilo stáhnout: \(error.localizedDescription)"
         }
+    }
+
+    /// Místní soubor titulků (např. z OpenSubtitles); soubor se nemaže, patří schránce.
+    func addSubtitleFile(_ file: URL, title: String, lang: String) {
+        guard !isStopped else { return }
+        addedSubtitles.append((file.path, title, lang))
+        core?.command(["sub-add", file.path, "select", title, lang])
+        subtitleError = nil
     }
 
     // MARK: Pozadí

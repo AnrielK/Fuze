@@ -215,6 +215,22 @@ enum PlaybackPreferences {
     static var translateEngine: TranslationEngine {
         TranslationEngine(rawValue: defaults.string(forKey: translateEngineKey) ?? "") ?? .google
     }
+
+    /// Překlad zapnutý v Nastavení, nebo kvůli OpenSubtitles (anglické titulky místo chybějících).
+    static var translationActive: Bool {
+        (translate && translateTarget != nil) || OpenSubtitlesSettings.translatesFallback
+    }
+
+    /// Cílový jazyk překladu: z Nastavení, jinak jazyk titulků z OpenSubtitles.
+    static var activeTarget: String? {
+        if translate, let translateTarget { return translateTarget }
+        return OpenSubtitlesSettings.translatesFallback ? OpenSubtitlesSettings.language : nil
+    }
+
+    /// Překladač: z Nastavení, u záložních anglických titulků z OpenSubtitles offline model.
+    static var activeEngine: TranslationEngine {
+        translate && translateTarget != nil ? translateEngine : .offline
+    }
 }
 
 /// Online překlad titulků (Google bez klíče nebo DeepL s vlastním klíčem).
