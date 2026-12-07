@@ -215,7 +215,12 @@ final class MPVPlayer {
     func play() { core?.set("pause", "no") }
     func seek(to seconds: Double) { core?.command(["seek", String(seconds), "absolute"]) }
     func skip(_ seconds: Double) { core?.command(["seek", String(seconds), "relative"]) }
-    func setSpeed(_ speed: Double) { core?.set("speed", String(speed)) }
+    /// Nastavená rychlost přehrávání (pro zaškrtnutí v panelu).
+    private(set) var speed = 1.0
+    func setSpeed(_ speed: Double) {
+        self.speed = speed
+        core?.set("speed", String(speed))
+    }
     func selectAudio(_ id: Int) { core?.set("aid", String(id)) }
     func selectSubtitle(_ id: Int?) { core?.set("sid", id.map(String.init) ?? "no") }
     /// mpv si velikost vrstvy přečte jen při změně parametrů obrazu. Nepatrná změna poměru stran

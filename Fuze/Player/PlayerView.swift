@@ -18,7 +18,11 @@ struct PlayerView: View {
     @State private var subtitles: [SubtitleItem] = []
     /// Skutečná adresa videa (u Webshare odkaz vyžádaný z telefonu).
     @State private var playURL: URL?
+    /// Otevřené panely (titulky, zvuk, rychlost): mezitím se ovládání neschovává.
     @State private var subtitlePanel = false
+    @State private var audioPanel = false
+    @State private var speedPanel = false
+    private var panelOpen: Bool { subtitlePanel || audioPanel || speedPanel }
     /// Nalezené titulky z OpenSubtitles (nabídka titulků) a zda se právě hledá.
     @State private var openSubtitles: [OpenSubtitles.Subtitle] = []
     @State private var searchingOpenSubtitles = false
@@ -182,10 +186,10 @@ struct PlayerView: View {
         }
         .task(id: interaction) {
             try? await Task.sleep(for: .seconds(5))
-            if !Task.isCancelled && !player.isPaused && scrub == nil && !subtitlePanel { showControls = false }
+            if !Task.isCancelled && !player.isPaused && scrub == nil && !panelOpen { showControls = false }
         }
         // Po zavření panelu titulků běží odpočet skrytí ovládání znovu od začátku.
-        .onChange(of: subtitlePanel) { if !subtitlePanel { showControls = true; interaction += 1 } }
+        .onChange(of: panelOpen) { if !panelOpen { showControls = true; interaction += 1 } }
         .onChange(of: Int(player.currentTime / 5)) { saveProgress() }
         // Rozkoukané na jiném zařízení (Trakt) se dohledá, až je známá délka.
         .onChange(of: player.duration) {
@@ -257,7 +261,7 @@ struct PlayerView: View {
         }
     }
 
-    private var visible: Bool { showControls || player.isPaused || player.error != nil || subtitlePanel }
+    private var visible: Bool { showControls || player.isPaused || player.error != nil || panelOpen }
 
     private var playing: Bool { !player.isPaused }
 
@@ -674,7 +678,7 @@ struct PlayerView: View {
                            searching: searchingOpenSubtitles,
                            onSearch: { Task { await searchOpenSubtitles(auto: false) } },
                            onPick: { subtitle in Task { await loadOpenSubtitle(subtitle) } },
-                           showingSubtitles: $subtitlePanel)
+                           showingSubtitles: $subtitlePanel, showingAudio: $audioPanel, showingSpeed: $speedPanel)
             }
             if let message = player.subtitleError {
                 Text(message).font(.caption).padding(8).glassEffect()
@@ -842,6 +846,8 @@ private struct TrackMenus: View {
 
     /// Otevřený panel titulků (řídí ho přehrávač, aby se mezitím neschovalo ovládání).
     @Binding var showingSubtitles: Bool
+    @Binding var showingAudio: Bool
+    @Binding var showingSpeed: Bool
 
     private var openLanguages: [String] {
         var seen = Set<String>()
@@ -851,14 +857,14 @@ private struct TrackMenus: View {
 
     var body: some View {
         HStack {
-            Menu {
-                ForEach(player.tracks.filter { $0.type == "audio" }) { track in
-                    item(track.label, selected: track.selected) { player.selectAudio(track.id) }
-                }
-            } label: {
+            Button { showingAudio = true } label: {
                 Image(systemName: "waveform").frame(width: 28, height: 28)
             }
             .accessibilityLabel("Zvuk")
+            .popover(isPresented: $showingAudio, arrowEdge: .top) {
+                AudioPanel(player: player) { showingAudio = false }
+                    .presentationCompactAdaptation(.popover)
+            }
 
             // Vlastní panel místo systémové nabídky: ta se po otevření neaktualizuje (výsledky hledání)
             // a při překreslování přehrávače nejde posouvat.
@@ -879,14 +885,14 @@ private struct TrackMenus: View {
                     .presentationCompactAdaptation(.popover)
             }
 
-            Menu {
-                ForEach([0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { speed in
-                    Button("\(speed.formatted())×") { player.setSpeed(speed) }
-                }
-            } label: {
+            Button { showingSpeed = true } label: {
                 Image(systemName: "speedometer").frame(width: 28, height: 28)
             }
             .accessibilityLabel("Rychlost")
+            .popover(isPresented: $showingSpeed, arrowEdge: .top) {
+                SpeedPanel(player: player) { showingSpeed = false }
+                    .presentationCompactAdaptation(.popover)
+            }
         }
         .buttonStyle(.glass)
     }
@@ -917,34 +923,34 @@ private struct SubtitlePanel: View {
         let embedded = player.tracks.filter { $0.type == "sub" }
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                header("Titulky")
-                row("Vypnuto", selected: !embedded.contains(where: \.selected)) {
+                panelHeader("Titulky")
+                panelRow("Vypnuto", selected: !embedded.contains(where: \.selected)) {
                     player.selectSubtitle(nil)
                     close()
                 }
                 ForEach(embedded) { track in
                     // „Czech · Čeština[Forced] · subrip“ → jazyk nahoře, zbytek menším písmem.
                     let parts = track.label.components(separatedBy: " · ")
-                    row(parts.first ?? track.label, detail: parts.dropFirst().joined(separator: " · "),
+                    panelRow(parts.first ?? track.label, detail: parts.dropFirst().joined(panelSeparator: " · "),
                         selected: track.selected) {
                         player.selectSubtitle(track.id)
                         close()
                     }
                 }
                 if !subtitles.isEmpty {
-                    separator
-                    header("Z doplňků")
+                    panelSeparator
+                    panelHeader("Z doplňků")
                     ForEach(Array(subtitles.enumerated()), id: \.offset) { index, subtitle in
-                        row("\(subtitle.languageName) (\(index + 1))", icon: "puzzlepiece.extension") {
+                        panelRow("\(subtitle.languageName) (\(index + 1))", icon: "puzzlepiece.extension") {
                             close()
                             Task { await player.addSubtitle(subtitle) }
                         }
                     }
                 }
                 if openSubtitlesAvailable {
-                    separator
-                    header("OpenSubtitles")
-                    row(searching ? "Hledám…" : openSubtitles.isEmpty ? "Hledat titulky" : "Hledat znovu",
+                    panelSeparator
+                    panelHeader("OpenSubtitles")
+                    panelRow(searching ? "Hledám…" : openSubtitles.isEmpty ? "Hledat titulky" : "Hledat znovu",
                         icon: searching ? nil : "magnifyingglass", progress: searching, action: onSearch)
                         .disabled(searching)
                     if hiddenOpenSubtitles > 0 {
@@ -953,10 +959,10 @@ private struct SubtitlePanel: View {
                             .padding(.horizontal, 16).padding(.bottom, 8)
                     }
                     ForEach(languages, id: \.self) { language in
-                        separator
-                        header(Locale.current.localizedString(forLanguageCode: language)?.capitalized ?? language)
+                        panelSeparator
+                        panelHeader(Locale.current.localizedString(forLanguageCode: language)?.capitalized ?? language)
                         ForEach(openSubtitles.filter { $0.language == language }.prefix(25)) { subtitle in
-                            row(subtitle.release.isEmpty ? "Bez názvu" : subtitle.release, detail: notes(subtitle),
+                            panelRow(subtitle.release.isEmpty ? "Bez názvu" : subtitle.release, detail: notes(subtitle),
                                 icon: verified.contains(subtitle.fileID) || subtitle.hashMatch ? "checkmark.seal.fill"
                                     : subtitle.machineTranslated ? "cpu" : "captions.bubble",
                                 tint: verified.contains(subtitle.fileID) || subtitle.hashMatch ? .green : nil) {
@@ -970,65 +976,134 @@ private struct SubtitlePanel: View {
         }
         .scrollIndicators(.visible)
         .frame(width: 330)
-        .frame(maxHeight: maxHeight)
+        .frame(maxHeight: panelMaxHeight)
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Panel se musí vejít pod tlačítko celý, jinak iOS ořízne první a poslední položku
-    /// (na šířku je displej nízký).
-    private var maxHeight: CGFloat {
-        let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }.first ?? 700
-        return max(min(520, screen - 150), 200)
-    }
 
-    private func header(_ title: String) -> some View {
-        Text(title)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
-    }
 
-    private var separator: some View {
-        Rectangle().fill(.white.opacity(0.1)).frame(height: 1).padding(.horizontal, 14).padding(.vertical, 6)
-    }
 
-    private func row(_ title: String, detail: String = "", selected: Bool = false, icon: String? = nil,
-                     tint: Color? = nil, progress: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: "checkmark")
-                    .font(.body.weight(.semibold))
-                    .opacity(selected ? 1 : 0)
-                    .frame(width: 20)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.body).lineLimit(2).multilineTextAlignment(.leading)
-                    if !detail.isEmpty {
-                        Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                }
-                Spacer(minLength: 8)
-                if progress {
-                    ProgressView()
-                } else if let icon {
-                    Image(systemName: icon).foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
 
     private func notes(_ subtitle: OpenSubtitles.Subtitle) -> String {
         [verified.contains(subtitle.fileID) ? "sedí na délku" : subtitle.hashMatch ? "sedí na soubor" : nil,
          "\(subtitle.downloads.formatted(.number.notation(.compactName))) stažení",
          subtitle.hearingImpaired ? "pro neslyšící" : nil,
-         subtitle.machineTranslated ? "strojový překlad" : nil].compactMap { $0 }.joined(separator: " · ")
+         subtitle.machineTranslated ? "strojový překlad" : nil].compactMap { $0 }.joined(panelSeparator: " · ")
     }
+}
+
+
+/// Zvukové stopy: jazyk nahoře, kodek a kanály pod ním.
+private struct AudioPanel: View {
+    let player: MPVPlayer
+    let close: () -> Void
+
+    var body: some View {
+        let tracks = player.tracks.filter { $0.type == "audio" }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                panelHeader("Zvuk")
+                if tracks.isEmpty {
+                    Text("Žádné zvukové stopy").font(.body).foregroundStyle(.secondary)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                }
+                ForEach(tracks) { track in
+                    let parts = track.label.components(separatedBy: " · ")
+                    panelRow(parts.first ?? track.label, detail: parts.dropFirst().joined(separator: " · "),
+                             selected: track.selected) {
+                        player.selectAudio(track.id)
+                        close()
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .scrollIndicators(.visible)
+        .frame(width: 300)
+        .frame(maxHeight: panelMaxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Rychlost přehrávání.
+private struct SpeedPanel: View {
+    let player: MPVPlayer
+    let close: () -> Void
+    private let speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                panelHeader("Rychlost")
+                ForEach(speeds, id: \.self) { speed in
+                    panelRow(speed == 1 ? "Normální" : "\(speed.formatted())×",
+                             detail: speed == 1 ? "1×" : "",
+                             selected: abs(player.speed - speed) < 0.01) {
+                        player.setSpeed(speed)
+                        close()
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .scrollIndicators(.visible)
+        .frame(width: 240)
+        .frame(maxHeight: panelMaxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+// MARK: - Panely přehrávače (titulky, zvuk, rychlost) ve vzhledu systémové nabídky
+
+/// Panel se musí vejít pod tlačítko celý, jinak iOS ořízne první a poslední položku
+/// (na šířku je displej nízký).
+@MainActor
+private var panelMaxHeight: CGFloat {
+    let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }.first ?? 700
+    return max(min(520, screen - 150), 200)
+}
+
+private func panelHeader(_ title: String) -> some View {
+    Text(title)
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+}
+
+private var panelSeparator: some View {
+    Rectangle().fill(.white.opacity(0.1)).frame(height: 1).padding(.horizontal, 14).padding(.vertical, 6)
+}
+
+@MainActor
+private func panelRow(_ title: String, detail: String = "", selected: Bool = false, icon: String? = nil,
+                 tint: Color? = nil, progress: Bool = false, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark")
+                .font(.body.weight(.semibold))
+                .opacity(selected ? 1 : 0)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body).lineLimit(2).multilineTextAlignment(.leading)
+                if !detail.isEmpty {
+                    Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            Spacer(minLength: 8)
+            if progress {
+                ProgressView()
+            } else if let icon {
+                Image(systemName: icon).foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
 }
 
 /// Přeložené titulky kreslené aplikací (vlastní titulky mpv jsou při překladu schované).
