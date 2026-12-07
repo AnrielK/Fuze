@@ -206,15 +206,13 @@ actor OfflineTranslator {
         // Značky pro dotrénovaný model: jen jistý rod (hlas, popisek, oslovení) a oslovení podle volby
         // nebo scény. Nejistý odhad by model poslechl a zkazil rod, který by jinak trefil.
         // Oslovení skupiny platí pro tuto a další dvě repliky; pak množné číslo (vy) přebije tykání.
-        // Rozpis od jazykového modelu (hint.address) má přednost: zná postavy a vztahy mezi nimi.
-        if hint.address == nil, SubtitleText.addressesGroup(source) {
+        if SubtitleText.addressesGroup(source) {
             groupLines[scene] = 3
         }
-        let group = hint.address == .plural || hint.address == nil && groupLines[scene, default: 0] > 0
+        let group = groupLines[scene, default: 0] > 0
         groupLines[scene] = max(0, groupLines[scene, default: 0] - 1)
-        // Volba v nastavení (tykat/vykat všem) platí; „Podle scény“ nechá rozhodnout rozpis.
-        let planned = hint.address == .formal ? 1 : hint.address == .informal ? -1 : 0
-        let preference = group ? 1 : Self.formalityPreference != 0 ? Self.formalityPreference : planned
+        // Volba v nastavení (tykat/vykat všem); „Podle scény“ = bez značky, model rozhodne sám.
+        let preference = group ? 1 : Self.formalityPreference
         // Zkušební model Hy-MT3 (MLX): rod a oslovení dostane jako pokyn v zadání.
         if HyMT.isSelected {
             return try await HyMTTranslator.shared.translate(

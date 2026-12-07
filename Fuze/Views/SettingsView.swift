@@ -429,16 +429,16 @@ struct SubtitleLanguageSettingsView: View {
     }
 
     private var translationFooter: String {
-        let common = "Titulky se čtou s 8s předstihem a překládají dopředu, takže se rovnou ukazují přeložené. Věta rozdělená do více titulků se přeloží vcelku a pak se zase rozdělí; repliky dialogu, popisy zvuků a jména mluvčích se překládají zvlášť. Jazyk titulků se pozná sám. Funguje u textových titulků (SRT, ASS), ne u obrázkových (PGS). Po spuštění nebo přeskočení chybí prvních pár sekund titulků. Pod překladem se může ukazovat menším písmem i originál."
+        let common = "Titulky se překládají dopředu, takže se rovnou ukazují přeložené. Funguje u textových titulků (SRT, ASS), ne u obrázkových (PGS). Po spuštění nebo přeskočení chvíli chybí."
         switch P.TranslationEngine(rawValue: translateEngine) ?? .google {
         case .google:
-            return common + "\n\nGoogle nepotřebuje klíč. Spolu s replikou se posílají dvě předchozí jako kontext. Text titulků jde na servery Googlu a jde o neoficiální rozhraní, které může přestat fungovat."
+            return common + "\n\nGoogle nepotřebuje klíč, posílá i dvě předchozí repliky jako kontext. Neoficiální rozhraní, může přestat fungovat."
         case .deepl:
-            return common + "\n\nDeepL překládá nejlépe. Předchozí repliky se posílají jako kontext (nepočítá se do limitu), takže lépe drží rod a tykání/vykání. Jeden film má zhruba 50–80 tisíc znaků, limit bezplatného klíče najdeš v Účty → DeepL."
+            return common + "\n\nDeepL překládá velmi dobře a s kontextem lépe drží rod a tykání. Film má asi 50–80 tisíc znaků (limit v Účty → DeepL)."
         case .gemini, .openai, .claude:
-            return common + "\n\nJazykový model (Gemini, ChatGPT nebo Claude) s vlastním API klíčem překládá nejpřirozeněji: titulky posílá po dávkách desítek replik, takže vidí celou scénu a sám pozná, kdo s kým mluví (rod, tykání a vykání), a drží návaznost. Dostane i seznam postav z TMDB. Externí titulky přeloží celé dopředu, vložené po blocích, jak je přehrávač načítá. Film je zhruba 15–30 požadavků, takže stačí i bezplatný limit Gemini; text titulků jde na servery Googlu, OpenAI nebo Anthropicu."
+            return common + "\n\nJazykový model s vlastním klíčem překládá nejpřirozeněji: vidí celou scénu i postavy z TMDB, takže sám pozná rod a tykání. Film je asi 15–30 požadavků."
         case .offline:
-            return common + "\n\nOffline model (OPUS-MT od Helsinki-NLP, licence CC BY 4.0) běží celý v telefonu bez internetu. Překládá z angličtiny, takže zapni anglické titulky: malý do češtiny, velký (tc-big) do češtiny i slovenštiny a výrazně kvalitněji, ale je pomalejší. Z několika variant překladu vybírá tu, která ve scéně drží stejné tykání nebo vykání. Když navazuje na předchozí repliku, vidí model i ji a lépe drží číslo, rod a oslovení („Hectore, Parisi, pojďte.“ → „Napijte se se mnou.“); překlad pak trvá asi o polovinu déle. Rod mluvčího a oslovených pozná z oslovení v replikách („Helen, …“, „…, sir“), z popisků pro neslyšící a z postav v TMDB (potřebuje klíč TMDB); pak píše „Přišla jsem sama“ místo „Přišel jsem sám“. Rozpoznání hlasu pozná muže a ženu ze zvuku titulku (model voice-gender-classifier, MIT); zvuk bere z mezipaměti přehrávače, takže nic navíc nestahuje. Jména postav z TMDB skloňuje podle českých pravidel a rodu postavy („s Parisem“, ne „s Paříží“; „Briseis byla“, ne „Briseis byl“). Externí titulky (z addonu nebo WebDAV) přeloží celé dopředu od místa, kde zrovna jsi, takže nechybí ani po přeskočení. Kvalita je slabší než u DeepL."
+            return common + "\n\nOffline model běží v telefonu bez internetu (OPUS-MT, CC BY 4.0). Překládá z angličtiny, zapni anglické titulky. Varianty se značkami (v2–v4) dostávají rod mluvčího a osloveného z hlasu, oslovení v replikách a postav z TMDB; doporučená je v4. Stažených modelů může být víc, přepínají se bez mazání."
         case .onDevice:
             let status = switch appleStatus {
             case .installed: "Jazykový balíček pro tento jazyk je stažený."
@@ -842,14 +842,13 @@ struct TraktSettingsView: View {
 /// Stažení a smazání offline překladového modelu.
 private struct OfflineModelRow: View {
     @State private var store = OfflineModelStore.shared
-    @State private var variant = OfflineModelStore.shared.active ?? .tagged2
+    @State private var variant = OfflineModelStore.shared.active ?? .tagged4
     @AppStorage(PlaybackPreferences.translateTargetKey) private var translateTarget = ""
     @AppStorage(OfflineTranslator.contextKey) private var usesContext = true
     @AppStorage(OfflineTranslator.genderKey) private var usesGenderHints = true
     @AppStorage(VoiceGenderSettings.key) private var voiceGender = false
     @AppStorage(OfflineTranslator.namesKey) private var declinesNames = true
     @AppStorage(OfflineTranslator.formalityKey) private var formality = 0
-    @AppStorage(AddressPlanner.enabledKey) private var aiAddress = true
     @AppStorage(SpeakerDiagnostics.key) private var diagnostics = false
     @State private var voiceStore = VoiceModelStore.shared
     @State private var hyMT = HyMTModelStore.shared
@@ -942,20 +941,14 @@ private struct OfflineModelRow: View {
             Text("Raději tykat").tag(-1)
             Text("Raději vykat").tag(1)
         }
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle("Oslovení a rod podle AI", isOn: $aiAddress)
-                .disabled(!usesGenderHints)
-            Text(AddressPlanner.provider.map {
-                "\($0.name) jednou projde titulky a určí, kdo komu tyká, vyká a jakého je rodu. Překládá offline model, rozpis se uloží k filmu."
-            } ?? "Potřebuje API klíč pro Gemini, Claude nebo ChatGPT (Účty).")
-                .font(.caption).foregroundStyle(.secondary)
-        }
         Toggle("Rozpoznávat hlas (muž, nebo žena)", isOn: $voiceGender)
             .disabled(!usesGenderHints)
             .onChange(of: voiceGender) {
                 if voiceGender, !voiceStore.isInstalled { Task { await voiceStore.download() } }
             }
         Toggle("Ukazovat rozpoznání pod titulkem", isOn: $diagnostics)
+        Text("Navazování: model vidí předchozí repliku a drží číslo, rod a oslovení (překlad trvá asi o polovinu déle). Rod: z hlasu, z oslovení v replikách („…, sir“), popisků a postav z TMDB. Oslovení „Podle scény“ nechá tykání a vykání na modelu. Rozpoznání pod titulkem ukazuje, co aplikace o replice zjistila.")
+            .font(.caption).foregroundStyle(.secondary)
         if voiceGender {
             if voiceStore.progress != nil {
                 LabeledContent("Stahuji model hlasu") { ProgressView() }

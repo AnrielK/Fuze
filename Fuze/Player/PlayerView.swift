@@ -36,9 +36,7 @@ struct PlayerView: View {
     /// Postavy a jejich rod z TMDB (nápověda rodu pro offline překlad).
     @State private var cast = CastGenders()
     /// Rozpis oslovení a rodu od jazykového modelu pro offline překlad (text titulku → poznámka).
-    @State private var addressNotes: [String: AddressNote] = [:]
     /// Rozpis se právě připravuje (předpřeklad na něj chvíli počká).
-    @State private var planningAddress = false
     /// Rozpoznání hlasu (muž, nebo žena) v úsecích titulků, je-li zapnuté.
     @State private var voice: VoiceAnalyzer?
     /// Co se zjistilo o replikách (mluvčí, oslovený, otisk hlasu), sdílené živým překladem a předpřekladem,
@@ -146,7 +144,7 @@ struct PlayerView: View {
                     && VoiceModelStore.isInstalledOnDisk
                 let formality = [-1: "t", 1: "v"][OfflineTranslator.formalityPreference] ?? ""
                 let model = engine == .offline
-                    ? "\(HyMT.isSelected ? "hymt" + HyMT.source.rawValue + HyMTParameters.current.signature : store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")\(OfflineTranslator.usesGenderHints ? "g" : "")\(OfflineTranslator.declinesNames ? "n" : "")\(usesVoice ? "h" : "")\(formality)\(AddressPlanner.isEnabled && AddressPlanner.provider != nil ? "a" : "")r2" : ""
+                    ? "\(HyMT.isSelected ? "hymt" + HyMT.source.rawValue + HyMTParameters.current.signature : store.installedVariant?.rawValue ?? "")v\(store.installedVersion)\(OfflineTranslator.usesContext ? "c" : "")\(OfflineTranslator.usesGenderHints ? "g" : "")\(OfflineTranslator.declinesNames ? "n" : "")\(usesVoice ? "h" : "")\(formality)r2" : ""
                 let key = TranslationCache.key(video: context.key + model, engine: engine, target: target)
                 translationKey = key
                 // S diagnostikou se nic nenačítá, ať se každá replika rozpozná znovu a je vidět výsledek.
@@ -287,7 +285,6 @@ struct PlayerView: View {
             let before = speakers.previous
             let hint = speakers.hint(for: group, voice: heard?.recognized, voicePrint: heard?.voicePrint,
                                      next: next?.recognized, nextPrint: next?.voicePrint)
-                .merged(with: AddressNote.merged(group.map { addressNotes[$0.text] }))
             if let record = speakers.previous, let last = group.last { speakerMemory.store(record, text: last.text) }
             describe(group, heard: heard, next: next, before: before, hint: hint, speakers: speakers)
             var results: [String]?
@@ -338,10 +335,7 @@ struct PlayerView: View {
             await pretranslateWithModel(cues, provider: provider, target: target, total: total)
             return
         }
-        // Rozpis oslovení běží souběžně s překladem; předpřeklad si na dávky počká.
-        async let planned: Void = planAddress(cues)
         await pretranslateOffline(cues, target: target, total: total)
-        await planned
     }
 
     /// Název díla pro jazykový model: „Troja (2004)“, u seriálu i řada a díl.
@@ -355,26 +349,6 @@ struct PlayerView: View {
         return title
     }
 
-    /// Jazykový model jednou označí repliky (tykání/vykání/skupina, rod), offline model pak překládá se značkami.
-    private func planAddress(_ cues: [SubtitleCue]) async {
-        guard PlaybackPreferences.translateEngine == .offline, AddressPlanner.isEnabled,
-              OfflineTranslator.usesGenderHints, let provider = AddressPlanner.provider else { return }
-        let ordered = cues.sorted { $0.start < $1.start }
-        let start = ordered.firstIndex { $0.end >= player.time } ?? 0
-        planningAddress = true
-        defer { planningAddress = false }
-        do {
-            try await AddressPlanner.shared.plan(lines: ordered.map(\.text), start: start, work: workTitle,
-                                                 characters: cast.characters, provider: provider) { notes in
-                await MainActor.run { addressNotes = notes }
-            }
-        } catch is CancellationError {
-        } catch {
-            if !Task.isCancelled {
-                player.subtitleError = "Rozpis oslovení přes \(provider.name) se nepodařil (\(error.localizedDescription)), překládá se bez něj."
-            }
-        }
-    }
 
     /// Offline model po skupinách replik (s nápovědou rodu a hlasem), od aktuální pozice.
     /// - `showsProgress`: ukazovat průběh (u titulků čtených z mezipaměti ne, ty přibývají).
@@ -394,13 +368,6 @@ struct PlayerView: View {
                 try? await Task.sleep(for: .seconds(1))
                 continue
             }
-            // Rozpis oslovení od jazykového modelu přichází po dávkách; na dávku s touto skupinou chvíli počká.
-            var waited = 0
-            while planningAddress, group.contains(where: { addressNotes[$0.text] == nil }), waited < 60,
-                  !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                waited += 1
-            }
             var newScene = group[0].start - lastEnd > 20 || group[0].start < lastEnd - 1
             if newScene { speakers.reset() }
             await waitForCache(group)
@@ -411,7 +378,6 @@ struct PlayerView: View {
             let before = speakers.previous
             let hint = speakers.hint(for: group, voice: heard?.recognized, voicePrint: heard?.voicePrint,
                                      next: next?.recognized, nextPrint: next?.voicePrint)
-                .merged(with: AddressNote.merged(group.map { addressNotes[$0.text] }))
             if let record = speakers.previous, let last = group.last { speakerMemory.store(record, text: last.text) }
             describe(group, heard: heard, next: next, before: before, hint: hint, speakers: speakers)
             let results = await SubtitleGrouping.translate(group) { text in
@@ -511,10 +477,7 @@ struct PlayerView: View {
         if let provider = engine.llm {
             await pretranslateWithModel(cues, provider: provider, target: target, total: total, showsProgress: false)
         } else if engine == .offline {
-            // Rozpis oslovení i pro titulky vložené ve videu: doplní jen nově přečtené repliky.
-            async let planned: Void = planAddress(cues)
             await pretranslateOffline(cues, target: target, total: total, showsProgress: false)
-            await planned
         } else {
             var previous: [String] = []
             for cue in cues where cue.start >= player.time - 1 && translated[cue.text] == nil {
@@ -587,14 +550,6 @@ struct PlayerView: View {
         }
         if let addressee = hint.addressee {
             parts.append("k: \(name(addressee)) (\(speakers.addresseeSource?.rawValue ?? "?"))")
-        }
-        // Rozpis od jazykového modelu (přebíjí odhad oslovení a rod osloveného).
-        if let note = AddressNote.merged(group.map { addressNotes[$0.text] }) {
-            let address = [Addressing.informal: "ty", .formal: "vy", .plural: "skupina"][note.address ?? .informal]
-            parts.append("AI: " + [note.address.map { _ in address ?? "" }, note.speaker.map { "mluví " + name($0) },
-                                   note.addressee.map { "k " + name($0) }].compactMap { $0 }.joined(separator: ", "))
-        } else if planningAddress {
-            parts.append("AI: čeká se")
         }
         // Podobnost otisku hlasu s předchozí a následující replikou (1 = stejný hlas).
         var similarity = [("předtím", speakers.similarities.previous), ("další", speakers.similarities.next)]

@@ -11,11 +11,6 @@ enum Gender: String, Sendable, Hashable, Codable {
     case female, male
 }
 
-/// Jak replika oslovuje: tykání, vykání jedné osobě, nebo množné číslo (skupina).
-enum Addressing: String, Sendable, Hashable, Codable {
-    case informal = "T", formal = "V", plural = "P"
-}
-
 /// Projeví se rod mluvčího / osloveného v češtině? Jen když anglická věta obsahuje minulý čas,
 /// podmiňovací způsob nebo přídavné jméno u „I'm“/„you're“. Model dotrénovaný na značky by jinak rod
 /// ukázal násilím („Do you want…“ → „Chtěla bys…“ místo „Chceš…“).
@@ -59,8 +54,6 @@ struct GenderHint: Hashable, Sendable {
     /// smí přepsat tvary v hotovém překladu (GenderAgreement).
     var speakerCertain = false
     var addresseeCertain = false
-    /// Oslovení z rozpisu od jazykového modelu (AddressPlanner); nil = podle scény.
-    var address: Addressing?
 
     var isEmpty: Bool { speaker == nil && addressee == nil }
 
