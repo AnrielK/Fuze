@@ -187,6 +187,42 @@ struct MetaDetail: Decodable {
     let imdbID: String?
     let trailerStreams: [Lossy<Trailer>]?
     let videos: [Lossy<Video>]?
+    /// Rozšíření (scc-api, Nuvio): videa s typem, herci s fotkami, další údaje.
+    let trailers: [Lossy<TypedVideo>]?
+    let people: [Person]
+    let writer: [String]?
+    let country: String?
+    let language: String?
+    let released: String?
+    let certification: String?
+    let network: String?
+
+    /// Video s druhem (trailer, teaser, klip…), YouTube klíč.
+    struct TypedVideo: Decodable, Hashable {
+        let key: String
+        let name: String?
+        let type: String?
+    }
+
+    /// Herec z `app_extras.cast`.
+    struct Person: Decodable, Hashable {
+        let name: String
+        let character: String?
+        let photo: String?
+        let tmdbId: Int?
+
+        private enum Keys: String, CodingKey { case name, character, photo, tmdbId = "tmdb_id" }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            name = try c.decode(String.self, forKey: .name)
+            character = try? c.decode(String.self, forKey: .character)
+            photo = try? c.decode(String.self, forKey: .photo)
+            tmdbId = (try? c.decode(Int.self, forKey: .tmdbId)) ?? (try? c.decode(String.self, forKey: .tmdbId)).flatMap(Int.init)
+        }
+    }
+
+    private struct Extras: Decodable { let cast: [Lossy<Person>]? }
 
     struct Trailer: Decodable, Hashable {
         let title: String?
@@ -233,6 +269,8 @@ struct MetaDetail: Decodable {
     private enum Keys: String, CodingKey {
         case name, description, poster, background, logo, releaseInfo, genres, imdbRating, runtime, videos
         case cast, director, trailerStreams
+        case trailers, writer, country, language, released, certification, network
+        case appExtras = "app_extras"
         case imdbID = "imdb_id"
     }
 
@@ -251,6 +289,14 @@ struct MetaDetail: Decodable {
         director = try? c.decode([String].self, forKey: .director)
         imdbID = try? c.decode(String.self, forKey: .imdbID)
         trailerStreams = try? c.decode([Lossy<Trailer>].self, forKey: .trailerStreams)
+        trailers = try? c.decode([Lossy<TypedVideo>].self, forKey: .trailers)
+        people = (try? c.decode(Extras.self, forKey: .appExtras))?.cast?.compactMap(\.value) ?? []
+        writer = try? c.decode([String].self, forKey: .writer)
+        country = try? c.decode(String.self, forKey: .country)
+        language = try? c.decode(String.self, forKey: .language)
+        released = try? c.decode(String.self, forKey: .released)
+        certification = try? c.decode(String.self, forKey: .certification)
+        network = try? c.decode(String.self, forKey: .network)
         // Některé addony posílají rok jako číslo.
         releaseInfo = (try? c.decode(String.self, forKey: .releaseInfo))
             ?? (try? c.decode(Int.self, forKey: .releaseInfo)).map(String.init)

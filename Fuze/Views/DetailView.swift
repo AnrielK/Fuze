@@ -22,6 +22,9 @@ struct DetailView: View {
     @State private var providers: TMDBProviders?
     @State private var collection: (name: String, parts: [MetaPreview])?
     @State private var shuffled: PlaybackContext?
+    /// Vybraný druh videí a profese lidí (prázdné = výchozí).
+    @State private var videoType = ""
+    @State private var department = "Acting"
 
     private var videos: [MetaDetail.Video] { meta?.videos?.compactMap(\.value) ?? [] }
     /// Speciály (řada 0) až na konec.
@@ -40,26 +43,124 @@ struct DetailView: View {
         MetadataPreferences.primary(for: item.type) == .addon || MetadataPreferences.fallback(for: item.type)
     }
 
-    private var trailers: [TMDBVideo] {
-        if let list = info?.trailers, !list.isEmpty { return list }
-        guard usesAddon else { return [] }
-        return (meta?.trailerStreams ?? []).compactMap(\.value).map { TMDBVideo(key: $0.ytId, name: $0.title ?? "Trailer") }
+    private var primaryIsAddon: Bool { MetadataPreferences.primary(for: item.type) == .addon }
+
+    /// Hlavní zdroj první, druhý (když je povolený) doplní, co v prvním chybí.
+    private func merge<T>(_ tmdbList: [T], _ sccList: [T], key: (T) -> String) -> [T] {
+        let first = primaryIsAddon ? sccList : tmdbList
+        let second = primaryIsAddon ? tmdbList : sccList
+        let keys = Set(first.map(key))
+        return first + second.filter { !keys.contains(key($0)) }
     }
 
-    private var cast: [TMDBPerson] {
-        if let list = info?.cast, !list.isEmpty { return list }
-        guard usesAddon else { return [] }
-        return (meta?.cast ?? []).enumerated().map { TMDBPerson(id: $0.offset, name: $0.element, role: nil, photo: nil) }
+    // MARK: Videa
+
+    /// Videa ze SCC: `trailers` s druhem (scc-api), jinak Stremio `trailerStreams`.
+    private var sccVideos: [TMDBVideo] {
+        guard usesAddon, let meta else { return [] }
+        let typed = (meta.trailers ?? []).compactMap(\.value).map {
+            let type = TMDBVideo.normalized($0.type)
+            return TMDBVideo(key: $0.key, name: $0.name ?? TMDBVideo.typeTitle(type), type: type)
+        }
+        if !typed.isEmpty { return typed }
+        return (meta.trailerStreams ?? []).compactMap(\.value).map { TMDBVideo(key: $0.ytId, name: $0.title ?? "Trailer") }
+    }
+
+    private var videos: [TMDBVideo] {
+        merge(usesTMDB ? info?.trailers ?? [] : [], sccVideos, key: \.key)
+    }
+
+    private var videoTypes: [String] {
+        var seen = Set<String>()
+        return videos.map(\.type).filter { seen.insert($0).inserted }
+            .sorted { (TMDBVideo.typeOrder.firstIndex(of: $0) ?? 99) < (TMDBVideo.typeOrder.firstIndex(of: $1) ?? 99) }
+    }
+
+    /// Výchozí druh: trailery, když jsou, jinak vše.
+    private var currentVideoType: String {
+        if videoType == "all" || videoTypes.contains(videoType) { return videoType }
+        return videoTypes.contains("Trailer") ? "Trailer" : "all"
+    }
+
+    private var videoOptions: [(id: String, title: String)] {
+        [("all", "Vše")] + videoTypes.map { ($0, TMDBVideo.typeTitle($0)) }
+    }
+
+    private var shownVideos: [TMDBVideo] {
+        currentVideoType == "all" ? videos : videos.filter { $0.type == currentVideoType }
+    }
+
+    // MARK: Lidé
+
+    /// Lidé ze SCC: herci s fotkou a rolí (`app_extras`), jinak jména; režie a scénář.
+    private var sccPeople: [TMDBPerson] {
+        guard usesAddon, let meta else { return [] }
+        let canOpen = tmdb.client != nil
+        var list: [TMDBPerson] = meta.people.enumerated().map { index, person in
+            TMDBPerson(id: person.tmdbId ?? -(index + 1), name: person.name, role: person.character,
+                       photo: person.photo.flatMap(URL.init(string:)), linked: canOpen && person.tmdbId != nil)
+        }
+        if list.isEmpty {
+            list = (meta.cast ?? []).enumerated().map {
+                TMDBPerson(id: -($0.offset + 1), name: $0.element, role: nil, photo: nil, linked: false)
+            }
+        }
+        list += (meta.director ?? []).enumerated().map {
+            TMDBPerson(id: -(1000 + $0.offset), name: $0.element, role: "Režie", photo: nil, department: "Directing", linked: false)
+        }
+        list += (meta.writer ?? []).enumerated().map {
+            TMDBPerson(id: -(2000 + $0.offset), name: $0.element, role: "Scénář", photo: nil, department: "Writing", linked: false)
+        }
+        return list
+    }
+
+    private var people: [TMDBPerson] {
+        let fromTMDB = usesTMDB ? (info?.cast ?? []) + (info?.crew ?? []) : []
+        return merge(fromTMDB, sccPeople) { "\($0.department)|\($0.name.lowercased())" }
+    }
+
+    private var departments: [String] {
+        var seen = Set<String>()
+        return people.map(\.department).filter { seen.insert($0).inserted }
+            .sorted { (TMDBPerson.departmentOrder.firstIndex(of: $0) ?? 99) < (TMDBPerson.departmentOrder.firstIndex(of: $1) ?? 99) }
+    }
+
+    private var currentDepartment: String {
+        departments.contains(department) ? department : (departments.contains("Acting") ? "Acting" : departments.first ?? "Acting")
+    }
+
+    private var shownPeople: [TMDBPerson] { people.filter { $0.department == currentDepartment } }
+
+    // MARK: Informace
+
+    /// Údaje ze SCC (tvoje API) pro sekci Informace.
+    private var sccAbout: [(String, String)] {
+        guard usesAddon, let meta else { return [] }
+        var rows: [(String, String)] = []
+        if let director = meta.director, !director.isEmpty { rows.append(("Režie", director.joined(separator: ", "))) }
+        if let writer = meta.writer, !writer.isEmpty { rows.append(("Scénář", writer.joined(separator: ", "))) }
+        if let released = meta.released.flatMap(Self.date) { rows.append(("Premiéra", released)) }
+        if let runtime = meta.runtime, !runtime.isEmpty { rows.append(("Délka", runtime)) }
+        if let genres = meta.genres, !genres.isEmpty { rows.append(("Žánr", genres.joined(separator: ", "))) }
+        if let country = meta.country, !country.isEmpty { rows.append(("Země", country)) }
+        if let language = meta.language, !language.isEmpty {
+            rows.append(("Jazyk", Locale.current.localizedString(forLanguageCode: language.lowercased())?.capitalized ?? language))
+        }
+        if let network = meta.network, !network.isEmpty { rows.append(("Studio", network)) }
+        if let certification = meta.certification, !certification.isEmpty { rows.append(("Přístupnost", certification)) }
+        return rows
     }
 
     private var about: [(String, String)] {
-        var rows = info?.about ?? []
-        guard usesAddon else { return rows }
-        if let director = meta?.director, !director.isEmpty, !rows.contains(where: { $0.0 == "Režie" }) {
-            rows.insert(("Režie", director.joined(separator: ", ")), at: 0)
-        }
-        if info == nil, let genres = meta?.genres, !genres.isEmpty { rows.append(("Žánr", genres.joined(separator: ", "))) }
-        return rows
+        merge(usesTMDB ? info?.about ?? [] : [], sccAbout) { $0.0 }
+    }
+
+    private static func date(_ text: String) -> String? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let date = formatter.date(from: String(text.prefix(10))) else { return text.isEmpty ? nil : text }
+        return date.formatted(.dateTime.day().month(.wide).year())
     }
 
     private var displayName: String {
@@ -123,11 +224,17 @@ struct DetailView: View {
                         .padding(.horizontal)
                 }
                 if isSeries { episodesSection }
-                if !trailers.isEmpty {
-                    CollapsibleSection(title: "Trailery") { trailerRow(trailers) }
+                if !videos.isEmpty {
+                    PickerSection(options: videoOptions,
+                                  selection: Binding(get: { currentVideoType }, set: { videoType = $0 })) {
+                        trailerRow(shownVideos)
+                    }
                 }
-                if !cast.isEmpty {
-                    CollapsibleSection(title: "Obsazení") { CastRow(cast: cast, linked: info?.cast.isEmpty == false) }
+                if !people.isEmpty {
+                    PickerSection(options: departments.map { ($0, TMDBPerson.departmentTitle($0)) },
+                                  selection: Binding(get: { currentDepartment }, set: { department = $0 })) {
+                        CastRow(cast: shownPeople)
+                    }
                 }
                 if !about.isEmpty {
                     PlainSection(title: "Informace") { aboutSection(about) }
