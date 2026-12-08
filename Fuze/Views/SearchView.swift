@@ -77,6 +77,7 @@ struct SearchView: View {
                 .padding(.horizontal, 18)
                 .padding(.vertical, 14)
                 .glassEffect(.regular.interactive(), in: .capsule)
+                .overlay(Capsule().stroke(.white.opacity(0.25)))
                 .padding(.horizontal)
                 .padding(.bottom, 8)
             }
@@ -405,7 +406,7 @@ struct PersonView: View {
             }
             .padding(10)
             .background(.white.opacity(0.05), in: .rect(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.22)))
         }
         .buttonStyle(.plain)
     }

@@ -204,7 +204,7 @@ private struct StreamCard: View {
                 .font(.system(size: 13, weight: .heavy, design: .rounded))
                 .frame(width: 52, height: 34)
                 .background(.white.opacity(quality == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.3)))
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline).lineLimit(2)
                 ForEach(Array(details.prefix(4).enumerated()), id: \.offset) { _, line in
@@ -217,7 +217,7 @@ private struct StreamCard: View {
                                 .font(.caption2.weight(.bold))
                                 .padding(.horizontal, 7).padding(.vertical, 3)
                                 .background(.white.opacity(0.1), in: .capsule)
-                                .overlay(Capsule().stroke(.white.opacity(0.15)))
+                                .overlay(Capsule().stroke(.white.opacity(0.3)))
                         }
                     }
                     .padding(.top, 2)
@@ -228,6 +228,7 @@ private struct StreamCard: View {
                 .font(.subheadline.weight(.bold))
                 .frame(width: 36, height: 36)
                 .background(.white.opacity(0.12), in: .circle)
+                .overlay(Circle().stroke(.white.opacity(0.25)))
                 .padding(.top, 2)
         }
         .padding(14)

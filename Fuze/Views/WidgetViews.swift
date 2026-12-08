@@ -90,9 +90,8 @@ struct ItemLink<Label: View>: View {
             Button(action: { streams = context }, label: label)
                 .buttonStyle(.plain)
                 // Přes celý displej jako editor widgetů (průsvitné sklo).
-                .fullScreenCover(item: $streams) { context in
+                .glassCover(item: $streams, url: ambient.url) { context in
                     NavigationStack { StreamsView(context: context, modal: true) }
-                        .presentationBackground { GlassSheetBackground(url: ambient.url) }
                 }
         } else if let context = item.context {
             NavigationLink(value: context, label: label).buttonStyle(.plain)

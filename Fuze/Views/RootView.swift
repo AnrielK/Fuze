@@ -26,9 +26,6 @@ struct RootView: View {
         }
         // Přes celý displej jako editor widgetů: pod sklem prosvítá rozmazaný obsah
         // (klasické okno ho iOS ztmaví a sklo pak působí šedě).
-        .fullScreenCover(isPresented: $searching) {
-            SearchView()
-                .presentationBackground { GlassSheetBackground(url: ambient.url) }
-        }
+        .glassCover(isPresented: $searching, url: ambient.url) { SearchView() }
     }
 }

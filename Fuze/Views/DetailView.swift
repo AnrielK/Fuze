@@ -359,9 +359,8 @@ struct DetailView: View {
         }
         // Zdroje se otevírají jako skleněné okno ve stylu vyhledávání.
         // Přes celý displej jako editor widgetů (průsvitné sklo).
-        .fullScreenCover(item: $shuffled) { context in
+        .glassCover(item: $shuffled, url: art.image ?? art.backdrop) { context in
             NavigationStack { StreamsView(context: context, modal: true) }
-                .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
         }
     }
 

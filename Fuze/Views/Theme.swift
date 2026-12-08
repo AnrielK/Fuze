@@ -171,3 +171,71 @@ struct GlassSheetBackground: View {
         .ignoresSafeArea()
     }
 }
+
+/// Skleněné okno vysouvané zespodu: přes celý displej (pod sklem prosvítá obsah
+/// bez ztmavení jako v editoru widgetů), ale s mezerou nahoře, zaoblenými rohy
+/// a zavřením stažením dolů jako klasické okno.
+struct GlassCover<Content: View>: View {
+    let url: URL?
+    @ViewBuilder let content: () -> Content
+    @Environment(\.dismiss) private var dismiss
+    @State private var drag: CGFloat = 0
+    private let gap: CGFloat = 10
+    private let shape = RoundedRectangle(cornerRadius: 38, style: .continuous)
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            content()
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 38, topTrailingRadius: 38, style: .continuous))
+                .padding(.top, gap)
+            Capsule()
+                .fill(.white.opacity(0.4))
+                .frame(width: 36, height: 5)
+                .padding(.top, gap + 6)
+                .allowsHitTesting(false)
+        }
+        .offset(y: drag)
+        // Sklo jako pozadí prezentace (stejně jako editor widgetů), tvarované do okna.
+        .presentationBackground {
+            GlassSheetBackground(url: url)
+                .containerShape(shape)
+                .clipShape(shape)
+                .padding(.top, gap)
+                .ignoresSafeArea(.all, edges: .bottom)
+                .offset(y: drag)
+        }
+        // Stažení dolů za horní část okna (záhlaví), obsah se dál normálně posouvá.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 12)
+                .onChanged { value in
+                    guard value.startLocation.y < 90 else { return }
+                    drag = max(0, value.translation.height)
+                }
+                .onEnded { value in
+                    guard value.startLocation.y < 90 else { return }
+                    if value.translation.height > 120 || value.predictedEndTranslation.height > 320 {
+                        dismiss()
+                    } else {
+                        withAnimation(.spring(duration: 0.3)) { drag = 0 }
+                    }
+                }
+        )
+    }
+}
+
+extension View {
+    /// Skleněné okno zespodu (viz GlassCover).
+    func glassCover<Content: View>(isPresented: Binding<Bool>, url: URL?,
+                                   @ViewBuilder content: @escaping () -> Content) -> some View {
+        fullScreenCover(isPresented: isPresented) {
+            GlassCover(url: url, content: content)
+        }
+    }
+
+    func glassCover<Item: Identifiable, Content: View>(item: Binding<Item?>, url: URL?,
+                                                       @ViewBuilder content: @escaping (Item) -> Content) -> some View {
+        fullScreenCover(item: item) { value in
+            GlassCover(url: url) { content(value) }
+        }
+    }
+}
