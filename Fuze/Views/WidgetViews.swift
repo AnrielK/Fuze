@@ -93,6 +93,8 @@ struct ItemLink<Label: View>: View {
                     NavigationStack { StreamsView(context: context, modal: true) }
                         .presentationDetents([.large])
                         .presentationBackground { GlassSheetBackground(url: ambient.url) }
+                        // Bez ztmavení obsahu pod oknem – průsvitné jako editor widgetů.
+                        .presentationBackgroundInteraction(.enabled(upThrough: .large))
                 }
         } else if let context = item.context {
             NavigationLink(value: context, label: label).buttonStyle(.plain)

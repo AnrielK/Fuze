@@ -362,6 +362,8 @@ struct DetailView: View {
             NavigationStack { StreamsView(context: context, modal: true) }
                 .presentationDetents([.large])
                 .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
+                // Bez ztmavení obsahu pod oknem – průsvitné jako editor widgetů.
+                .presentationBackgroundInteraction(.enabled(upThrough: .large))
         }
     }
 

@@ -29,6 +29,8 @@ struct RootView: View {
                 .presentationDetents([.large])
                 // Poloprůhledné: pod oknem prosvítá obsah.
                 .presentationBackground { GlassSheetBackground(url: ambient.url) }
+                // Bez ztmavení obsahu pod oknem – průsvitné jako editor widgetů.
+                .presentationBackgroundInteraction(.enabled(upThrough: .large))
         }
     }
 }
