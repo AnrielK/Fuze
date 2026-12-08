@@ -4,7 +4,7 @@ import Foundation
 /// začínají závěrečné titulky (další díl).
 struct SkipSegment: Equatable, Sendable {
     enum Kind: String, Sendable { case intro, recap, credits, preview }
-    enum Source: String, Sendable { case chapters, theIntroDB, introDB, subtitles, learned }
+    enum Source: String, Sendable { case chapters, theIntroDB, introDB, subtitles, vision, learned }
 
     let kind: Kind
     let start: Double

@@ -252,6 +252,11 @@ struct PlayerView: View {
             guard embeddedCreditsWatch else { return }
             await watchEmbeddedCredits()
         }
+        // Snímky ke konci: rozpoznání textu (Vision) pozná začínající titulky.
+        .task(id: visionCreditsWatch) {
+            guard visionCreditsWatch else { return }
+            await watchVisionCredits()
+        }
         // Rozpoznaný začátek titulků se zapamatuje pro další díly seriálu.
         .onChange(of: segments.first { $0.kind == .credits && $0.source != .learned }?.start) { _, start in
             guard let start, context.season != nil, player.duration > start else { return }
@@ -718,6 +723,35 @@ struct PlayerView: View {
         guard let track = player.tracks.first(where: { $0.type == "sub" && $0.selected }),
               track.externalFile == nil, track.isTextSubtitle else { return false }
         return !segments.contains { $0.kind == .credits && $0.source != .learned }
+    }
+
+    /// Snímky se zkoumají v posledních 12 minutách dílu, dokud se začátek titulků nenajde jinak.
+    private var visionCreditsWatch: Bool {
+        PlaybackPreferences.skipSegments && context.season != nil && player.duration > 600 && remaining <= 720
+            && player.isLoaded && !player.hasEnded && !player.isPaused
+            && !segments.contains { $0.kind == .credits && $0.source != .learned }
+    }
+
+    /// Každé 4 s snímek obrazu; tři snímky s titulky po sobě = titulky začaly u prvního z nich.
+    private func watchVisionCredits() async {
+        var run: [Double] = []
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(4))
+            let time = player.currentTime
+            guard let frame = await player.snapshot(), !Task.isCancelled else { continue }
+            if await CreditsDetector.isCredits(frame) {
+                // Po přetočení se řada počítá znovu.
+                if let last = run.last, time - last > 12 || time < last { run = [] }
+                run.append(time)
+                if run.count >= 3 {
+                    let credits = SkipSegment(kind: .credits, start: max(run[0] - 2, 0), end: nil, source: .vision)
+                    segments = SkipSegments.merge([segments.filter { $0.source != .learned }, [credits]])
+                    return
+                }
+            } else {
+                run = []
+            }
+        }
     }
 
     /// Čte z mezipaměti titulky před přehrávanou pozicí. Když mezipaměť sahá až na konec,

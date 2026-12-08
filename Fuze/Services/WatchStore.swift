@@ -11,6 +11,15 @@ struct PlaybackContext: Codable, Hashable {
     var episode: Int? = nil
 
     var key: String { "\(item.type)|\(videoID)" }
+
+    /// Stejný titul pod různými id (Stream Cinema dřív `scc:<oid>:tt…`, teď `scc:<oid>`;
+    /// Trakt podle IMDb) má stejný klíč: IMDb id, jinak id bez zašitého tt.
+    var canonicalKey: String {
+        let base = TMDBClient.imdbID(in: item.id)
+            ?? item.id.split(separator: ":").filter { !($0.hasPrefix("tt") && $0.dropFirst(2).allSatisfy(\.isNumber)) }
+                .joined(separator: ":")
+        return "\(item.type)|\(base)|\(season ?? -1)|\(episode ?? -1)"
+    }
 }
 
 extension PlaybackContext: Identifiable {
@@ -45,7 +54,13 @@ final class WatchStore {
 
     init() {
         let data = UserDefaults.standard.data(forKey: WatchStore.key)
-        entries = data.flatMap { try? JSONDecoder().decode([WatchEntry].self, from: $0) } ?? []
+        entries = Self.unique(data.flatMap { try? JSONDecoder().decode([WatchEntry].self, from: $0) } ?? [])
+    }
+
+    /// Každý titul jen jednou (nejnovější záznam).
+    static func unique(_ list: [WatchEntry]) -> [WatchEntry] {
+        var seen = Set<String>()
+        return list.sorted { $0.updated > $1.updated }.filter { seen.insert($0.context.canonicalKey).inserted }
     }
 
     func position(for context: PlaybackContext) -> Double {
@@ -59,7 +74,7 @@ final class WatchStore {
             markWatched(context)
             return
         }
-        entries.removeAll { $0.id == context.key }
+        entries.removeAll { $0.id == context.key || $0.context.canonicalKey == context.canonicalKey }
         entries.insert(WatchEntry(context: context, position: position, duration: duration, updated: .now), at: 0)
         entries = Array(entries.prefix(50))
         save()
@@ -115,7 +130,7 @@ final class WatchStore {
     }
 
     func remove(_ context: PlaybackContext) {
-        entries.removeAll { $0.id == context.key }
+        entries.removeAll { $0.id == context.key || $0.context.canonicalKey == context.canonicalKey }
         save()
     }
 

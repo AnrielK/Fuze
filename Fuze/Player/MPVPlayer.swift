@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import ImageIO
 import QuartzCore
 import UIKit
 
@@ -288,6 +289,28 @@ final class MPVPlayer {
             guard let time = core.string("chapter-list/\(index)/time").flatMap(Double.init) else { return nil }
             return (core.string("chapter-list/\(index)/title") ?? "", time)
         }
+    }
+
+    /// Snímek právě přehrávaného obrazu (bez titulků), zmenšený na šířku nejvýš 1280 px.
+    func snapshot() async -> CGImage? {
+        guard let core, isLoaded else { return nil }
+        let file = URL.temporaryDirectory.appending(path: "fuze-frame-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        core.set("screenshot-format", "jpg")
+        core.set("screenshot-jpeg-quality", "70")
+        core.command(["screenshot-to-file", file.path, "video"])
+        // Příkaz běží asynchronně: počkat, až je soubor zapsaný celý.
+        var lastSize = -1
+        for _ in 0..<20 {
+            try? await Task.sleep(for: .milliseconds(150))
+            let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
+            if size > 0 && size == lastSize { break }
+            lastSize = size
+        }
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 1280]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
     /// Řádky vybraných (jinak prvních přidaných) externích titulků; vložené stopy číst nejde.
