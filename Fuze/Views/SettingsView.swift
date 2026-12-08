@@ -167,6 +167,7 @@ struct MetadataSettingsView: View {
     @AppStorage(MetadataPreferences.fallbackKey("movie")) private var movieFallback = true
     @AppStorage(MetadataPreferences.primaryKey("series")) private var seriesPrimary = MetadataPreferences.Source.tmdb.rawValue
     @AppStorage(MetadataPreferences.fallbackKey("series")) private var seriesFallback = true
+    @AppStorage(MetadataPreferences.extendedKey) private var extended = false
     @State private var input = ""
     @State private var message: String?
     @State private var busy = false
@@ -175,6 +176,13 @@ struct MetadataSettingsView: View {
         Form {
             sourceSection("Filmy", type: "movie", primary: $moviePrimary, fallback: $movieFallback)
             sourceSection("Seriály", type: "series", primary: $seriesPrimary, fallback: $seriesFallback)
+            Section {
+                Toggle("Zobrazit rozšířené", isOn: $extended)
+            } header: {
+                Text("Informace")
+            } footer: {
+                Text("V detailu se vždy ukáže stav, délka, země a produkce (u TMDB i rozpočet a tržby), ze SCC i z TMDB stejně. Rozšířené přidají režii, scénář, premiéru, žánr, jazyk a přístupnost.")
+            }
             Section {
                 LabeledContent("Stav", value: tmdb.credential.isEmpty ? "Nepřipojeno" : "Připojeno")
                 if tmdb.credential.isEmpty {

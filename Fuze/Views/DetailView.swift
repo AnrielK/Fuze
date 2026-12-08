@@ -25,6 +25,7 @@ struct DetailView: View {
     /// Vybraný druh videí a profese lidí (prázdné = výchozí).
     @State private var videoType = ""
     @State private var department = "Acting"
+    @State private var extendedInfo = MetadataPreferences.extended
 
     private var videos: [MetaDetail.Video] { meta?.videos?.compactMap(\.value) ?? [] }
     /// Speciály (řada 0) až na konec.
@@ -133,26 +134,80 @@ struct DetailView: View {
 
     // MARK: Informace
 
-    /// Údaje ze SCC (tvoje API) pro sekci Informace.
-    private var sccAbout: [(String, String)] {
-        guard usesAddon, let meta else { return [] }
-        var rows: [(String, String)] = []
-        if let director = meta.director, !director.isEmpty { rows.append(("Režie", director.joined(separator: ", "))) }
-        if let writer = meta.writer, !writer.isEmpty { rows.append(("Scénář", writer.joined(separator: ", "))) }
-        if let released = meta.released.flatMap(Self.date) { rows.append(("Premiéra", released)) }
-        if let runtime = meta.runtime, !runtime.isEmpty { rows.append(("Délka", runtime)) }
-        if let genres = meta.genres, !genres.isEmpty { rows.append(("Žánr", genres.joined(separator: ", "))) }
-        if let country = meta.country, !country.isEmpty { rows.append(("Země", country)) }
-        if let language = meta.language, !language.isEmpty {
-            rows.append(("Jazyk", Locale.current.localizedString(forLanguageCode: language.lowercased())?.capitalized ?? language))
+    /// Položky sekce Informace v pevném pořadí; obě zdroje vracejí stejné položky ve stejném tvaru.
+    private static let aboutKeys = ["Stav", "Délka", "Země", "Produkce", "Rozpočet", "Tržby"]
+    /// Navíc s Nastavení → Metadata → Zobrazit rozšířené.
+    private static let extendedKeys = ["Režie", "Scénář", "Premiéra", "Žánr", "Jazyk", "Přístupnost"]
+
+    /// Informace z TMDB.
+    private var tmdbAbout: [String: String] {
+        guard usesTMDB, let info else { return [:] }
+        var rows = Dictionary(info.about, uniquingKeysWith: { first, _ in first })
+        let directors = info.crew.filter { $0.role == "Director" }.map(\.name)
+        if !directors.isEmpty { rows["Režie"] = directors.joined(separator: ", ") }
+        let writers = info.crew.filter { $0.department == "Writing" }.map(\.name)
+        var seen = Set<String>()
+        let unique = writers.filter { seen.insert($0).inserted }
+        if !unique.isEmpty { rows["Scénář"] = unique.prefix(3).joined(separator: ", ") }
+        if !info.genres.isEmpty { rows["Žánr"] = info.genres.joined(separator: ", ") }
+        if let certification = info.certification { rows["Přístupnost"] = certification }
+        return rows
+    }
+
+    /// Informace ze SCC (tvoje API), převedené do stejné podoby jako z TMDB.
+    private var sccAbout: [String: String] {
+        guard usesAddon, let meta else { return [:] }
+        var rows: [String: String] = [:]
+        if !isSeries, let released = meta.released, released.count >= 10 {
+            rows["Stav"] = String(released.prefix(10)) <= Self.todayText ? "Vydáno" : "Ohlášeno"
         }
-        if let network = meta.network, !network.isEmpty { rows.append(("Studio", network)) }
-        if let certification = meta.certification, !certification.isEmpty { rows.append(("Přístupnost", certification)) }
+        if let runtime = meta.runtime.flatMap(Self.minutes), runtime > 0 {
+            rows["Délka"] = Duration.seconds(runtime * 60).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+        }
+        if let country = meta.country, !country.isEmpty {
+            rows["Země"] = country.split(separator: ",").map { code in
+                let value = code.trimmingCharacters(in: .whitespaces)
+                return Locale.current.localizedString(forRegionCode: value) ?? value
+            }.joined(separator: ", ")
+        }
+        if let network = meta.network, !network.isEmpty { rows["Produkce"] = network }
+        if let director = meta.director, !director.isEmpty { rows["Režie"] = director.joined(separator: ", ") }
+        if let writer = meta.writer, !writer.isEmpty { rows["Scénář"] = writer.joined(separator: ", ") }
+        if let released = meta.released.flatMap(Self.date) { rows["Premiéra"] = released }
+        if let genres = meta.genres, !genres.isEmpty { rows["Žánr"] = genres.joined(separator: ", ") }
+        if let language = meta.language, !language.isEmpty {
+            rows["Jazyk"] = Locale.current.localizedString(forLanguageCode: language.lowercased())?.capitalized ?? language
+        }
+        if let certification = meta.certification, !certification.isEmpty { rows["Přístupnost"] = certification }
         return rows
     }
 
     private var about: [(String, String)] {
-        merge(usesTMDB ? info?.about ?? [] : [], sccAbout) { $0.0 }
+        let first = primaryIsAddon ? sccAbout : tmdbAbout
+        let second = primaryIsAddon ? tmdbAbout : sccAbout
+        let keys = Self.aboutKeys + (extendedInfo ? Self.extendedKeys : [])
+        return keys.compactMap { key in (first[key] ?? second[key]).map { (key, $0) } }
+    }
+
+    /// „1h 54m“, „114“, „114 min“ → minuty.
+    private static func minutes(_ text: String) -> Int? {
+        let lower = text.lowercased()
+        if let plain = Int(lower.trimmingCharacters(in: .whitespaces)) { return plain }
+        var total = 0
+        if let h = lower.range(of: #"(\d+)\s*h"#, options: .regularExpression) {
+            total += (Int(lower[h].filter(\.isNumber)) ?? 0) * 60
+        }
+        if let m = lower.range(of: #"(\d+)\s*m"#, options: .regularExpression) {
+            total += Int(lower[m].filter(\.isNumber)) ?? 0
+        }
+        return total > 0 ? total : nil
+    }
+
+    private static var todayText: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: .now)
     }
 
     private static func date(_ text: String) -> String? {
@@ -280,6 +335,10 @@ struct DetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         // Znovu i po změně zdroje metadat v Nastavení.
         .task(id: "\(tmdb.credential)|\(MetadataPreferences.signature(for: item.type))") { await load() }
+        // Přepínač rozšířených informací (jen překreslení).
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            if extendedInfo != MetadataPreferences.extended { extendedInfo = MetadataPreferences.extended }
+        }
         // Zdroje se otevírají jako skleněné okno ve stylu vyhledávání.
         .sheet(item: $shuffled) { context in
             NavigationStack { StreamsView(context: context, modal: true) }

@@ -402,6 +402,10 @@ enum MetadataPreferences {
         UserDefaults.standard.object(forKey: fallbackKey(type)) as? Bool ?? true
     }
 
+    /// Rozšířené Informace v detailu (režie, scénář, premiéra, žánr, jazyk, přístupnost).
+    static let extendedKey = "metaExtendedInfo"
+    static var extended: Bool { UserDefaults.standard.bool(forKey: extendedKey) }
+
     /// Do klíče mezipaměti: po změně nastavení se údaje složí znovu.
     static func signature(for type: String) -> String { "\(primary(for: type).rawValue)\(fallback(for: type) ? 1 : 0)" }
 }
