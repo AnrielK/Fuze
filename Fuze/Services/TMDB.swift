@@ -557,16 +557,18 @@ struct TMDBClient {
         func credit(_ item: Reply.Credit, cast: Bool) -> Credit? {
             guard let name = item.title ?? item.name, let media = item.mediaType, media == "movie" || media == "tv" else { return nil }
             let date = Self.text(item.releaseDate ?? item.firstAirDate)
+            // Jen tituly, které už vyšly (bez data jsou ohlášené, ne vydané).
+            guard let date, date.count >= 10, date.prefix(10) <= Self.today else { return nil }
             let preview = MetaPreview(id: "tmdb:\(item.id)", type: media == "tv" ? "series" : "movie", name: name,
                                       poster: Self.image(item.posterPath, "w342")?.absoluteString,
                                       background: Self.image(item.backdropPath, "w780")?.absoluteString,
-                                      releaseInfo: date.map { String($0.prefix(4)) })
+                                      releaseInfo: String(date.prefix(4)))
             let character = Self.text(item.character)
             let department = cast
                 ? ((character?.localizedCaseInsensitiveContains("voice") ?? false) ? "Voice" : "Acting")
                 : (item.department ?? "Crew")
             return Credit(preview: preview, backdrop: Self.image(item.backdropPath, "w780"),
-                          year: date.flatMap { Int($0.prefix(4)) }, role: cast ? character : Self.text(item.job),
+                          year: Int(date.prefix(4)), role: cast ? character : Self.text(item.job),
                           department: department, episodes: item.episodeCount,
                           rating: item.voteAverage, votes: item.voteCount)
         }
@@ -579,6 +581,14 @@ struct TMDBClient {
                              imdbID: Self.text(reply.imdbId),
                              photos: (reply.images?.profiles ?? []).prefix(12).compactMap { Self.image($0.filePath, "w500") },
                              credits: credits)
+    }
+
+    /// Dnešní datum ve tvaru YYYY-MM-DD (TMDB data se porovnávají jako text).
+    private static var today: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: .now)
     }
 
     /// Kde titul legálně sledovat (data JustWatch přes TMDB) pro region zařízení.
