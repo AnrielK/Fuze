@@ -150,17 +150,17 @@ struct CircleIcon: View {
     }
 }
 
-/// Pozadí modálních oken: rozmazané sklo, jemné barvy z banneru a světlý okraj.
+/// Pozadí modálních oken: Liquid Glass (lom světla místo matného rozmazání),
+/// přes něj průsvitné barvy z banneru a světlý okraj.
 struct GlassSheetBackground: View {
     let url: URL?
 
     var body: some View {
         ZStack {
-            Rectangle().fill(.ultraThinMaterial)
-            AmbientBackground(url: url, strength: 0.22, base: .clear)
-            Color(white: 0.15).opacity(0.04)
+            Color.clear.glassEffect(.regular, in: .rect)
+            AmbientBackground(url: url, strength: 0.15, base: .clear)
             // Lesk skla: světlejší horní okraj, který k dolu mizí.
-            LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.04), .clear],
+            LinearGradient(colors: [.white.opacity(0.1), .clear],
                            startPoint: .top, endPoint: .center)
         }
         .overlay {
