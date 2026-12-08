@@ -15,6 +15,8 @@ struct StreamsView: View {
         let id = UUID()
         let addonName: String
         let addonBase: String
+        /// Skupina v přepínači: služba (Webshare…) nebo doplněk.
+        let group: String
         let order: Int
         let stream: StreamItem
     }
@@ -24,18 +26,22 @@ struct StreamsView: View {
     @State private var loaded = false
     @State private var playing: Playback?
     @State private var resolveError: String?
+    /// Vybraná skupina v přepínači; nil = vše.
+    @State private var selectedGroup: String?
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
-                // Po addonech: nadpis skupiny, pod ním karty zdrojů.
-                ForEach(groups, id: \.self) { addon in
-                    Text(addon)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.top, 10)
-                    ForEach(sources.filter { $0.addonName == addon }) { source in
+                // Po skupinách (služba / doplněk): nadpis, pod ním karty zdrojů.
+                ForEach(shownGroups, id: \.self) { group in
+                    if selectedGroup == nil && groups.count > 1 {
+                        Text(group)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.top, 10)
+                    }
+                    ForEach(sources.filter { $0.group == group }) { source in
                         Button { open(source) } label: { StreamCard(stream: source.stream) }
                             .buttonStyle(.plain)
                             .contextMenu { externalPlayers(source.stream) }
@@ -50,7 +56,18 @@ struct StreamsView: View {
                 }
             }
             .padding(.horizontal)
+            .padding(.top, groups.count > 1 ? 4 : 0)
             .padding(.bottom, 24)
+        }
+        // Přepínač služeb nahoře (jako „Apple Music / Knihovna“ v Hudbě).
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if groups.count > 1 {
+                SegmentedCapsule(options: [nil] + groups.map(Optional.some),
+                                 title: { $0 ?? "Vše" },
+                                 selection: $selectedGroup)
+                    .padding(.horizontal)
+                    .padding(.bottom, 8)
+            }
         }
         .containerBackground(.clear, for: .navigation)
         .navigationBarTitleDisplayMode(.inline)
@@ -120,10 +137,15 @@ struct StreamsView: View {
         }
     }
 
-    /// Addony v pořadí, jak přišly jejich zdroje.
+    /// Skupiny v pořadí, jak přišly jejich zdroje.
     private var groups: [String] {
         var seen = Set<String>()
-        return sources.map(\.addonName).filter { seen.insert($0).inserted }
+        return sources.map(\.group).filter { seen.insert($0).inserted }
+    }
+
+    private var shownGroups: [String] {
+        guard let selectedGroup, groups.contains(selectedGroup) else { return groups }
+        return [selectedGroup]
     }
 
     private func load() async {
@@ -148,7 +170,8 @@ struct StreamsView: View {
                 case .success(let streams):
                     // Torrenty (jen infoHash) tato verze nepřehrává.
                     sources += streams.filter { $0.url != nil || $0.externalUrl != nil }
-                        .map { Source(addonName: addon.manifest.name, addonBase: addon.base, order: order, stream: $0) }
+                        .map { Source(addonName: addon.manifest.name, addonBase: addon.base,
+                                      group: $0.serviceName ?? addon.manifest.name, order: order, stream: $0) }
                     // Stabilní řazení zachová pořadí addonů i pořadí uvnitř addonu.
                     sources.sort { $0.order < $1.order }
                 case .failure(let error):
@@ -251,5 +274,47 @@ private struct StreamCard: View {
         .padding(14)
         .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.08)))
+    }
+}
+
+
+/// Segmentový přepínač ve tvaru kapsle (jako „Apple Music / Knihovna“ v Hudbě):
+/// skleněný podklad, vybraná položka v tmavší kapsli, která mezi položkami plyne.
+struct SegmentedCapsule<Value: Hashable>: View {
+    let options: [Value]
+    let title: (Value) -> String
+    @Binding var selection: Value
+    @Namespace private var namespace
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.self) { option in
+                let selected = option == selection
+                Button {
+                    withAnimation(.smooth(duration: 0.3)) { selection = option }
+                } label: {
+                    Text(title(option))
+                        .font(.subheadline.weight(selected ? .semibold : .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .foregroundStyle(.white.opacity(selected ? 1 : 0.85))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                        .background {
+                            if selected {
+                                Capsule()
+                                    .fill(.black.opacity(0.45))
+                                    .matchedGeometryEffect(id: "selection", in: namespace)
+                            }
+                        }
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .glassEffect(.regular, in: .capsule)
+        .overlay(Capsule().stroke(.white.opacity(0.18)))
     }
 }

@@ -323,11 +323,25 @@ struct StreamItem: Decodable, Hashable {
     struct BehaviorHints: Decodable, Hashable {
         let bingeGroup: String?
         let proxyHeaders: ProxyHeaders?
+        /// Služba u Stream Cinema (webshare / fastshare / hellspy).
+        let provider: String?
 
         struct ProxyHeaders: Decodable, Hashable { let request: [String: String]? }
     }
 
     var headers: [String: String] { behaviorHints?.proxyHeaders?.request ?? [:] }
+
+    /// Název služby, podle které se streamy jednoho doplňku dělí: z `behaviorHints.provider`,
+    /// jinak z „〈Webshare〉“ v názvu. Nil = bez služby (skupinou je doplněk).
+    var serviceName: String? {
+        if let provider = behaviorHints?.provider, !provider.isEmpty {
+            return ["webshare": "Webshare", "fastshare": "Fastshare", "hellspy": "Hellspy"][provider.lowercased()]
+                ?? provider.capitalized
+        }
+        guard let name, let start = name.firstIndex(of: "〈"), let end = name[start...].firstIndex(of: "〉") else { return nil }
+        let value = name[name.index(after: start)..<end].trimmingCharacters(in: .whitespaces)
+        return value.isEmpty ? nil : value
+    }
 }
 
 struct StreamResponse: Decodable { let streams: [Lossy<StreamItem>]? }
