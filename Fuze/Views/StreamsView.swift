@@ -233,7 +233,7 @@ private struct StreamCard: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.22)))
         .contentShape(.rect(cornerRadius: 20))
     }
 
@@ -250,6 +250,6 @@ private struct StreamCard: View {
         }
         .padding(14)
         .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.22)))
     }
 }
