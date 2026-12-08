@@ -194,7 +194,7 @@ struct TMDBClient {
 
     /// IMDb ID kdekoli v řetězci, např. `scc:<oid>:tt0133093` → `tt0133093`.
     static func imdbID(in text: String) -> String? {
-        text.firstMatch(of: /tt\d{5,}/).map { String($0.output) }
+        text.firstMatch(of: /tt\d{5,}/).map { String($0.output) } ?? IMDbRegistry.lookup(text)
     }
 
     /// TMDB ID titulu podle `tmdb:123`, IMDb ID obsaženého v ID, nebo nakonec podle názvu a roku.

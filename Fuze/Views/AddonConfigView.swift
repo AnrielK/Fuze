@@ -115,16 +115,30 @@ struct AddonConfigView: View {
             let newBase = try AddonClient.baseURL(from: url.absoluteString)
             let kind = Self.kind(newBase)
             let host = URL(string: newBase)?.host()
-            if let existing = store.urls.first(where: { URL(string: $0)?.host() == host && Self.kind($0) == kind }) {
+            let sameHost = store.urls.filter { URL(string: $0)?.host() == host }
+            if let existing = sameHost.first(where: { Self.kind($0) == kind }) {
                 try await store.replace(existing, with: newBase)
+            } else if Self.isCombined(kind), let first = sameHost.first(where: { Self.isProvider(Self.kind($0)) }) {
+                // Jeden doplněk se všemi službami nahradí samostatné Webshare / Fastshare / Hellspy.
+                try await store.replace(first, with: newBase)
             } else {
                 try await store.add(newBase)
+            }
+            if Self.isCombined(kind) {
+                for old in store.urls where URL(string: old)?.host() == host && Self.isProvider(Self.kind(old)) {
+                    store.remove(old)
+                }
             }
             return nil
         } catch {
             return error.localizedDescription
         }
     }
+
+    /// Hlavní doplněk (všechny služby): „“ nebo „f“ (varianta pro Fusion).
+    private static func isCombined(_ kind: String) -> Bool { kind.isEmpty || kind == "f" }
+    /// Doplněk jedné služby: „p/webshare“, „f/p/hellspy“…
+    private static func isProvider(_ kind: String) -> Bool { kind.hasPrefix("p/") || kind.hasPrefix("f/p/") }
 
     /// Část adresy za klíčem: `…/stremio/<klíč>/p/webshare` → „p/webshare“, hlavní doplněk → „“.
     private static func kind(_ base: String) -> String {
@@ -309,17 +323,6 @@ struct AddonConfigPage: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Zavřít", systemImage: "xmark") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) {
-                    // Některé stránky adresu jen zkopírují do schránky.
-                    Button("Použít adresu ze schránky", systemImage: "doc.on.clipboard") {
-                        if let text = UIPasteboard.general.string, let link = Self.installURL(text) {
-                            Task {
-                                let error = await onInstall(link)
-                                withAnimation { banner = error.map { "Chyba: \($0)" } ?? "Doplněk nainstalován" }
-                            }
-                        }
-                    }
-                }
             }
         }
     }
