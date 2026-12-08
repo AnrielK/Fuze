@@ -196,6 +196,8 @@ struct MetaDetail: Decodable {
     let released: String?
     let certification: String?
     let network: String?
+    let budget: Int64?
+    let revenue: Int64?
 
     /// Video s druhem (trailer, teaser, klip…), YouTube klíč.
     struct TypedVideo: Decodable, Hashable {
@@ -269,7 +271,7 @@ struct MetaDetail: Decodable {
     private enum Keys: String, CodingKey {
         case name, description, poster, background, logo, releaseInfo, genres, imdbRating, runtime, videos
         case cast, director, trailerStreams
-        case trailers, writer, country, language, released, certification, network
+        case trailers, writer, country, language, released, certification, network, budget, revenue
         case appExtras = "app_extras"
         case imdbID = "imdb_id"
     }
@@ -297,6 +299,10 @@ struct MetaDetail: Decodable {
         released = try? c.decode(String.self, forKey: .released)
         certification = try? c.decode(String.self, forKey: .certification)
         network = try? c.decode(String.self, forKey: .network)
+        budget = (try? c.decode(Int64.self, forKey: .budget))
+            ?? (try? c.decode(Double.self, forKey: .budget)).map { Int64($0) }
+        revenue = (try? c.decode(Int64.self, forKey: .revenue))
+            ?? (try? c.decode(Double.self, forKey: .revenue)).map { Int64($0) }
         // Některé addony posílají rok jako číslo.
         releaseInfo = (try? c.decode(String.self, forKey: .releaseInfo))
             ?? (try? c.decode(Int.self, forKey: .releaseInfo)).map(String.init)

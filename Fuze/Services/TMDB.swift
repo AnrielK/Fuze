@@ -48,7 +48,7 @@ struct TMDBInfo {
         return rows
     }
 
-    private static func money(_ value: Int64) -> String {
+    static func money(_ value: Int64) -> String {
         "$" + Double(value).formatted(.number.notation(.compactName).precision(.fractionLength(0...1)))
     }
 

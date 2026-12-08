@@ -157,8 +157,8 @@ struct GlassSheetBackground: View {
     var body: some View {
         ZStack {
             Rectangle().fill(.ultraThinMaterial)
-            AmbientBackground(url: url, strength: 0.22, base: .clear)
-            Color(white: 0.15).opacity(0.35)
+            AmbientBackground(url: url, strength: 0.18, base: .clear)
+            Color(white: 0.15).opacity(0.18)
         }
         .overlay {
             ContainerRelativeShape().strokeBorder(.white.opacity(0.18), lineWidth: 1)

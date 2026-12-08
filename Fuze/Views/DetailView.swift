@@ -26,6 +26,7 @@ struct DetailView: View {
     @State private var videoType = ""
     @State private var department = "Acting"
     @State private var extendedInfo = MetadataPreferences.extended
+    @State private var episodeOverview: EpisodeOverview?
 
     private var videos: [MetaDetail.Video] { meta?.videos?.compactMap(\.value) ?? [] }
     /// Speciály (řada 0) až na konec.
@@ -171,6 +172,8 @@ struct DetailView: View {
             }.joined(separator: ", ")
         }
         if let network = meta.network, !network.isEmpty { rows["Produkce"] = network }
+        if let budget = meta.budget, budget > 0 { rows["Rozpočet"] = TMDBInfo.money(budget) }
+        if let revenue = meta.revenue, revenue > 0 { rows["Tržby"] = TMDBInfo.money(revenue) }
         if let director = meta.director, !director.isEmpty { rows["Režie"] = director.joined(separator: ", ") }
         if let writer = meta.writer, !writer.isEmpty { rows["Scénář"] = writer.joined(separator: ", ") }
         if let released = meta.released.flatMap(Self.date) { rows["Premiéra"] = released }
@@ -329,6 +332,21 @@ struct DetailView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
+        }
+        .sheet(item: $episodeOverview) { episode in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(episode.subtitle).font(.caption).foregroundStyle(.secondary)
+                    Text(episode.title).font(.headline)
+                    Text(episode.text).font(.body).padding(.top, 8)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+                .padding(.top, 8)
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground { GlassSheetBackground(url: episode.image ?? art.backdrop) }
         }
         // V detailu je víc místa bez spodní lišty.
         .toolbar(.hidden, for: .tabBar)
@@ -507,6 +525,18 @@ struct DetailView: View {
                 if let overview = extra?.overview ?? video.overview {
                     Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .contentShape(.rect)
+                        // Klepnutí na děj otevře celý popis (jako u filmu), ne přehrávání.
+                        .onTapGesture {
+                            let title = extra?.name ?? video.title ?? video.name ?? "Epizoda \(number)"
+                            episodeOverview = EpisodeOverview(
+                                title: title,
+                                subtitle: "Řada \(video.season ?? 0), epizoda \(number)",
+                                text: overview,
+                                image: extra?.still ?? video.thumbnail.flatMap(URL.init(string:)))
+                        }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityHint("Zobrazí celý děj")
                 }
                 if !meta.isEmpty {
                     Text(meta.joined(separator: " • ")).font(.caption2).foregroundStyle(.secondary)
@@ -670,4 +700,13 @@ private struct SquareIcon: View {
             .frame(width: 42, height: 42)
             .background(.white.opacity(0.85), in: .rect(cornerRadius: 13))
     }
+}
+
+/// Děj epizody v samostatném okně.
+private struct EpisodeOverview: Identifiable {
+    let id = UUID()
+    let title: String
+    let subtitle: String
+    let text: String
+    let image: URL?
 }
