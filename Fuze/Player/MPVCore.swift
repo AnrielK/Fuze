@@ -11,6 +11,8 @@ struct Track: Identifiable, Hashable {
     var externalFile: String? = nil
     /// Kodek stopy (u titulků subrip/ass = text, hdmv_pgs_subtitle = obrázky).
     var codec: String? = nil
+    /// Kód jazyka stopy, jak ho hlásí mpv (cs, cze, eng…).
+    var lang: String? = nil
 
     /// Textové titulky (dají se číst a překládat), ne obrázkové.
     var isTextSubtitle: Bool {
@@ -293,7 +295,8 @@ final class MPVCore {
                          selected: string(mpv, prefix + "selected") == "yes",
                          externalFile: string(mpv, prefix + "external") == "yes"
                             ? string(mpv, prefix + "external-filename") : nil,
-                         codec: string(mpv, prefix + "codec"))
+                         codec: string(mpv, prefix + "codec"),
+                         lang: string(mpv, prefix + "lang"))
         }
     }
 }

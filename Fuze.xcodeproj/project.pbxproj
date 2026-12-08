@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		8E2F767C370205CD4BF09CA4 /* StreamResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCFFF807F72B40793BA6FEC5 /* StreamResolver.swift */; };
+		8FA1BC4AA1CD976C6D2251E8 /* AddonConfigView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A132224D55E8DE9E7C0B1A02 /* AddonConfigView.swift */; };
+		2F4A54B4551DE9498EFCBF81 /* OpenSubtitlesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05EAA1105D6029E933696796 /* OpenSubtitlesSettingsView.swift */; };
+		38FDB8AE78BBF622A5DB0338 /* OpenSubtitles.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFB6BD58CBBAE8426AFB9F16 /* OpenSubtitles.swift */; };
 		0088AB1093C96F4A1396B9A5 /* TMDB.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A824AEA269CD25A237B07B2 /* TMDB.swift */; };
 		E9CB9BC21CFA0EADDD2DAEAB /* PictureInPicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 690213403FDCA9CC82F42D42 /* PictureInPicture.swift */; };
 		08CC7120A12070D0ECEE73BA /* VideoSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB217466C2B70B150990EC7A /* VideoSurface.swift */; };
@@ -59,6 +63,10 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		FCFFF807F72B40793BA6FEC5 /* StreamResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamResolver.swift; sourceTree = "<group>"; };
+		A132224D55E8DE9E7C0B1A02 /* AddonConfigView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddonConfigView.swift; sourceTree = "<group>"; };
+		05EAA1105D6029E933696796 /* OpenSubtitlesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenSubtitlesSettingsView.swift; sourceTree = "<group>"; };
+		EFB6BD58CBBAE8426AFB9F16 /* OpenSubtitles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenSubtitles.swift; sourceTree = "<group>"; };
 		14761D47C827BC434CC57A5C /* AddonStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddonStore.swift; sourceTree = "<group>"; };
 		16321FA3A0FE72B6C23B8E0F /* Showcase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Showcase.swift; sourceTree = "<group>"; };
 		1A824AEA269CD25A237B07B2 /* TMDB.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TMDB.swift; sourceTree = "<group>"; };
@@ -186,6 +194,7 @@
 			isa = PBXGroup;
 			children = (
 				C86137580FB341CA14369F93 /* AddonsView.swift */,
+				A132224D55E8DE9E7C0B1A02 /* AddonConfigView.swift */,
 				4C5B17A526578A18B4C5D7D8 /* CastRow.swift */,
 				C89309634B16F7D4D67D60A7 /* DetailView.swift */,
 				843DBBC7666F4ACB4C2D0248 /* HomeView.swift */,
@@ -194,6 +203,7 @@
 				22A57D3496E5F15F6BAED2E1 /* RootView.swift */,
 				53E98BC20F4EEA7E5AEDFD29 /* SearchView.swift */,
 				9D39BB1148448648402BFA0E /* SettingsView.swift */,
+				05EAA1105D6029E933696796 /* OpenSubtitlesSettingsView.swift */,
 				16321FA3A0FE72B6C23B8E0F /* Showcase.swift */,
 				AE2D4A5F53DE48ECE26CC476 /* StreamsView.swift */,
 				71C7C380557EBDD0E8D27352 /* Theme.swift */,
@@ -226,6 +236,8 @@
 				C4A59DFF7102FF60FC34475E /* AddonClient.swift */,
 				14761D47C827BC434CC57A5C /* AddonStore.swift */,
 				FCFB7B4DB04E613DE9015174 /* Keychain.swift */,
+				FCFFF807F72B40793BA6FEC5 /* StreamResolver.swift */,
+				EFB6BD58CBBAE8426AFB9F16 /* OpenSubtitles.swift */,
 				1A824AEA269CD25A237B07B2 /* TMDB.swift */,
 				E3B3CA8354FCC05AC890EC78 /* WatchStore.swift */,
 				9EE84B59912190670935CE6D /* OfflineTranslator.swift */,
@@ -309,11 +321,14 @@
 				D4247E9A67A05E51A3CA42CC /* AddonModels.swift in Sources */,
 				D8A09C0C92FA269055EB3950 /* AddonStore.swift in Sources */,
 				0995097A683DEC7AD3F9A3A4 /* AddonsView.swift in Sources */,
+				8FA1BC4AA1CD976C6D2251E8 /* AddonConfigView.swift in Sources */,
 				EAB7239D142FDBA6455B78F9 /* CastRow.swift in Sources */,
 				6EA9D9C38258C69AF0AD282A /* DetailView.swift in Sources */,
 				DD04BE96ED2E9A32C48B50DF /* FuzeApp.swift in Sources */,
 				6EE162C679D78B74F8E454AC /* HomeView.swift in Sources */,
 				AE2A33198C8919279E9E61FC /* Keychain.swift in Sources */,
+				8E2F767C370205CD4BF09CA4 /* StreamResolver.swift in Sources */,
+				38FDB8AE78BBF622A5DB0338 /* OpenSubtitles.swift in Sources */,
 				FDEF06EAFD5327DC7FF1C0CC /* LibraryView.swift in Sources */,
 				E492E86115111B53653FF54E /* MPVCore.swift in Sources */,
 				B0D7A448D31FF6145F4DBECC /* MPVPlayer.swift in Sources */,
@@ -330,6 +345,7 @@
 				D8150DCF94D91FD3F844CC14 /* RootView.swift in Sources */,
 				DC2961B109BA87B974D1BCC6 /* SearchView.swift in Sources */,
 				CA6D787D8E594D83B98903CF /* SettingsView.swift in Sources */,
+				2F4A54B4551DE9498EFCBF81 /* OpenSubtitlesSettingsView.swift in Sources */,
 				47D3CB64B58EE93B82574BBE /* Showcase.swift in Sources */,
 				894BDF77E55745F6839C10DE /* StreamsView.swift in Sources */,
 				0088AB1093C96F4A1396B9A5 /* TMDB.swift in Sources */,

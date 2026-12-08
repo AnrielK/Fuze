@@ -22,6 +22,11 @@ struct DetailView: View {
     @State private var providers: TMDBProviders?
     @State private var collection: (name: String, parts: [MetaPreview])?
     @State private var shuffled: PlaybackContext?
+    /// Vybraný druh videí a profese lidí (prázdné = výchozí).
+    @State private var videoType = ""
+    @State private var department = "Acting"
+    @State private var extendedInfo = MetadataPreferences.extended
+    @State private var episodeOverview: EpisodeOverview?
 
     private var videos: [MetaDetail.Video] { meta?.videos?.compactMap(\.value) ?? [] }
     /// Speciály (řada 0) až na konec.
@@ -31,24 +36,196 @@ struct DetailView: View {
     private var current: MetaPreview { resolved ?? item }
     private var isSeries: Bool { current.type == "series" && !videos.isEmpty }
     /// Bez TMDB se použijí údaje, které posílá addon (např. Cinemeta).
-    private var trailers: [TMDBVideo] {
-        if let list = info?.trailers, !list.isEmpty { return list }
-        return (meta?.trailerStreams ?? []).compactMap(\.value).map { TMDBVideo(key: $0.ytId, name: $0.title ?? "Trailer") }
+    /// Nastavení → Metadata: s vypnutým doplňováním se druhý zdroj nepoužije vůbec
+    /// (SCC jako hlavní → TMDB se ani nedotazuje; TMDB jako hlavní → z doplňku jen díly a zdroje).
+    private var usesTMDB: Bool {
+        MetadataPreferences.primary(for: item.type) == .tmdb || MetadataPreferences.fallback(for: item.type)
+    }
+    private var usesAddon: Bool {
+        MetadataPreferences.primary(for: item.type) == .addon || MetadataPreferences.fallback(for: item.type)
     }
 
-    private var cast: [TMDBPerson] {
-        if let list = info?.cast, !list.isEmpty { return list }
-        return (meta?.cast ?? []).enumerated().map { TMDBPerson(id: $0.offset, name: $0.element, role: nil, photo: nil) }
+    private var primaryIsAddon: Bool { MetadataPreferences.primary(for: item.type) == .addon }
+
+    /// Hlavní zdroj první, druhý (když je povolený) doplní, co v prvním chybí.
+    private func merge<T>(_ tmdbList: [T], _ sccList: [T], key: (T) -> String) -> [T] {
+        let first = primaryIsAddon ? sccList : tmdbList
+        let second = primaryIsAddon ? tmdbList : sccList
+        let keys = Set(first.map(key))
+        return first + second.filter { !keys.contains(key($0)) }
     }
 
-    private var about: [(String, String)] {
-        var rows = info?.about ?? []
-        if let director = meta?.director, !director.isEmpty { rows.insert(("Režie", director.joined(separator: ", ")), at: 0) }
-        if info == nil, let genres = meta?.genres, !genres.isEmpty { rows.append(("Žánr", genres.joined(separator: ", "))) }
+    // MARK: Videa
+
+    /// Videa ze SCC: `trailers` s druhem (scc-api), jinak Stremio `trailerStreams`.
+    private var sccVideos: [TMDBVideo] {
+        guard usesAddon, let meta else { return [] }
+        let typed = (meta.trailers ?? []).compactMap(\.value).map {
+            let type = TMDBVideo.normalized($0.type)
+            return TMDBVideo(key: $0.key, name: $0.name ?? TMDBVideo.typeTitle(type), type: type)
+        }
+        if !typed.isEmpty { return typed }
+        return (meta.trailerStreams ?? []).compactMap(\.value).map { TMDBVideo(key: $0.ytId, name: $0.title ?? "Trailer") }
+    }
+
+    private var allVideos: [TMDBVideo] {
+        merge(usesTMDB ? info?.trailers ?? [] : [], sccVideos, key: \.key)
+    }
+
+    private var videoTypes: [String] {
+        var seen = Set<String>()
+        return allVideos.map(\.type).filter { seen.insert($0).inserted }
+            .sorted { (TMDBVideo.typeOrder.firstIndex(of: $0) ?? 99) < (TMDBVideo.typeOrder.firstIndex(of: $1) ?? 99) }
+    }
+
+    /// Výchozí druh: trailery, když jsou, jinak vše.
+    private var currentVideoType: String {
+        if videoType == "all" || videoTypes.contains(videoType) { return videoType }
+        return videoTypes.contains("Trailer") ? "Trailer" : "all"
+    }
+
+    private var videoOptions: [(id: String, title: String)] {
+        [("all", "Vše")] + videoTypes.map { ($0, TMDBVideo.typeTitle($0)) }
+    }
+
+    private var shownVideos: [TMDBVideo] {
+        currentVideoType == "all" ? allVideos : allVideos.filter { $0.type == currentVideoType }
+    }
+
+    // MARK: Lidé
+
+    /// Lidé ze SCC: herci s fotkou a rolí (`app_extras`), jinak jména; režie a scénář.
+    private var sccPeople: [TMDBPerson] {
+        guard usesAddon, let meta else { return [] }
+        let canOpen = tmdb.client != nil
+        var list: [TMDBPerson] = meta.people.enumerated().map { index, person in
+            TMDBPerson(id: person.tmdbId ?? -(index + 1), name: person.name, role: person.character,
+                       photo: person.photo.flatMap(URL.init(string:)), linked: canOpen && person.tmdbId != nil)
+        }
+        if list.isEmpty {
+            list = (meta.cast ?? []).enumerated().map {
+                TMDBPerson(id: -($0.offset + 1), name: $0.element, role: nil, photo: nil, linked: false)
+            }
+        }
+        list += (meta.director ?? []).enumerated().map {
+            TMDBPerson(id: -(1000 + $0.offset), name: $0.element, role: "Režie", photo: nil, department: "Directing", linked: false)
+        }
+        list += (meta.writer ?? []).enumerated().map {
+            TMDBPerson(id: -(2000 + $0.offset), name: $0.element, role: "Scénář", photo: nil, department: "Writing", linked: false)
+        }
+        return list
+    }
+
+    private var people: [TMDBPerson] {
+        let fromTMDB = usesTMDB ? (info?.cast ?? []) + (info?.crew ?? []) : []
+        return merge(fromTMDB, sccPeople) { "\($0.department)|\($0.name.lowercased())" }
+    }
+
+    private var departments: [String] {
+        var seen = Set<String>()
+        return people.map(\.department).filter { seen.insert($0).inserted }
+            .sorted { (TMDBPerson.departmentOrder.firstIndex(of: $0) ?? 99) < (TMDBPerson.departmentOrder.firstIndex(of: $1) ?? 99) }
+    }
+
+    private var currentDepartment: String {
+        departments.contains(department) ? department : (departments.contains("Acting") ? "Acting" : departments.first ?? "Acting")
+    }
+
+    private var shownPeople: [TMDBPerson] { people.filter { $0.department == currentDepartment } }
+
+    // MARK: Informace
+
+    /// Položky sekce Informace v pevném pořadí; obě zdroje vracejí stejné položky ve stejném tvaru.
+    private static let aboutKeys = ["Stav", "Délka", "Země", "Produkce", "Rozpočet", "Tržby"]
+    /// Navíc s Nastavení → Metadata → Zobrazit rozšířené.
+    private static let extendedKeys = ["Režie", "Scénář", "Premiéra", "Žánr", "Jazyk", "Přístupnost"]
+
+    /// Informace z TMDB.
+    private var tmdbAbout: [String: String] {
+        guard usesTMDB, let info else { return [:] }
+        var rows = Dictionary(info.about, uniquingKeysWith: { first, _ in first })
+        let directors = info.crew.filter { $0.role == "Director" }.map(\.name)
+        if !directors.isEmpty { rows["Režie"] = directors.joined(separator: ", ") }
+        let writers = info.crew.filter { $0.department == "Writing" }.map(\.name)
+        var seen = Set<String>()
+        let unique = writers.filter { seen.insert($0).inserted }
+        if !unique.isEmpty { rows["Scénář"] = unique.prefix(3).joined(separator: ", ") }
+        if !info.genres.isEmpty { rows["Žánr"] = info.genres.joined(separator: ", ") }
+        if let certification = info.certification { rows["Přístupnost"] = certification }
         return rows
     }
 
-    private var displayName: String { info?.title ?? meta?.name ?? current.name }
+    /// Informace ze SCC (tvoje API), převedené do stejné podoby jako z TMDB.
+    private var sccAbout: [String: String] {
+        guard usesAddon, let meta else { return [:] }
+        var rows: [String: String] = [:]
+        if !isSeries, let released = meta.released, released.count >= 10 {
+            rows["Stav"] = String(released.prefix(10)) <= Self.todayText ? "Vydáno" : "Ohlášeno"
+        }
+        if let runtime = meta.runtime.flatMap(Self.minutes), runtime > 0 {
+            rows["Délka"] = Duration.seconds(runtime * 60).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+        }
+        if let country = meta.country, !country.isEmpty {
+            rows["Země"] = country.split(separator: ",").map { code in
+                let value = code.trimmingCharacters(in: .whitespaces)
+                return Locale.current.localizedString(forRegionCode: value) ?? value
+            }.joined(separator: ", ")
+        }
+        if let network = meta.network, !network.isEmpty { rows["Produkce"] = network }
+        if let budget = meta.budget, budget > 0 { rows["Rozpočet"] = TMDBInfo.money(budget) }
+        if let revenue = meta.revenue, revenue > 0 { rows["Tržby"] = TMDBInfo.money(revenue) }
+        if let director = meta.director, !director.isEmpty { rows["Režie"] = director.joined(separator: ", ") }
+        if let writer = meta.writer, !writer.isEmpty { rows["Scénář"] = writer.joined(separator: ", ") }
+        if let released = meta.released.flatMap(Self.date) { rows["Premiéra"] = released }
+        if let genres = meta.genres, !genres.isEmpty { rows["Žánr"] = genres.joined(separator: ", ") }
+        if let language = meta.language, !language.isEmpty {
+            rows["Jazyk"] = Locale.current.localizedString(forLanguageCode: language.lowercased())?.capitalized ?? language
+        }
+        if let certification = meta.certification, !certification.isEmpty { rows["Přístupnost"] = certification }
+        return rows
+    }
+
+    private var about: [(String, String)] {
+        let first = primaryIsAddon ? sccAbout : tmdbAbout
+        let second = primaryIsAddon ? tmdbAbout : sccAbout
+        let keys = Self.aboutKeys + (extendedInfo ? Self.extendedKeys : [])
+        return keys.compactMap { key in (first[key] ?? second[key]).map { (key, $0) } }
+    }
+
+    /// „1h 54m“, „114“, „114 min“ → minuty.
+    private static func minutes(_ text: String) -> Int? {
+        let lower = text.lowercased()
+        if let plain = Int(lower.trimmingCharacters(in: .whitespaces)) { return plain }
+        var total = 0
+        if let h = lower.range(of: #"(\d+)\s*h"#, options: .regularExpression) {
+            total += (Int(lower[h].filter(\.isNumber)) ?? 0) * 60
+        }
+        if let m = lower.range(of: #"(\d+)\s*m"#, options: .regularExpression) {
+            total += Int(lower[m].filter(\.isNumber)) ?? 0
+        }
+        return total > 0 ? total : nil
+    }
+
+    private static var todayText: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: .now)
+    }
+
+    private static func date(_ text: String) -> String? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let date = formatter.date(from: String(text.prefix(10))) else { return text.isEmpty ? nil : text }
+        return date.formatted(.dateTime.day().month(.wide).year())
+    }
+
+    private var displayName: String {
+        MetadataPreferences.primary(for: current.type) == .addon
+            ? meta?.name ?? info?.title ?? current.name
+            : info?.title ?? meta?.name ?? current.name
+    }
 
     private var art: Showcase {
         // Dokud se údaje načítají: totéž co na domovské stránce (bez přeskočení obrázku),
@@ -56,10 +233,7 @@ struct DetailView: View {
         if !headerReady {
             return ArtCache.cached(item, tmdb: !tmdb.credential.isEmpty) ?? .placeholder(current)
         }
-        var art = Showcase(preview: current)
-        if let meta { art.apply(meta) }
-        if let info { art.apply(info) }
-        return art
+        return Showcase.compose(current, meta: meta, info: info)
     }
 
     /// Náhled s obrázkem pozadí pro řadu Pokračovat ve sledování.
@@ -100,7 +274,7 @@ struct DetailView: View {
                 }
                 if let tmdbError {
                     Text(tmdbError).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
-                } else if tmdb.client == nil && loaded {
+                } else if tmdb.client == nil && loaded && usesTMDB {
                     Label("Obsazení, trailery, komentáře a podobné tituly doplní TMDB. Klíč zadáš v Nastavení.",
                           systemImage: "info.circle")
                         .font(.caption)
@@ -108,11 +282,17 @@ struct DetailView: View {
                         .padding(.horizontal)
                 }
                 if isSeries { episodesSection }
-                if !trailers.isEmpty {
-                    CollapsibleSection(title: "Trailery") { trailerRow(trailers) }
+                if !allVideos.isEmpty {
+                    PickerSection(options: videoOptions,
+                                  selection: Binding(get: { currentVideoType }, set: { videoType = $0 })) {
+                        trailerRow(shownVideos)
+                    }
                 }
-                if !cast.isEmpty {
-                    CollapsibleSection(title: "Obsazení") { CastRow(cast: cast, linked: info?.cast.isEmpty == false) }
+                if !people.isEmpty {
+                    PickerSection(options: departments.map { ($0, TMDBPerson.departmentTitle($0)) },
+                                  selection: Binding(get: { currentDepartment }, set: { department = $0 })) {
+                        CastRow(cast: shownPeople)
+                    }
                 }
                 if !about.isEmpty {
                     PlainSection(title: "Informace") { aboutSection(about) }
@@ -153,10 +333,30 @@ struct DetailView: View {
             .presentationDragIndicator(.visible)
             .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
         }
+        .sheet(item: $episodeOverview) { episode in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(episode.subtitle).font(.caption).foregroundStyle(.secondary)
+                    Text(episode.title).font(.headline)
+                    Text(episode.text).font(.body).padding(.top, 8)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+                .padding(.top, 8)
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground { GlassSheetBackground(url: episode.image ?? art.backdrop) }
+        }
         // V detailu je víc místa bez spodní lišty.
         .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: tmdb.credential) { await load() }
+        // Znovu i po změně zdroje metadat v Nastavení.
+        .task(id: "\(tmdb.credential)|\(MetadataPreferences.signature(for: item.type))") { await load() }
+        // Přepínač rozšířených informací (jen překreslení).
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            if extendedInfo != MetadataPreferences.extended { extendedInfo = MetadataPreferences.extended }
+        }
         // Zdroje se otevírají jako skleněné okno ve stylu vyhledávání.
         .sheet(item: $shuffled) { context in
             NavigationStack { StreamsView(context: context, modal: true) }
@@ -325,6 +525,18 @@ struct DetailView: View {
                 if let overview = extra?.overview ?? video.overview {
                     Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .contentShape(.rect)
+                        // Klepnutí na děj otevře celý popis (jako u filmu), ne přehrávání.
+                        .onTapGesture {
+                            let title = extra?.name ?? video.title ?? video.name ?? "Epizoda \(number)"
+                            episodeOverview = EpisodeOverview(
+                                title: title,
+                                subtitle: "Řada \(video.season ?? 0), epizoda \(number)",
+                                text: overview,
+                                image: extra?.still ?? video.thumbnail.flatMap(URL.init(string:)))
+                        }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityHint("Zobrazí celý děj")
                 }
                 if !meta.isEmpty {
                     Text(meta.joined(separator: " • ")).font(.caption2).foregroundStyle(.secondary)
@@ -443,7 +655,8 @@ struct DetailView: View {
             meta = await store.meta(type: item.type, id: item.id)
             loaded = true
         }
-        let client = tmdb.client
+        let client = usesTMDB ? tmdb.client : nil
+        if !usesTMDB { info = nil }
         var found: TMDBInfo?
         if let client {
             let lookup = fromTMDB ? item.id : (TMDBClient.imdbID(in: item.id) ?? meta?.imdbID ?? item.id)
@@ -487,4 +700,13 @@ private struct SquareIcon: View {
             .frame(width: 42, height: 42)
             .background(.white.opacity(0.85), in: .rect(cornerRadius: 13))
     }
+}
+
+/// Děj epizody v samostatném okně.
+private struct EpisodeOverview: Identifiable {
+    let id = UUID()
+    let title: String
+    let subtitle: String
+    let text: String
+    let image: URL?
 }

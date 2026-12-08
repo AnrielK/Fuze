@@ -20,6 +20,8 @@ struct TMDBInfo {
     let budget: Int64?
     let revenue: Int64?
     let cast: [TMDBPerson]
+    /// Štáb s profesí (režie, scénář, produkce…).
+    var crew: [TMDBPerson] = []
     var imdbID: String?
     var votes: Int?
     var certification: String?
@@ -46,7 +48,7 @@ struct TMDBInfo {
         return rows
     }
 
-    private static func money(_ value: Int64) -> String {
+    static func money(_ value: Int64) -> String {
         "$" + Double(value).formatted(.number.notation(.compactName).precision(.fractionLength(0...1)))
     }
 
@@ -62,6 +64,21 @@ struct TMDBPerson: Identifiable, Hashable {
     let name: String
     let role: String?
     let photo: URL?
+    /// Profese podle TMDB („Acting“, „Directing“…); herci jsou „Acting“.
+    var department = "Acting"
+    /// Lze otevřít stránku osoby (TMDB ID). Lidé z doplňku bez ID ne.
+    var linked = true
+    /// Jedinečné v rámci řady (stejný člověk může být v obsazení i ve štábu).
+    var rowID: String { "\(department)|\(id)|\(name)|\(role ?? "")" }
+
+    /// Pořadí profesí ve výběru.
+    static let departmentOrder = ["Acting", "Directing", "Writing", "Production", "Camera", "Editing", "Sound",
+                                  "Art", "Costume & Make-Up", "Visual Effects", "Lighting", "Crew"]
+
+    /// Název profese ve výběru nad řadou lidí.
+    static func departmentTitle(_ value: String) -> String {
+        value == "Acting" ? "Obsazení" : department(value)
+    }
 
     static func department(_ value: String) -> String {
         [
@@ -76,7 +93,32 @@ struct TMDBPerson: Identifiable, Hashable {
 struct TMDBVideo: Identifiable, Hashable {
     let key: String
     let name: String
+    /// Druh videa sjednocený z TMDB i SCC (Trailer, Teaser, Clip, Behind the Scenes, Featurette…).
+    var type = "Trailer"
     var id: String { key }
+
+    static let typeOrder = ["Trailer", "Teaser", "Clip", "Behind the Scenes", "Featurette", "Bloopers", "Opening Credits"]
+
+    /// „trailer“, „behind_the_scenes“ apod. → podoba z TMDB.
+    static func normalized(_ raw: String?) -> String {
+        let value = (raw ?? "").lowercased().replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces)
+        switch value {
+        case "", "trailer", "trailers": return "Trailer"
+        case "teaser", "teasers": return "Teaser"
+        case "clip", "clips": return "Clip"
+        case "behind the scenes", "bts", "making of": return "Behind the Scenes"
+        case "featurette", "featurettes": return "Featurette"
+        case "bloopers", "blooper": return "Bloopers"
+        case "opening credits": return "Opening Credits"
+        default: return value.prefix(1).uppercased() + value.dropFirst()
+        }
+    }
+
+    /// Název druhu ve výběru.
+    static func typeTitle(_ type: String) -> String {
+        ["Trailer": "Trailery", "Teaser": "Teasery", "Clip": "Klipy", "Behind the Scenes": "Ze zákulisí",
+         "Featurette": "Featurety", "Bloopers": "Natáčecí chyby", "Opening Credits": "Úvodní titulky"][type] ?? type
+    }
     var thumbnail: URL? { URL(string: "https://img.youtube.com/vi/\(key)/hqdefault.jpg") }
     var url: URL? { URL(string: "https://www.youtube.com/watch?v=\(key)") }
 }
@@ -229,7 +271,15 @@ struct TMDBClient {
                     let character: String?
                     let profilePath: String?
                 }
+                struct Crew: Decodable {
+                    let id: Int
+                    let name: String
+                    let job: String?
+                    let department: String?
+                    let profilePath: String?
+                }
                 let cast: [Cast]
+                let crew: [Crew]?
             }
             let title: String?
             let name: String?
@@ -327,9 +377,17 @@ struct TMDBClient {
             TMDBPerson(id: $0.id, name: $0.name, role: Self.text($0.character),
                        photo: Self.image($0.profilePath, "w185"))
         }
+        // Všechna videa s druhem; výběr druhu je v detailu.
         let trailers = (details.videos?.results ?? []).filter { $0.site == "YouTube" }
-            .sorted { ($0.type == "Trailer" ? 0 : 1) < ($1.type == "Trailer" ? 0 : 1) }
-            .prefix(8).map { TMDBVideo(key: $0.key, name: $0.name) }
+            .map { TMDBVideo(key: $0.key, name: $0.name, type: TMDBVideo.normalized($0.type)) }
+            .sorted { (TMDBVideo.typeOrder.firstIndex(of: $0.type) ?? 99) < (TMDBVideo.typeOrder.firstIndex(of: $1.type) ?? 99) }
+            .prefix(40)
+        var crewSeen = Set<String>()
+        let crew = (details.credits?.crew ?? []).filter { crewSeen.insert("\($0.department ?? "")|\($0.id)").inserted }
+            .prefix(80).map {
+                TMDBPerson(id: $0.id, name: $0.name, role: Self.text($0.job), photo: Self.image($0.profilePath, "w185"),
+                           department: $0.department ?? "Crew")
+            }
         let related = (details.recommendations?.results ?? []).prefix(20).compactMap { item -> MetaPreview? in
             guard let name = item.title ?? item.name else { return nil }
             return MetaPreview(id: "tmdb:\(item.id)", type: type, name: name,
@@ -368,6 +426,7 @@ struct TMDBClient {
         }
         result.certification = certification(region) ?? certification("US")
         result.trailers = Array(trailers)
+        result.crew = Array(crew)
         result.related = related
         result.reviews = Array(reviews)
         return result
@@ -498,16 +557,18 @@ struct TMDBClient {
         func credit(_ item: Reply.Credit, cast: Bool) -> Credit? {
             guard let name = item.title ?? item.name, let media = item.mediaType, media == "movie" || media == "tv" else { return nil }
             let date = Self.text(item.releaseDate ?? item.firstAirDate)
+            // Jen tituly, které už vyšly (bez data jsou ohlášené, ne vydané).
+            guard let date, date.count >= 10, date.prefix(10) <= Self.today else { return nil }
             let preview = MetaPreview(id: "tmdb:\(item.id)", type: media == "tv" ? "series" : "movie", name: name,
                                       poster: Self.image(item.posterPath, "w342")?.absoluteString,
                                       background: Self.image(item.backdropPath, "w780")?.absoluteString,
-                                      releaseInfo: date.map { String($0.prefix(4)) })
+                                      releaseInfo: String(date.prefix(4)))
             let character = Self.text(item.character)
             let department = cast
                 ? ((character?.localizedCaseInsensitiveContains("voice") ?? false) ? "Voice" : "Acting")
                 : (item.department ?? "Crew")
             return Credit(preview: preview, backdrop: Self.image(item.backdropPath, "w780"),
-                          year: date.flatMap { Int($0.prefix(4)) }, role: cast ? character : Self.text(item.job),
+                          year: Int(date.prefix(4)), role: cast ? character : Self.text(item.job),
                           department: department, episodes: item.episodeCount,
                           rating: item.voteAverage, votes: item.voteCount)
         }
@@ -520,6 +581,14 @@ struct TMDBClient {
                              imdbID: Self.text(reply.imdbId),
                              photos: (reply.images?.profiles ?? []).prefix(12).compactMap { Self.image($0.filePath, "w500") },
                              credits: credits)
+    }
+
+    /// Dnešní datum ve tvaru YYYY-MM-DD (TMDB data se porovnávají jako text).
+    private static var today: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: .now)
     }
 
     /// Kde titul legálně sledovat (data JustWatch přes TMDB) pro region zařízení.

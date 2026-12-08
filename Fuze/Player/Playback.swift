@@ -9,6 +9,8 @@ struct Playback: Identifiable {
     let context: PlaybackContext
     let addonBase: String
     let bingeGroup: String?
+    /// Název a popis zdroje od addonu (název souboru, vydání); podle něj se hledají titulky.
+    var releaseName = ""
     /// Titulky dodané přímo se zdrojem.
     var subtitles: [SubtitleItem] = []
 
@@ -30,6 +32,7 @@ struct Playback: Identifiable {
         self.context = context
         self.addonBase = addonBase
         self.bingeGroup = stream.behaviorHints?.bingeGroup
+        self.releaseName = [stream.name, stream.title, stream.description].compactMap { $0 }.joined(separator: " ")
     }
 }
 

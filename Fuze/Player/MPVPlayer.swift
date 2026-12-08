@@ -13,7 +13,7 @@ final class MPVPlayer {
     private(set) var isLoaded = false
     private(set) var hasEnded = false
     private(set) var tracks: [Track] = []
-    private(set) var error: String?
+    var error: String?
     /// Právě hraje HDR obraz (PQ nebo HLG).
     private(set) var isHDR = false
     var subtitleError: String?
@@ -88,7 +88,8 @@ final class MPVPlayer {
     }
 
     /// Titulky se překládají na zařízení a kreslí v aplikaci.
-    let translating = PlaybackPreferences.translate && PlaybackPreferences.translateTarget != nil
+    /// Zapnuté v Nastavení, nebo kvůli anglickým titulkům z OpenSubtitles (přeloží je offline model).
+    let translating = PlaybackPreferences.translationActive
     /// Řádek titulků s časem, kdy se má ukázat (jen při překladu).
     typealias TimedLine = SubtitleCue
 
@@ -214,7 +215,12 @@ final class MPVPlayer {
     func play() { core?.set("pause", "no") }
     func seek(to seconds: Double) { core?.command(["seek", String(seconds), "absolute"]) }
     func skip(_ seconds: Double) { core?.command(["seek", String(seconds), "relative"]) }
-    func setSpeed(_ speed: Double) { core?.set("speed", String(speed)) }
+    /// Nastavená rychlost přehrávání (pro zaškrtnutí v panelu).
+    private(set) var speed = 1.0
+    func setSpeed(_ speed: Double) {
+        self.speed = speed
+        core?.set("speed", String(speed))
+    }
     func selectAudio(_ id: Int) { core?.set("aid", String(id)) }
     func selectSubtitle(_ id: Int?) { core?.set("sid", id.map(String.init) ?? "no") }
     /// mpv si velikost vrstvy přečte jen při změně parametrů obrazu. Nepatrná změna poměru stran
@@ -254,12 +260,23 @@ final class MPVPlayer {
                 return
             }
             temporaryFiles.append(file)
-            addedSubtitles.append((file.path, subtitle.languageName, subtitle.lang))
-            core?.command(["sub-add", file.path, "select", subtitle.languageName, subtitle.lang])
-            subtitleError = nil
+            addSubtitleFile(file, title: subtitle.languageName, lang: subtitle.lang)
         } catch {
             subtitleError = "Titulky se nepodařilo stáhnout: \(error.localizedDescription)"
         }
+    }
+
+    /// Místní soubor titulků (např. z OpenSubtitles); soubor se nemaže, patří schránce.
+    func addSubtitleFile(_ file: URL, title: String, lang: String, select: Bool = true) {
+        guard !isStopped else { return }
+        // Už přidaný soubor se jen vybere (žádná dvojitá stopa).
+        if let track = tracks.first(where: { $0.externalFile == file.path }) {
+            if select { selectSubtitle(track.id) }
+            return
+        }
+        addedSubtitles.append((file.path, title, lang))
+        core?.command(["sub-add", file.path, select ? "select" : "auto", title, lang])
+        subtitleError = nil
     }
 
     // MARK: Pozadí

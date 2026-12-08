@@ -8,7 +8,7 @@ struct CastRow: View {
     var body: some View {
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 12) {
-                ForEach(cast) { person in
+                ForEach(cast, id: \.rowID) { person in
                     NavigationLink(value: person) {
                     VStack(spacing: 4) {
                         Color.clear
@@ -23,7 +23,7 @@ struct CastRow: View {
                     .frame(width: 96)
                     }
                     .buttonStyle(.plain)
-                    .disabled(!linked)
+                    .disabled(!linked || !person.linked)
                 }
             }
         }
@@ -63,6 +63,42 @@ struct CollapsibleSection<Content: View>: View {
             .buttonStyle(.plain)
             .padding(.horizontal)
             if open { content() }
+        }
+    }
+}
+
+/// Sekce s výběrem v nadpisu (kapsle s nabídkou): druh videí, profese lidí apod.
+struct PickerSection<Content: View>: View {
+    let options: [(id: String, title: String)]
+    @Binding var selection: String
+    @ViewBuilder let content: () -> Content
+
+    private var title: String { options.first { $0.id == selection }?.title ?? options.first?.title ?? "" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Menu {
+                Picker("Výběr", selection: $selection) {
+                    ForEach(options, id: \.id) { Text($0.title).tag($0.id) }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(title).font(.headline)
+                    Image(systemName: "chevron.down").font(.subheadline.bold())
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(.white.opacity(0.1), in: .capsule)
+                .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                .contentShape(.capsule)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .disabled(options.count < 2)
+            .padding(.horizontal)
+            content()
         }
     }
 }

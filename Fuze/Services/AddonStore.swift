@@ -60,6 +60,44 @@ final class AddonStore {
         failures[base] = nil
     }
 
+    /// Znovu stáhne manifest jednoho addonu (nové katalogy, verze).
+    func refresh(_ base: String) async {
+        await load(base)
+    }
+
+    /// Nahradí addon novou adresou (jiné nastavení); zachová pořadí i zapnutí.
+    /// Nová adresa se nejdřív ověří stažením manifestu, při chybě zůstane původní.
+    @discardableResult
+    func replace(_ old: String, with input: String) async throws -> String {
+        let base = try AddonClient.baseURL(from: input)
+        guard base != old else {
+            await load(base)
+            return base
+        }
+        let (manifest, data) = try await AddonClient.manifest(base: base)
+        try? data.write(to: Self.cacheFile(base))
+        let wasDisabled = disabled.contains(old)
+        if let index = urls.firstIndex(of: old) {
+            urls[index] = base
+        } else if !urls.contains(base) {
+            urls.append(base)
+        }
+        // Stejná adresa už mohla být nainstalovaná zvlášť: nechá se jen jednou.
+        var seen = Set<String>()
+        urls = urls.filter { seen.insert($0).inserted }
+        save()
+        installed.removeAll { $0.base == old || $0.base == base }
+        installed.append(Addon(base: base, manifest: manifest))
+        sort()
+        disabled.remove(old)
+        if wasDisabled { disabled.insert(base) }
+        UserDefaults.standard.set(Array(disabled), forKey: Self.disabledKey)
+        failures[old] = nil
+        failures[base] = nil
+        try? FileManager.default.removeItem(at: Self.cacheFile(old))
+        return base
+    }
+
     func remove(_ base: String) {
         urls.removeAll { $0 == base }
         installed.removeAll { $0.base == base }

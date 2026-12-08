@@ -55,30 +55,61 @@ struct SearchView: View {
             // Navigace jinak kreslí vlastní neprůhledné pozadí přes pozadí okna.
             .containerBackground(.clear, for: .navigation)
             .navigationTitle("Hledat")
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Zavřít", systemImage: "xmark") { dismiss() }
                 }
             }
             // Pole pro hledání dole, na dosah palce.
+            // Při psaní se pole roztáhne a vedle se ukáže kulaté tlačítko pro skrytí klávesnice;
+            // bez klávesnice je užší a víc odsazené (jako ve Fusion).
             .safeAreaInset(edge: .bottom) {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Hledat…", text: $text)
-                        .focused($focused)
-                        .submitLabel(.search)
-                        .autocorrectionDisabled()
-                    if !text.isEmpty {
-                        Button("Smazat", systemImage: "xmark.circle.fill") { text = "" }
-                            .labelStyle(.iconOnly)
-                            .foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Hledat…", text: $text)
+                            .focused($focused)
+                            .submitLabel(.search)
+                            .autocorrectionDisabled()
+                        if !text.isEmpty {
+                            // Kulatý bílý křížek (jako v systémových vyhledávacích polích).
+                            Button { text = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(.black, .white)
+                                    .font(.system(size: 20))
+                                    .frame(width: 30, height: 30)
+                                    .contentShape(.circle)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Smazat")
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 46)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .overlay(Capsule().stroke(.white.opacity(0.25)))
+                    .contentShape(.capsule)
+                    .onTapGesture { focused = true }
+                    if focused {
+                        Button {
+                            focused = false
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 18, weight: .semibold))
+                                .frame(width: 46, height: 46)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .overlay(Circle().stroke(.white.opacity(0.25)))
+                        .accessibilityLabel("Skrýt klávesnici")
+                        .transition(.scale.combined(with: .opacity))
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .padding(.horizontal)
+                .padding(.horizontal, focused ? 8 : 26)
                 .padding(.bottom, 8)
+                .animation(.smooth(duration: 0.25), value: focused)
             }
             .onAppear { focused = true }
             // Hledá se průběžně, krátce po dopsání.
@@ -288,8 +319,9 @@ struct PersonView: View {
         let filtered = credits.filter {
             (media == "all" || $0.preview.type == media) && (department == "all" || $0.department == department)
         }
-        // Budoucí a neznámé roky nahoře, pak od nejnovějších.
-        let years = Dictionary(grouping: filtered) { $0.year ?? 9999 }
+        // Každý titul jednou, se všemi profesemi a rolemi; od nejnovějších.
+        let titles = Self.merge(filtered)
+        let years = Dictionary(grouping: titles) { $0.main.year ?? 0 }
         let order = years.keys.sorted(by: >)
         return VStack(alignment: .leading, spacing: 14) {
             Text("Filmografie").font(.title3.bold()).padding(.horizontal)
@@ -312,7 +344,7 @@ struct PersonView: View {
             LazyVStack(alignment: .leading, spacing: 12) {
                 ForEach(order, id: \.self) { year in
                     HStack(alignment: .top, spacing: 12) {
-                        Text(year == 9999 ? "—" : String(year))
+                        Text(year == 0 ? "—" : String(year))
                             .font(.title3.bold().monospacedDigit())
                             .frame(width: 58, alignment: .leading)
                         VStack(spacing: 10) {
@@ -347,27 +379,64 @@ struct PersonView: View {
         .buttonBorderShape(.capsule)
     }
 
-    private func creditRow(_ credit: TMDBClient.Credit) -> some View {
-        NavigationLink(value: credit.preview) {
+    /// Titul s více rolemi (herec, scénárista, producent…) jako jedna položka.
+    private struct TitleCredits: Identifiable {
+        let main: TMDBClient.Credit
+        var departments: [String]
+        var roles: [String]
+        var episodes: Int?
+        var id: String { "\(main.preview.type)|\(main.preview.id)" }
+    }
+
+    private static func merge(_ credits: [TMDBClient.Credit]) -> [TitleCredits] {
+        var order: [String] = []
+        var titles: [String: TitleCredits] = [:]
+        for credit in credits {
+            let key = "\(credit.preview.type)|\(credit.preview.id)"
+            if var entry = titles[key] {
+                if !entry.departments.contains(credit.department) { entry.departments.append(credit.department) }
+                if let role = credit.role, !role.isEmpty, !entry.roles.contains(role) { entry.roles.append(role) }
+                if let episodes = credit.episodes { entry.episodes = max(entry.episodes ?? 0, episodes) }
+                titles[key] = entry
+            } else {
+                order.append(key)
+                titles[key] = TitleCredits(main: credit, departments: [credit.department],
+                                           roles: credit.role.flatMap { $0.isEmpty ? nil : [$0] } ?? [],
+                                           episodes: credit.episodes)
+            }
+        }
+        return order.compactMap { titles[$0] }.map { entry in
+            var sorted = entry
+            // Herectví první, pak podle pořadí profesí.
+            sorted.departments.sort {
+                (TMDBPerson.departmentOrder.firstIndex(of: $0) ?? 98) < (TMDBPerson.departmentOrder.firstIndex(of: $1) ?? 98)
+            }
+            return sorted
+        }
+    }
+
+    private func creditRow(_ title: TitleCredits) -> some View {
+        let credit = title.main
+        return NavigationLink(value: credit.preview) {
             HStack(alignment: .top, spacing: 12) {
                 FramedImage(url: credit.preview.poster.flatMap(URL.init(string:)), corner: 10).frame(width: 64)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(credit.preview.name).font(.subheadline.weight(.semibold)).lineLimit(2)
-                    let parts = [TMDBPerson.department(credit.department),
+                    let parts = [title.departments.map(TMDBPerson.department).joined(separator: ", "),
                                  credit.preview.type == "series" ? "Seriál" : "Film",
-                                 credit.episodes.map { "\($0) dílů" }].compactMap { $0 }
-                    Text(parts.joined(separator: " • ")).font(.caption).foregroundStyle(.secondary)
+                                 title.episodes.map { "\($0) dílů" }].compactMap { $0 }
+                    Text(parts.joined(separator: " • ")).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     if let rating = credit.rating, rating > 0 {
                         Text("Hodnocení \(rating.formatted(.number.precision(.fractionLength(1))))  \((credit.votes ?? 0).formatted(.number.notation(.compactName))) hlasů")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    if let role = credit.role { Text(role).font(.caption).lineLimit(2) }
+                    if !title.roles.isEmpty { Text(title.roles.joined(separator: " · ")).font(.caption).lineLimit(3) }
                 }
                 Spacer(minLength: 0)
             }
             .padding(10)
             .background(.white.opacity(0.05), in: .rect(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.22)))
         }
         .buttonStyle(.plain)
     }

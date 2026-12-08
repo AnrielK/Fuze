@@ -11,9 +11,17 @@ struct AddonsView: View {
     @State private var expanded: Set<String> = []
     @State private var exporting = false
     @State private var importing = false
+    /// Adresa addonu otevřeného k úpravě.
+    @State private var editing: String?
+    /// Addon čekající na potvrzení smazání.
+    @State private var removing: String?
+    @State private var refreshing: Set<String> = []
 
     var body: some View {
         List {
+            if !store.urls.isEmpty {
+                Section("Přehled") { overview }
+            }
             Section {
                 HStack {
                     TextField("https://…", text: $input)
@@ -40,7 +48,7 @@ struct AddonsView: View {
                         offsets.map { store.urls[$0] }.forEach(store.remove)
                     }
                 } footer: {
-                    Text("Přepínačem doplněk zapneš nebo vypneš. Šipkou zobrazíš, co umí. Podržením nebo přejetím doleva ho odebereš.")
+                    Text("Přepínačem doplněk zapneš nebo vypneš, šipkou zobrazíš, co umí. Tlačítky ho aktualizuješ, otevřeš jeho nastavení nebo smažeš.")
                 }
             }
 
@@ -67,8 +75,17 @@ struct AddonsView: View {
             .foregroundStyle(.primary)
         }
         .navigationTitle("Doplňky")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .refreshable { await store.reload() }
+        .navigationDestination(item: $editing) { AddonConfigView(base: $0) }
+        .confirmationDialog("Smazat doplněk?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible) {
+            Button("Smazat", role: .destructive) {
+                if let removing { withAnimation { store.remove(removing) } }
+            }
+        } message: {
+            Text("Zmizí i jeho katalogy na domovské obrazovce. Vrátit ho můžeš zadáním adresy.")
+        }
         .sheet(isPresented: $exporting) {
             ExportAddonsView()
                 .presentationDetents([.medium, .large])
@@ -146,6 +163,20 @@ struct AddonsView: View {
                 .padding(.leading, 40)
                 .transition(.opacity)
             }
+            HStack(spacing: 10) {
+                Spacer()
+                actionButton("Aktualizovat", refreshing.contains(base) ? "hourglass" : "arrow.clockwise") {
+                    Task {
+                        refreshing.insert(base)
+                        await store.refresh(base)
+                        refreshing.remove(base)
+                    }
+                }
+                .disabled(refreshing.contains(base))
+                actionButton("Nastavení", "gearshape") { editing = base }
+                actionButton("Smazat", "trash", role: .destructive) { removing = base }
+            }
+            .padding(.top, 4)
         }
         .opacity(enabled ? 1 : 0.5)
         .padding(.vertical, 4)
@@ -153,9 +184,48 @@ struct AddonsView: View {
             Button(enabled ? "Vypnout" : "Zapnout", systemImage: enabled ? "pause.circle" : "play.circle") {
                 store.setEnabled(base, !enabled)
             }
+            Button("Upravit", systemImage: "slider.horizontal.3") { editing = base }
             Button("Kopírovat adresu", systemImage: "doc.on.doc") { UIPasteboard.general.string = base + "/manifest.json" }
             Button("Odebrat", systemImage: "trash", role: .destructive) { store.remove(base) }
         }
+    }
+
+    /// Kulaté tlačítko u doplňku (vlastní styl, ať v řádku seznamu reaguje každé zvlášť).
+    private func actionButton(_ title: String, _ symbol: String, role: ButtonRole? = nil,
+                              action: @escaping () -> Void) -> some View {
+        Button(role: role, action: action) {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(role == .destructive ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                .frame(width: 40, height: 40)
+                .background(.white.opacity(0.08), in: .circle)
+                .overlay(Circle().stroke(.white.opacity(0.12)))
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(title)
+    }
+
+    /// Počet doplňků, zapnutých a jejich katalogů.
+    private var overview: some View {
+        let active = store.urls.filter { store.isEnabled($0) }.count
+        let catalogs = store.addons.reduce(0) { $0 + $1.manifest.catalogs.count }
+        return HStack(spacing: 0) {
+            stat(store.urls.count, "Doplňky")
+            Divider().frame(height: 44)
+            stat(active, "Aktivní")
+            Divider().frame(height: 44)
+            stat(catalogs, "Katalogy")
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func stat(_ value: Int, _ title: String) -> some View {
+        VStack(spacing: 2) {
+            Text("\(value)").font(.system(size: 30, weight: .bold, design: .rounded)).monospacedDigit()
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     private func add() async {

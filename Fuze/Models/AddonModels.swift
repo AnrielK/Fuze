@@ -11,6 +11,42 @@ struct Manifest: Decodable, Hashable {
     let idPrefixes: [String]?
     let resources: [Resource]
     let catalogs: [Catalog]
+    /// Nastavitelné volby addonu (Stremio SDK); hodnoty jsou zakódované v adrese.
+    let config: [ConfigField]
+    let behaviorHints: Hints?
+
+    struct Hints: Decodable, Hashable {
+        let configurable: Bool?
+        let configurationRequired: Bool?
+    }
+
+    /// Volba v nastavení addonu: text, číslo, heslo, zaškrtávátko nebo výběr.
+    struct ConfigField: Decodable, Hashable {
+        let key: String
+        let type: String
+        let title: String?
+        let defaultValue: String?
+        let options: [String]
+        let required: Bool
+
+        private enum Keys: String, CodingKey { case key, type, title, `default`, options, required }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            key = try c.decode(String.self, forKey: .key)
+            type = (try? c.decode(String.self, forKey: .type)) ?? "text"
+            title = try? c.decode(String.self, forKey: .title)
+            // Výchozí hodnota bývá text, číslo i true/false.
+            defaultValue = (try? c.decode(String.self, forKey: .default))
+                ?? (try? c.decode(Bool.self, forKey: .default)).map { $0 ? "true" : "false" }
+                ?? (try? c.decode(Double.self, forKey: .default)).map { $0.formatted(.number.grouping(.never)) }
+            options = (try? c.decode([String].self, forKey: .options)) ?? []
+            required = (try? c.decode(Bool.self, forKey: .required)) ?? false
+        }
+    }
+
+    /// Addon má vlastní stránku s nastavením (`/configure`).
+    var isConfigurable: Bool { behaviorHints?.configurable == true || behaviorHints?.configurationRequired == true || !config.isEmpty }
 
     /// Položka `resources` je buď řetězec, nebo objekt.
     struct Resource: Decodable, Hashable {
@@ -63,7 +99,7 @@ struct Manifest: Decodable, Hashable {
     }
 
     private enum Keys: String, CodingKey {
-        case id, name, version, description, types, idPrefixes, resources, catalogs
+        case id, name, version, description, types, idPrefixes, resources, catalogs, config, behaviorHints
     }
 
     init(from decoder: Decoder) throws {
@@ -76,6 +112,8 @@ struct Manifest: Decodable, Hashable {
         idPrefixes = try c.decodeIfPresent([String].self, forKey: .idPrefixes)
         resources = try c.decodeIfPresent([Resource].self, forKey: .resources) ?? []
         catalogs = try c.decodeIfPresent([Catalog].self, forKey: .catalogs) ?? []
+        config = (try? c.decodeIfPresent([Lossy<ConfigField>].self, forKey: .config))?.compactMap(\.value) ?? []
+        behaviorHints = try? c.decodeIfPresent(Hints.self, forKey: .behaviorHints)
     }
 
     /// Umí addon obsloužit daný zdroj pro tento typ a ID?
@@ -149,6 +187,44 @@ struct MetaDetail: Decodable {
     let imdbID: String?
     let trailerStreams: [Lossy<Trailer>]?
     let videos: [Lossy<Video>]?
+    /// Rozšíření (scc-api, Nuvio): videa s typem, herci s fotkami, další údaje.
+    let trailers: [Lossy<TypedVideo>]?
+    let people: [Person]
+    let writer: [String]?
+    let country: String?
+    let language: String?
+    let released: String?
+    let certification: String?
+    let network: String?
+    let budget: Int64?
+    let revenue: Int64?
+
+    /// Video s druhem (trailer, teaser, klip…), YouTube klíč.
+    struct TypedVideo: Decodable, Hashable {
+        let key: String
+        let name: String?
+        let type: String?
+    }
+
+    /// Herec z `app_extras.cast`.
+    struct Person: Decodable, Hashable {
+        let name: String
+        let character: String?
+        let photo: String?
+        let tmdbId: Int?
+
+        private enum Keys: String, CodingKey { case name, character, photo, tmdbId = "tmdb_id" }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            name = try c.decode(String.self, forKey: .name)
+            character = try? c.decode(String.self, forKey: .character)
+            photo = try? c.decode(String.self, forKey: .photo)
+            tmdbId = (try? c.decode(Int.self, forKey: .tmdbId)) ?? (try? c.decode(String.self, forKey: .tmdbId)).flatMap(Int.init)
+        }
+    }
+
+    private struct Extras: Decodable { let cast: [Lossy<Person>]? }
 
     struct Trailer: Decodable, Hashable {
         let title: String?
@@ -195,6 +271,8 @@ struct MetaDetail: Decodable {
     private enum Keys: String, CodingKey {
         case name, description, poster, background, logo, releaseInfo, genres, imdbRating, runtime, videos
         case cast, director, trailerStreams
+        case trailers, writer, country, language, released, certification, network, budget, revenue
+        case appExtras = "app_extras"
         case imdbID = "imdb_id"
     }
 
@@ -213,6 +291,18 @@ struct MetaDetail: Decodable {
         director = try? c.decode([String].self, forKey: .director)
         imdbID = try? c.decode(String.self, forKey: .imdbID)
         trailerStreams = try? c.decode([Lossy<Trailer>].self, forKey: .trailerStreams)
+        trailers = try? c.decode([Lossy<TypedVideo>].self, forKey: .trailers)
+        people = (try? c.decode(Extras.self, forKey: .appExtras))?.cast?.compactMap(\.value) ?? []
+        writer = try? c.decode([String].self, forKey: .writer)
+        country = try? c.decode(String.self, forKey: .country)
+        language = try? c.decode(String.self, forKey: .language)
+        released = try? c.decode(String.self, forKey: .released)
+        certification = try? c.decode(String.self, forKey: .certification)
+        network = try? c.decode(String.self, forKey: .network)
+        budget = (try? c.decode(Int64.self, forKey: .budget))
+            ?? (try? c.decode(Double.self, forKey: .budget)).map { Int64($0) }
+        revenue = (try? c.decode(Int64.self, forKey: .revenue))
+            ?? (try? c.decode(Double.self, forKey: .revenue)).map { Int64($0) }
         // Některé addony posílají rok jako číslo.
         releaseInfo = (try? c.decode(String.self, forKey: .releaseInfo))
             ?? (try? c.decode(Int.self, forKey: .releaseInfo)).map(String.init)

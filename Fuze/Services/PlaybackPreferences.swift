@@ -215,6 +215,22 @@ enum PlaybackPreferences {
     static var translateEngine: TranslationEngine {
         TranslationEngine(rawValue: defaults.string(forKey: translateEngineKey) ?? "") ?? .google
     }
+
+    /// Překlad zapnutý v Nastavení, nebo kvůli OpenSubtitles (anglické titulky místo chybějících).
+    static var translationActive: Bool {
+        (translate && translateTarget != nil) || OpenSubtitlesSettings.translatesFallback
+    }
+
+    /// Cílový jazyk překladu: z Nastavení, jinak jazyk titulků z OpenSubtitles.
+    static var activeTarget: String? {
+        if translate, let translateTarget { return translateTarget }
+        return OpenSubtitlesSettings.translatesFallback ? OpenSubtitlesSettings.language : nil
+    }
+
+    /// Překladač: z Nastavení, u záložních anglických titulků z OpenSubtitles offline model.
+    static var activeEngine: TranslationEngine {
+        translate && translateTarget != nil ? translateEngine : .offline
+    }
 }
 
 /// Online překlad titulků (Google bez klíče nebo DeepL s vlastním klíčem).
@@ -364,4 +380,32 @@ enum TranslationCache {
             if Date.now.timeIntervalSince(date) > maxAge { try? FileManager.default.removeItem(at: file) }
         }
     }
+}
+
+
+/// Zdroj metadat (názvy, popisy, obrázky) zvlášť pro filmy a seriály: TMDB, nebo doplněk
+/// (Stream Cinema – data z vlastního API). Druhý zdroj může doplnit, co hlavní nemá.
+enum MetadataPreferences {
+    enum Source: String, CaseIterable, Identifiable {
+        case tmdb, addon
+        var id: String { rawValue }
+    }
+
+    static func primaryKey(_ type: String) -> String { type == "series" ? "metaPrimarySeries" : "metaPrimaryMovie" }
+    static func fallbackKey(_ type: String) -> String { type == "series" ? "metaFallbackSeries" : "metaFallbackMovie" }
+
+    static func primary(for type: String) -> Source {
+        Source(rawValue: UserDefaults.standard.string(forKey: primaryKey(type)) ?? "") ?? .tmdb
+    }
+
+    static func fallback(for type: String) -> Bool {
+        UserDefaults.standard.object(forKey: fallbackKey(type)) as? Bool ?? true
+    }
+
+    /// Rozšířené Informace v detailu (režie, scénář, premiéra, žánr, jazyk, přístupnost).
+    static let extendedKey = "metaExtendedInfo"
+    static var extended: Bool { UserDefaults.standard.bool(forKey: extendedKey) }
+
+    /// Do klíče mezipaměti: po změně nastavení se údaje složí znovu.
+    static func signature(for type: String) -> String { "\(primary(for: type).rawValue)\(fallback(for: type) ? 1 : 0)" }
 }

@@ -16,6 +16,18 @@ struct PlayerView: View {
 
     @State private var player = MPVPlayer()
     @State private var subtitles: [SubtitleItem] = []
+    /// Skutečná adresa videa (u Webshare odkaz vyžádaný z telefonu).
+    @State private var playURL: URL?
+    /// Otevřené panely (titulky, zvuk, rychlost): mezitím se ovládání neschovává.
+    @State private var subtitlePanel = false
+    @State private var audioPanel = false
+    @State private var speedPanel = false
+    private var panelOpen: Bool { subtitlePanel || audioPanel || speedPanel }
+    /// Nalezené titulky z OpenSubtitles (nabídka titulků) a zda se právě hledá.
+    @State private var openSubtitles: [OpenSubtitles.Subtitle] = []
+    @State private var searchingOpenSubtitles = false
+    /// Stažené titulky: sedí (true) / nesedí (false) na délku videa; nestažené tu nejsou.
+    @State private var openVerdicts: [Int: Bool] = [:]
     @State private var showControls = true
     @State private var interaction = 0
     @State private var scrub: Double?
@@ -99,9 +111,9 @@ struct PlayerView: View {
         }
         // Google, DeepL nebo offline model, řádek po řádku s předstihem.
         .task {
-            guard player.translating, PlaybackPreferences.translateEngine != .onDevice,
-                  let target = PlaybackPreferences.translateTarget else { return }
-            let engine = PlaybackPreferences.translateEngine
+            guard player.translating, PlaybackPreferences.activeEngine != .onDevice,
+                  let target = PlaybackPreferences.activeTarget else { return }
+            let engine = PlaybackPreferences.activeEngine
             if engine == .offline { await OfflineTranslator.shared.prewarm() }
             if let provider = engine.llm {
                 await LLMTranslator.shared.reset()
@@ -134,8 +146,8 @@ struct PlayerView: View {
         .task(id: "\(lookaheadTrack ?? -1)|\(cast.isEmpty)") { await readAhead() }
         .task { await loadCast() }
         .task {
-            if player.translating, let target = PlaybackPreferences.translateTarget {
-                let engine = PlaybackPreferences.translateEngine
+            if player.translating, let target = PlaybackPreferences.activeTarget {
+                let engine = PlaybackPreferences.activeEngine
                 let store = OfflineModelStore.shared
                 // Překlady s kontextem, nápovědou rodu, skloňováním a hlasem se liší, ukládají se zvlášť.
                 let usesVoice = OfflineTranslator.usesGenderHints && VoiceGenderSettings.isEnabled
@@ -150,16 +162,23 @@ struct PlayerView: View {
                     translated.merge(TranslationCache.load(key)) { current, _ in current }
                 }
             }
-            if player.translating, PlaybackPreferences.translateEngine == .offline, OfflineTranslator.usesGenderHints,
+            if player.translating, PlaybackPreferences.activeEngine == .offline, OfflineTranslator.usesGenderHints,
                VoiceGenderSettings.isEnabled, VoiceModelStore.isInstalledOnDisk {
                 let cache = player.cacheAccess
                 voice = VoiceAnalyzer { start, end, path in cache.dump(from: start, to: end, path: path) }
             }
-            if player.translating, PlaybackPreferences.translateEngine == .onDevice,
-               let target = PlaybackPreferences.translateTarget {
+            if player.translating, PlaybackPreferences.activeEngine == .onDevice,
+               let target = PlaybackPreferences.activeTarget {
                 translation = TranslationSession.Configuration(source: nil, target: Locale.Language(identifier: target))
             }
-            player.load(url: playback.url, headers: playback.headers, start: watch.position(for: context))
+            // Webshare přes Stream Cinema: odkaz se vyžádá z telefonu (je vázaný na IP adresu).
+            do {
+                playURL = try await StreamResolver.resolve(playback.url)
+            } catch {
+                player.error = error.localizedDescription
+                return
+            }
+            player.load(url: playURL ?? playback.url, headers: playback.headers, start: watch.position(for: context))
             subtitles = playback.subtitles
             // Adresa vlastního souboru se addonům neposílá.
             guard context.item.type != WebDAVFile.type else { return }
@@ -167,14 +186,30 @@ struct PlayerView: View {
         }
         .task(id: interaction) {
             try? await Task.sleep(for: .seconds(5))
-            if !Task.isCancelled && !player.isPaused && scrub == nil { showControls = false }
+            if !Task.isCancelled && !player.isPaused && scrub == nil && !panelOpen { showControls = false }
         }
+        // Po zavření panelu titulků běží odpočet skrytí ovládání znovu od začátku.
+        .onChange(of: panelOpen) { if !panelOpen { showControls = true; interaction += 1 } }
         .onChange(of: Int(player.currentTime / 5)) { saveProgress() }
         // Rozkoukané na jiném zařízení (Trakt) se dohledá, až je známá délka.
         .onChange(of: player.duration) {
             guard !appliedRemoteProgress, player.duration > 0 else { return }
             appliedRemoteProgress = true
             if let fraction = watch.remoteProgress(for: context) { player.seek(to: player.duration * fraction) }
+        }
+        // OpenSubtitles: až je známá délka videa (podle ní se ověří, že titulky sedí).
+        .task(id: player.duration > 0) {
+            guard player.duration > 0, OpenSubtitlesSettings.isConfigured, context.item.type != WebDAVFile.type else { return }
+            // Dřív stažené titulky, které sedí, se nabídnou mezi stopami (bez stahování a bez výběru).
+            // Naposledy použité se rovnou zapnou (byla to tvoje volba).
+            let last = await OpenSubtitles.shared.lastUsed(for: context.videoID)
+            for pick in await OpenSubtitles.shared.downloaded(for: context.videoID, duration: player.duration) {
+                let name = pick.subtitle.language == "und" ? "" : " · \(pick.subtitle.languageName)"
+                player.addSubtitleFile(pick.file, title: "OpenSubtitles\(name)",
+                                       lang: pick.subtitle.language, select: pick.subtitle.fileID == last)
+            }
+            guard OpenSubtitlesSettings.autoSearch else { return }
+            await searchOpenSubtitles(auto: true)
         }
         .onChange(of: player.isLoaded) { if player.isLoaded { scrobble(.start) } }
         .onChange(of: playing) {
@@ -229,7 +264,7 @@ struct PlayerView: View {
         }
     }
 
-    private var visible: Bool { showControls || player.isPaused || player.error != nil }
+    private var visible: Bool { showControls || player.isPaused || player.error != nil || panelOpen }
 
     private var playing: Bool { !player.isPaused }
 
@@ -256,6 +291,12 @@ struct PlayerView: View {
         var speakers = SpeakerTracker()
         while !Task.isCancelled {
             let now = player.time
+            // Titulky už v cílovém jazyce (např. české z OpenSubtitles) se jen zobrazí.
+            if selectedSubtitleInTarget {
+                for line in player.subtitleLines where translated[line.text] == nil { translated[line.text] = line.text }
+                try? await Task.sleep(for: .milliseconds(100))
+                continue
+            }
             // Překlad titulku přečteného z mezipaměti s jiným formátováním.
             if !looseTranslated.isEmpty {
                 for line in player.subtitleLines where translated[line.text] == nil {
@@ -316,8 +357,8 @@ struct PlayerView: View {
 
     /// Soubor vybraných externích titulků, pokud se má překládat celý dopředu.
     private var pretranslationSource: String? {
-        let engine = PlaybackPreferences.translateEngine
-        guard player.translating, engine == .offline || engine.llm != nil else { return nil }
+        let engine = PlaybackPreferences.activeEngine
+        guard player.translating, engine == .offline || engine.llm != nil, !selectedSubtitleInTarget else { return nil }
         return player.tracks.first { $0.type == "sub" && $0.selected }?.externalFile
     }
 
@@ -326,13 +367,13 @@ struct PlayerView: View {
     private func pretranslate() async {
         pretranslationKeys = []
         pretranslation = nil
-        guard let path = pretranslationSource, let target = PlaybackPreferences.translateTarget,
+        guard let path = pretranslationSource, let target = PlaybackPreferences.activeTarget,
               let data = try? Data(contentsOf: URL(filePath: path)) else { return }
         let cues = SubtitleFile.parse(data, fileExtension: URL(filePath: path).pathExtension)
         guard !cues.isEmpty else { return }
         pretranslationKeys = Set(cues.map(\.text))
         let total = Set(cues.map(\.text)).count
-        if let provider = PlaybackPreferences.translateEngine.llm {
+        if let provider = PlaybackPreferences.activeEngine.llm {
             await pretranslateWithModel(cues, provider: provider, target: target, total: total)
             return
         }
@@ -423,7 +464,7 @@ struct PlayerView: View {
 
     /// Vybraná vložená textová stopa titulků, která se čte z mezipaměti přehrávače dopředu.
     private var lookaheadTrack: Int? {
-        guard player.translating, PlaybackPreferences.translateEngine != .onDevice,
+        guard player.translating, PlaybackPreferences.activeEngine != .onDevice, !selectedSubtitleInTarget,
               let track = player.tracks.first(where: { $0.type == "sub" && $0.selected }),
               track.externalFile == nil, track.isTextSubtitle else { return nil }
         return track.id
@@ -434,7 +475,7 @@ struct PlayerView: View {
     private func readAhead() async {
         lookaheadCues = []
         lookaheadKeys = []
-        guard lookaheadTrack != nil, let target = PlaybackPreferences.translateTarget else { return }
+        guard lookaheadTrack != nil, let target = PlaybackPreferences.activeTarget else { return }
         let cache = player.cacheAccess
         let reader = SubtitleCacheReader { start, end, path in cache.dump(from: start, to: end, path: path) }
         var until = player.time
@@ -460,7 +501,7 @@ struct PlayerView: View {
     }
 
     private func translateAhead(target: String) async {
-        let engine = PlaybackPreferences.translateEngine
+        let engine = PlaybackPreferences.activeEngine
         let cues = lookaheadCues
         let total = Set(cues.map(\.text)).count
         if let provider = engine.llm {
@@ -531,7 +572,7 @@ struct PlayerView: View {
         guard showsDiagnostics else { return }
         func name(_ gender: Gender) -> String { gender == .female ? "žena" : "muž" }
         var parts: [String] = []
-        if let heard { parts.append(heard.summary) } else if PlaybackPreferences.translateEngine == .offline {
+        if let heard { parts.append(heard.summary) } else if PlaybackPreferences.activeEngine == .offline {
             parts.append(VoiceGenderSettings.isEnabled ? "hlas: model nestažen" : "hlas: vypnuto")
         }
         if let speaker = hint.speaker {
@@ -559,14 +600,14 @@ struct PlayerView: View {
         let names = NameDeclension.substitute(SubtitleText.flatten(group.map(\.text).joined(separator: " ")),
                                               names: OfflineTranslator.declinesNames ? cast.givenNames : [:])
         if !names.isEmpty { parts.append(names.summary) }
-        if cast.isEmpty, PlaybackPreferences.translateEngine == .offline { parts.append("postavy z TMDB: ne") }
+        if cast.isEmpty, PlaybackPreferences.activeEngine == .offline { parts.append("postavy z TMDB: ne") }
         let info = parts.isEmpty ? "nic nerozpoznáno" : parts.joined(separator: " · ")
         for cue in group { speakerInfo[cue.text] = info }
     }
 
     /// Postavy a rod herců z TMDB; bez klíče TMDB zůstanou jen oslovení („sir“, „my lady“) a popisky.
     private func loadCast() async {
-        guard player.translating, PlaybackPreferences.translateEngine == .offline,
+        guard player.translating, PlaybackPreferences.activeEngine == .offline,
               OfflineTranslator.usesGenderHints || OfflineTranslator.declinesNames, let client = tmdb.client else { return }
         let item = context.item
         let lookup = TMDBClient.imdbID(in: item.id) ?? item.id
@@ -581,9 +622,9 @@ struct PlayerView: View {
         reportedTranslationError = true
         if let error = error as? LLMTranslator.LLMError {
             player.subtitleError = error.isTemporary
-                ? "\(PlaybackPreferences.translateEngine.name) je teď nedostupný (\(error.localizedDescription)), dočasně překládá Google."
+                ? "\(PlaybackPreferences.activeEngine.name) je teď nedostupný (\(error.localizedDescription)), dočasně překládá Google."
                 : "Překlad se nepodařil: \(error.localizedDescription)"
-        } else if PlaybackPreferences.translateEngine == .offline, !OfflineModelStore.shared.isInstalled {
+        } else if PlaybackPreferences.activeEngine == .offline, !OfflineModelStore.shared.isInstalled {
             player.subtitleError = OfflineTranslator.TranslatorError.notInstalled.localizedDescription
         } else {
             player.subtitleError = "Část titulků se nepodařilo přeložit, zůstanou v originále."
@@ -631,7 +672,16 @@ struct PlayerView: View {
                         .labelStyle(.iconOnly)
                         .buttonStyle(.glass)
                 }
-                TrackMenus(player: player, subtitles: subtitles)
+                TrackMenus(player: player, subtitles: subtitles,
+                           openSubtitlesAvailable: OpenSubtitlesSettings.isConfigured && context.item.type != WebDAVFile.type,
+                           openSubtitles: openSubtitles.filter { openVerdicts[$0.fileID] != false },
+                           hiddenOpenSubtitles: openSubtitles.filter { openVerdicts[$0.fileID] == false }.count,
+                           verified: Set(openVerdicts.filter(\.value).keys),
+                           preferredLanguage: OpenSubtitlesSettings.language,
+                           searching: searchingOpenSubtitles,
+                           onSearch: { Task { await searchOpenSubtitles(auto: false) } },
+                           onPick: { subtitle in Task { await loadOpenSubtitle(subtitle) } },
+                           showingSubtitles: $subtitlePanel, showingAudio: $audioPanel, showingSpeed: $speedPanel)
             }
             if let message = player.subtitleError {
                 Text(message).font(.caption).padding(8).glassEffect()
@@ -690,6 +740,90 @@ struct PlayerView: View {
         .accessibilityLabel(title)
     }
 
+    // MARK: OpenSubtitles
+
+    /// Stopa je v daném jazyce (mpv hlásí cs, cze, eng…).
+    private func track(_ track: Track, isIn code: String) -> Bool {
+        guard let lang = track.lang?.lowercased() else { return false }
+        return (PlaybackPreferences.language(code)?.aliases ?? [code]).contains(lang) || lang.hasPrefix(code + "-")
+    }
+
+    /// Vybrané titulky jsou už v jazyce, do kterého se překládá.
+    private var selectedSubtitleInTarget: Bool {
+        guard let target = PlaybackPreferences.activeTarget,
+              let selected = player.tracks.first(where: { $0.type == "sub" && $0.selected }) else { return false }
+        return track(selected, isIn: target)
+    }
+
+    /// - `auto`: po spuštění; vybere titulky, které sedí na délku videa, a když v jazyce chybí,
+    ///   anglické k překladu offline modelem. Ručně (z nabídky) jen vypíše, co našel.
+    private func searchOpenSubtitles(auto: Bool) async {
+        guard context.item.type != WebDAVFile.type else { return }
+        let language = OpenSubtitlesSettings.language
+        let subs = player.tracks.filter { $0.type == "sub" }
+        // Titulky v jazyce už ve videu jsou: nic se nestahuje.
+        if auto, subs.contains(where: { track($0, isIn: language) }) { return }
+        let fallback = OpenSubtitlesSettings.translatesFallback && player.translating
+        let englishTrack = subs.first { track($0, isIn: "en") && $0.isTextSubtitle }
+        searchingOpenSubtitles = true
+        defer { searchingOpenSubtitles = false }
+        if !auto {
+            let languages = language == "en" ? ["en"] : [language, "en"]
+            let hash = OpenSubtitlesSettings.usesHash ? await OpenSubtitles.hash(playURL ?? playback.url, headers: playback.headers) : nil
+            do {
+                openSubtitles = try await OpenSubtitles.shared.search(id: context.videoID, type: context.item.type,
+                                                                      season: context.season, episode: context.episode,
+                                                                      languages: languages, hash: hash)
+                    .sorted { OpenSubtitles.score($0, name: releaseName) > OpenSubtitles.score($1, name: releaseName) }
+                openVerdicts = await OpenSubtitles.shared.verdicts(openSubtitles, for: context.videoID, duration: player.duration)
+                if openSubtitles.isEmpty { player.subtitleError = "OpenSubtitles k tomuto videu nic nenašel." }
+            } catch {
+                player.subtitleError = error.localizedDescription
+            }
+            return
+        }
+        // Anglické ve videu stačí k překladu, ze serveru se stahují jen při jejich chybění.
+        var languages = [language]
+        if fallback, englishTrack == nil, language != "en" { languages.append("en") }
+        let result = await OpenSubtitles.shared.autoPick(id: context.videoID, type: context.item.type,
+                                                         season: context.season, episode: context.episode,
+                                                         video: playURL ?? playback.url, headers: playback.headers,
+                                                         release: playback.releaseName,
+                                                         duration: player.duration, languages: languages)
+        guard !Task.isCancelled else { return }
+        openSubtitles = result.candidates
+            .sorted { OpenSubtitles.score($0, name: releaseName) > OpenSubtitles.score($1, name: releaseName) }
+        openVerdicts = await OpenSubtitles.shared.verdicts(openSubtitles, for: context.videoID, duration: player.duration)
+        if let pick = result.pick {
+            player.addSubtitleFile(pick.file, title: "OpenSubtitles · \(pick.subtitle.languageName)",
+                                   lang: pick.subtitle.language)
+        } else if fallback, let englishTrack, !subs.contains(where: \.selected) {
+            player.selectSubtitle(englishTrack.id)
+        } else if let message = result.message, !subs.contains(where: \.selected) {
+            player.subtitleError = message
+        }
+    }
+
+    /// Název souboru a zdroje pro porovnání s názvy vydání titulků.
+    private var releaseName: String { OpenSubtitles.releaseName(playURL ?? playback.url) + " " + playback.releaseName }
+
+    private func loadOpenSubtitle(_ subtitle: OpenSubtitles.Subtitle) async {
+        do {
+            let file = try await OpenSubtitles.shared.download(subtitle, for: context.videoID)
+            // Nesedící titulky se nezapnou a ze seznamu zmizí.
+            let fits = OpenSubtitles.fits(file, duration: player.duration)
+            openVerdicts[subtitle.fileID] = fits
+            guard fits else {
+                player.subtitleError = "Titulky „\(subtitle.release)“ nesedí na délku videa (jiný střih nebo verze), vyber jiné."
+                return
+            }
+            player.addSubtitleFile(file, title: "OpenSubtitles · \(subtitle.languageName)", lang: subtitle.language)
+            await OpenSubtitles.shared.remember(subtitle, file: file, for: context.videoID)
+        } catch {
+            player.subtitleError = error.localizedDescription
+        }
+    }
+
     private func saveProgress() {
         guard player.isLoaded, player.error == nil, !player.hasEnded else { return }
         watch.update(context, position: player.currentTime, duration: player.duration)
@@ -705,55 +839,275 @@ struct PlayerView: View {
 private struct TrackMenus: View {
     let player: MPVPlayer
     let subtitles: [SubtitleItem]
+    var openSubtitlesAvailable = false
+    var openSubtitles: [OpenSubtitles.Subtitle] = []
+    var hiddenOpenSubtitles = 0
+    var verified: Set<Int> = []
+    var preferredLanguage = "cs"
+    var searching = false
+    var onSearch: () -> Void = {}
+    var onPick: (OpenSubtitles.Subtitle) -> Void = { _ in }
+
+    /// Otevřený panel titulků (řídí ho přehrávač, aby se mezitím neschovalo ovládání).
+    @Binding var showingSubtitles: Bool
+    @Binding var showingAudio: Bool
+    @Binding var showingSpeed: Bool
+
+    private var openLanguages: [String] {
+        var seen = Set<String>()
+        return openSubtitles.map(\.language).filter { seen.insert($0).inserted }
+            .sorted { ($0 == preferredLanguage ? 0 : 1, $0) < ($1 == preferredLanguage ? 0 : 1, $1) }
+    }
 
     var body: some View {
         HStack {
-            Menu {
-                ForEach(player.tracks.filter { $0.type == "audio" }) { track in
-                    item(track.label, selected: track.selected) { player.selectAudio(track.id) }
-                }
-            } label: {
+            Button { showingAudio = true } label: {
                 Image(systemName: "waveform").frame(width: 28, height: 28)
             }
             .accessibilityLabel("Zvuk")
+            .popover(isPresented: $showingAudio, arrowEdge: .top) {
+                AudioPanel(player: player) { showingAudio = false }
+                    .presentationCompactAdaptation(.popover)
+            }
 
-            Menu {
-                let embedded = player.tracks.filter { $0.type == "sub" }
-                item("Vypnuto", selected: !embedded.contains(where: \.selected)) { player.selectSubtitle(nil) }
-                ForEach(embedded) { track in
-                    item(track.label, selected: track.selected) { player.selectSubtitle(track.id) }
-                }
-                if !subtitles.isEmpty {
-                    Menu("Externí") {
-                        ForEach(Array(subtitles.enumerated()), id: \.offset) { index, subtitle in
-                            Button("\(subtitle.languageName) (\(index + 1))") {
-                                Task { await player.addSubtitle(subtitle) }
-                            }
-                        }
-                    }
-                }
-            } label: {
+            // Vlastní panel místo systémové nabídky: ta se po otevření neaktualizuje (výsledky hledání)
+            // a při překreslování přehrávače nejde posouvat.
+            Button { showingSubtitles = true } label: {
                 Image(systemName: "captions.bubble").frame(width: 28, height: 28)
             }
             .accessibilityLabel("Titulky")
+            .popover(isPresented: $showingSubtitles, arrowEdge: .top) {
+                SubtitlePanel(player: player, subtitles: subtitles, openSubtitlesAvailable: openSubtitlesAvailable,
+                              openSubtitles: openSubtitles, hiddenOpenSubtitles: hiddenOpenSubtitles,
+                              verified: verified, languages: openLanguages, searching: searching,
+                              onSearch: onSearch,
+                              onPick: { subtitle in
+                                  showingSubtitles = false
+                                  onPick(subtitle)
+                              },
+                              close: { showingSubtitles = false })
+                    .presentationCompactAdaptation(.popover)
+            }
 
-            Menu {
-                ForEach([0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { speed in
-                    Button("\(speed.formatted())×") { player.setSpeed(speed) }
-                }
-            } label: {
+            Button { showingSpeed = true } label: {
                 Image(systemName: "speedometer").frame(width: 28, height: 28)
             }
             .accessibilityLabel("Rychlost")
+            .popover(isPresented: $showingSpeed, arrowEdge: .top) {
+                SpeedPanel(player: player) { showingSpeed = false }
+                    .presentationCompactAdaptation(.popover)
+            }
         }
         .buttonStyle(.glass)
     }
+
 
     private func item(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             if selected { Label(title, systemImage: "checkmark") } else { Text(title) }
         }
     }
+}
+
+/// Panel titulků ve vzhledu systémové nabídky: sekce s nadpisy, zaškrtnutí, ikony vpravo.
+private struct SubtitlePanel: View {
+    let player: MPVPlayer
+    let subtitles: [SubtitleItem]
+    let openSubtitlesAvailable: Bool
+    let openSubtitles: [OpenSubtitles.Subtitle]
+    let hiddenOpenSubtitles: Int
+    let verified: Set<Int>
+    let languages: [String]
+    let searching: Bool
+    let onSearch: () -> Void
+    let onPick: (OpenSubtitles.Subtitle) -> Void
+    let close: () -> Void
+
+    var body: some View {
+        let embedded = player.tracks.filter { $0.type == "sub" }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                panelHeader("Titulky")
+                panelRow("Vypnuto", selected: !embedded.contains(where: \.selected)) {
+                    player.selectSubtitle(nil)
+                    close()
+                }
+                ForEach(embedded) { track in
+                    // „Czech · Čeština[Forced] · subrip“ → jazyk nahoře, zbytek menším písmem.
+                    let parts = track.label.components(separatedBy: " · ")
+                    panelRow(parts.first ?? track.label, detail: parts.dropFirst().joined(separator: " · "),
+                        selected: track.selected) {
+                        player.selectSubtitle(track.id)
+                        close()
+                    }
+                }
+                if !subtitles.isEmpty {
+                    panelSeparator
+                    panelHeader("Z doplňků")
+                    ForEach(Array(subtitles.enumerated()), id: \.offset) { index, subtitle in
+                        panelRow("\(subtitle.languageName) (\(index + 1))", icon: "puzzlepiece.extension") {
+                            close()
+                            Task { await player.addSubtitle(subtitle) }
+                        }
+                    }
+                }
+                if openSubtitlesAvailable {
+                    panelSeparator
+                    panelHeader("OpenSubtitles")
+                    panelRow(searching ? "Hledám…" : openSubtitles.isEmpty ? "Hledat titulky" : "Hledat znovu",
+                        icon: searching ? nil : "magnifyingglass", progress: searching, action: onSearch)
+                        .disabled(searching)
+                    if hiddenOpenSubtitles > 0 {
+                        Text("Nesedí na délku videa: \(hiddenOpenSubtitles) (skryté)")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .padding(.horizontal, 16).padding(.bottom, 8)
+                    }
+                    ForEach(languages, id: \.self) { language in
+                        panelSeparator
+                        panelHeader(Locale.current.localizedString(forLanguageCode: language)?.capitalized ?? language)
+                        ForEach(openSubtitles.filter { $0.language == language }.prefix(25)) { subtitle in
+                            panelRow(subtitle.release.isEmpty ? "Bez názvu" : subtitle.release, detail: notes(subtitle),
+                                icon: verified.contains(subtitle.fileID) || subtitle.hashMatch ? "checkmark.seal.fill"
+                                    : subtitle.machineTranslated ? "cpu" : "captions.bubble",
+                                tint: verified.contains(subtitle.fileID) || subtitle.hashMatch ? .green : nil) {
+                                onPick(subtitle)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .scrollIndicators(.visible)
+        .frame(width: 330)
+        .frame(maxHeight: panelMaxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+
+
+
+
+    private func notes(_ subtitle: OpenSubtitles.Subtitle) -> String {
+        [verified.contains(subtitle.fileID) ? "sedí na délku" : subtitle.hashMatch ? "sedí na soubor" : nil,
+         "\(subtitle.downloads.formatted(.number.notation(.compactName))) stažení",
+         subtitle.hearingImpaired ? "pro neslyšící" : nil,
+         subtitle.machineTranslated ? "strojový překlad" : nil].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+
+/// Zvukové stopy: jazyk nahoře, kodek a kanály pod ním.
+private struct AudioPanel: View {
+    let player: MPVPlayer
+    let close: () -> Void
+
+    var body: some View {
+        let tracks = player.tracks.filter { $0.type == "audio" }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                panelHeader("Zvuk")
+                if tracks.isEmpty {
+                    Text("Žádné zvukové stopy").font(.body).foregroundStyle(.secondary)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                }
+                ForEach(tracks) { track in
+                    let parts = track.label.components(separatedBy: " · ")
+                    panelRow(parts.first ?? track.label, detail: parts.dropFirst().joined(separator: " · "),
+                             selected: track.selected) {
+                        player.selectAudio(track.id)
+                        close()
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .scrollIndicators(.visible)
+        .frame(width: 300)
+        .frame(maxHeight: panelMaxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Rychlost přehrávání.
+private struct SpeedPanel: View {
+    let player: MPVPlayer
+    let close: () -> Void
+    private let speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                panelHeader("Rychlost")
+                ForEach(speeds, id: \.self) { speed in
+                    panelRow(speed == 1 ? "Normální" : "\(speed.formatted())×",
+                             detail: speed == 1 ? "1×" : "",
+                             selected: abs(player.speed - speed) < 0.01) {
+                        player.setSpeed(speed)
+                        close()
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .scrollIndicators(.visible)
+        .frame(width: 240)
+        .frame(maxHeight: panelMaxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+// MARK: - Panely přehrávače (titulky, zvuk, rychlost) ve vzhledu systémové nabídky
+
+/// Panel se musí vejít pod tlačítko celý, jinak iOS ořízne první a poslední položku
+/// (na šířku je displej nízký).
+@MainActor
+private var panelMaxHeight: CGFloat {
+    let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }.first ?? 700
+    return max(min(520, screen - 150), 200)
+}
+
+private func panelHeader(_ title: String) -> some View {
+    Text(title)
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+}
+
+private var panelSeparator: some View {
+    Rectangle().fill(.white.opacity(0.1)).frame(height: 1).padding(.horizontal, 14).padding(.vertical, 6)
+}
+
+@MainActor
+private func panelRow(_ title: String, detail: String = "", selected: Bool = false, icon: String? = nil,
+                 tint: Color? = nil, progress: Bool = false, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark")
+                .font(.body.weight(.semibold))
+                .opacity(selected ? 1 : 0)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body).lineLimit(2).multilineTextAlignment(.leading)
+                if !detail.isEmpty {
+                    Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            Spacer(minLength: 8)
+            if progress {
+                ProgressView()
+            } else if let icon {
+                Image(systemName: icon).foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
 }
 
 /// Přeložené titulky kreslené aplikací (vlastní titulky mpv jsou při překladu schované).
