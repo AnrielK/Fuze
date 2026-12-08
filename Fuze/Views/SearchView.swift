@@ -73,9 +73,17 @@ struct SearchView: View {
                             .submitLabel(.search)
                             .autocorrectionDisabled()
                         if !text.isEmpty {
-                            Button("Smazat", systemImage: "xmark.circle.fill") { text = "" }
-                                .labelStyle(.iconOnly)
-                                .foregroundStyle(.secondary)
+                            // Kulatý bílý křížek (jako v systémových vyhledávacích polích).
+                            Button { text = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(.black, .white)
+                                    .font(.system(size: 20))
+                                    .frame(width: 30, height: 30)
+                                    .contentShape(.circle)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Smazat")
                         }
                     }
                     .padding(.horizontal, 16)
