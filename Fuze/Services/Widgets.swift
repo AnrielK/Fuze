@@ -43,6 +43,8 @@ struct HomeWidget: Codable, Identifiable, Hashable {
     var style: WidgetStyle
     var source: WidgetSource
     var title: String?
+    /// U Můj seznam a Pokračovat ve sledování: jen filmy („movie“), jen seriály („series“), nil = vše.
+    var mediaType: String?
 }
 
 struct WidgetItem: Hashable {

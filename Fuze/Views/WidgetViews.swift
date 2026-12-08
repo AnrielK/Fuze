@@ -17,6 +17,8 @@ struct WidgetData<Content: View>: View {
     @AppStorage(ContinueSource.key) private var continueSource = ContinueSource.local.rawValue
 
     let source: WidgetSource
+    /// Jen filmy / jen seriály (Můj seznam, Pokračovat ve sledování); nil = vše.
+    var mediaType: String? = nil
     @ViewBuilder let content: (WidgetState) -> Content
 
     @SwiftUI.State private var loaded: [MetaPreview]?
@@ -25,6 +27,11 @@ struct WidgetData<Content: View>: View {
     private var row: HomeRow? { HomeRow.find(source, in: store.addons) }
 
     private var items: [WidgetItem] {
+        guard let mediaType else { return allItems }
+        return allItems.filter { $0.preview.type == mediaType }
+    }
+
+    private var allItems: [WidgetItem] {
         switch source {
         case .continueWatching:
             (continueSource == ContinueSource.trakt.rawValue && trakt.isConnected ? watch.remoteEntries : watch.entries).map {
@@ -133,7 +140,7 @@ struct WidgetView: View {
     let widget: HomeWidget
 
     var body: some View {
-        WidgetData(source: widget.source, content: content)
+        WidgetData(source: widget.source, mediaType: widget.mediaType, content: content)
     }
 
     @ViewBuilder

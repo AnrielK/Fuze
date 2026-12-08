@@ -139,6 +139,54 @@ struct EditorCard<Content: View>: View {
     }
 }
 
+/// Můj seznam / Pokračovat ve sledování: výběr Vše / Filmy / Seriály ve stylu katalogů u addonů.
+private struct MediaTypePicker: View {
+    let source: WidgetSource
+    @Binding var selection: String?
+
+    private var title: String { source == .watchlist ? "Můj seznam" : "Pokračovat ve sledování" }
+    private var symbol: String { source == .watchlist ? "bookmark.fill" : "play.circle.fill" }
+    private let options: [(value: String?, title: String)] = [(nil, "Vše"), ("movie", "Filmy"), ("series", "Seriály")]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.subheadline)
+                    .frame(width: 34, height: 34)
+                    .background(.white.opacity(0.1), in: .circle)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline)
+                    Text("Co zobrazit").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .background(.white.opacity(0.07), in: .capsule)
+            .overlay(Capsule().stroke(.white.opacity(0.15)))
+            ForEach(options, id: \.title) { option in
+                Button {
+                    selection = option.value
+                } label: {
+                    HStack {
+                        Text(option.title).lineLimit(1)
+                        Spacer()
+                        RadioMark(on: selection == option.value)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.white.opacity(0.05), in: .rect(cornerRadius: 18))
+                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(.white.opacity(selection == option.value ? 0.35 : 0.1)))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 18)
+            }
+        }
+    }
+}
+
 struct RadioMark: View {
     let on: Bool
 
@@ -310,6 +358,7 @@ private struct NewWidgetView: View {
     @State private var title = ""
     @State private var picked: WidgetSource?
     @State private var loaded = false
+    @State private var mediaType: String?
 
     private var source: WidgetSource? { fixedSource ?? picked }
 
@@ -326,7 +375,11 @@ private struct NewWidgetView: View {
 
                 Text("Styl: \(style.name)").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
 
-                if fixedSource == nil { CatalogPicker(picked: $picked) }
+                if let fixedSource {
+                    MediaTypePicker(source: fixedSource, selection: $mediaType)
+                } else {
+                    CatalogPicker(picked: $picked)
+                }
             }
             .padding()
         }
@@ -343,8 +396,10 @@ private struct NewWidgetView: View {
                             list[index].style = style
                             list[index].source = source
                             list[index].title = name.isEmpty ? nil : name
+                            list[index].mediaType = fixedSource == nil ? nil : mediaType
                         } else {
-                            list.append(HomeWidget(style: style, source: source, title: name.isEmpty ? nil : name))
+                            list.append(HomeWidget(style: style, source: source, title: name.isEmpty ? nil : name,
+                                                   mediaType: fixedSource == nil ? nil : mediaType))
                         }
                     }
                     onAdded()
@@ -731,7 +786,7 @@ private struct WidgetTile: View {
     let widget: HomeWidget
 
     var body: some View {
-        WidgetData(source: widget.source, content: tile)
+        WidgetData(source: widget.source, mediaType: widget.mediaType, content: tile)
     }
 
     private func tile(_ state: WidgetState) -> some View {
@@ -787,6 +842,8 @@ private struct WidgetSettingsView: View {
     @State private var source: WidgetSource?
     /// Vybírá se z katalogů addonů (zdroj může být zatím nil).
     @State private var catalogMode = false
+    /// Jen filmy / seriály u Můj seznam a Pokračovat ve sledování.
+    @State private var mediaType: String?
     @State private var loaded = false
     @State private var choosingStyle = false
 
@@ -798,6 +855,7 @@ private struct WidgetSettingsView: View {
         guard let widget else { return false }
         let name = title.trimmingCharacters(in: .whitespaces)
         return name != (widget.title ?? "") || style != widget.style || source != widget.source
+            || (isCatalog ? nil : mediaType) != widget.mediaType
     }
 
     var body: some View {
@@ -839,12 +897,7 @@ private struct WidgetSettingsView: View {
                 if isCatalog {
                     CatalogPicker(picked: $source)
                 } else if let source {
-                    EditorCard {
-                        Label(WidgetStore.sourceName(source, addons: store.addons),
-                              systemImage: source == .watchlist ? "bookmark.fill" : "play.circle.fill")
-                            .font(.headline)
-                        Text("Zdroj změníš tlačítkem Změnit zdroj.").font(.caption).foregroundStyle(.secondary)
-                    }
+                    MediaTypePicker(source: source, selection: $mediaType)
                 }
             }
             .padding()
@@ -874,6 +927,7 @@ private struct WidgetSettingsView: View {
             guard !loaded, let widget else { return }
             loaded = true
             title = widget.title ?? ""
+            mediaType = widget.mediaType
             style = widget.style
             source = widget.source
             if case .catalog = widget.source { catalogMode = true }
@@ -912,6 +966,7 @@ private struct WidgetSettingsView: View {
             list[index].title = name.isEmpty ? nil : name
             list[index].style = style
             list[index].source = source
+            if case .catalog = source { list[index].mediaType = nil } else { list[index].mediaType = mediaType }
         }
         dismiss()
     }
