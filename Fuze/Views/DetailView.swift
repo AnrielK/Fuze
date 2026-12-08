@@ -358,9 +358,10 @@ struct DetailView: View {
             if extendedInfo != MetadataPreferences.extended { extendedInfo = MetadataPreferences.extended }
         }
         // Zdroje se otevírají jako skleněné okno ve stylu vyhledávání.
-        // Přes celý displej jako editor widgetů (průsvitné sklo).
-        .glassCover(item: $shuffled, url: art.image ?? art.backdrop) { context in
+        .sheet(item: $shuffled) { context in
             NavigationStack { StreamsView(context: context, modal: true) }
+                .presentationDetents([.large])
+                .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
         }
     }
 

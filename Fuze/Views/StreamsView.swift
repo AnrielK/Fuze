@@ -204,7 +204,7 @@ private struct StreamCard: View {
                 .font(.system(size: 13, weight: .heavy, design: .rounded))
                 .frame(width: 52, height: 34)
                 .background(.white.opacity(quality == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.3)))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline).lineLimit(2)
                 ForEach(Array(details.prefix(4).enumerated()), id: \.offset) { _, line in
@@ -217,7 +217,7 @@ private struct StreamCard: View {
                                 .font(.caption2.weight(.bold))
                                 .padding(.horizontal, 7).padding(.vertical, 3)
                                 .background(.white.opacity(0.1), in: .capsule)
-                                .overlay(Capsule().stroke(.white.opacity(0.3)))
+                                .overlay(Capsule().stroke(.white.opacity(0.15)))
                         }
                     }
                     .padding(.top, 2)
@@ -228,13 +228,12 @@ private struct StreamCard: View {
                 .font(.subheadline.weight(.bold))
                 .frame(width: 36, height: 36)
                 .background(.white.opacity(0.12), in: .circle)
-                .overlay(Circle().stroke(.white.opacity(0.25)))
                 .padding(.top, 2)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.22)))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.08)))
         .contentShape(.rect(cornerRadius: 20))
     }
 
@@ -251,6 +250,6 @@ private struct StreamCard: View {
         }
         .padding(14)
         .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.22)))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.08)))
     }
 }
