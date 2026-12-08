@@ -7,6 +7,10 @@ enum PlaybackPreferences {
     // MARK: Klíče
 
     static let autoplayNextKey = "autoplayNext"
+    /// Úvod a shrnutí se přeskočí samy (jinak jen tlačítko).
+    static let autoSkipKey = "autoSkipIntro"
+    /// Hledat úvod a titulky v kapitolách, databázích a titulcích.
+    static let skipSegmentsKey = "skipSegments"
     static let nextSecondsKey = "nextEpisodeSeconds"
     static let defaultPlayerKey = "defaultPlayer"
     static let audioKey = "audioLanguage"
@@ -25,7 +29,7 @@ enum PlaybackPreferences {
     static let showOriginalKey = "subtitleShowOriginal"
 
     static let keys = [
-        autoplayNextKey, nextSecondsKey, defaultPlayerKey, audioKey, audioFallbackKey, subtitleKey,
+        autoplayNextKey, autoSkipKey, skipSegmentsKey, nextSecondsKey, defaultPlayerKey, audioKey, audioFallbackKey, subtitleKey,
         subtitleFallbackKey, subtitleSizeKey, subtitleColorKey, subtitleBackgroundKey, subtitlePositionKey,
         subtitleBoldKey, translateKey, translateTargetKey, translateEngineKey, showOriginalKey,
     ]
@@ -35,6 +39,8 @@ enum PlaybackPreferences {
     // MARK: Další díl
 
     static var autoplayNext: Bool { defaults.object(forKey: autoplayNextKey) as? Bool ?? true }
+    static var autoSkip: Bool { defaults.bool(forKey: autoSkipKey) }
+    static var skipSegments: Bool { defaults.object(forKey: skipSegmentsKey) as? Bool ?? true }
 
     static let nextSecondsOptions = [5, 10, 20, 30, 45, 60, 90]
     static var nextSeconds: Int {

@@ -300,6 +300,8 @@ struct PlayerSettingsView: View {
     @AppStorage(MPVCore.bufferKey) private var bufferMB = 96
     @AppStorage(P.autoplayNextKey) private var autoplayNext = true
     @AppStorage(P.nextSecondsKey) private var nextSeconds = 30
+    @AppStorage(P.skipSegmentsKey) private var skipSegments = true
+    @AppStorage(P.autoSkipKey) private var autoSkip = false
     @AppStorage(P.defaultPlayerKey) private var defaultPlayer = P.Player.fuze.rawValue
     @AppStorage(P.audioKey) private var audio = ""
     @AppStorage(P.audioFallbackKey) private var audioFallback = ""
@@ -318,6 +320,16 @@ struct PlayerSettingsView: View {
                 Text("Další díl")
             } footer: {
                 Text("Další díl se přehraje ze stejného zdroje a ve stejné kvalitě, pokud to jde. Nastavíš, jak dlouho před koncem se ukáže tlačítko Další díl.")
+            }
+
+            Section {
+                Toggle("Rozpoznat úvod a titulky", isOn: $skipSegments)
+                Toggle("Automaticky přeskočit úvod a shrnutí", isOn: $autoSkip)
+                    .disabled(!skipSegments)
+            } header: {
+                Text("Úvod a titulky")
+            } footer: {
+                Text("Úvod, shrnutí a začátek závěrečných titulků se hledají v kapitolách souboru, v komunitních databázích TheIntroDB a IntroDB a podle konce dialogů v titulcích. Během úvodu se ukáže Přeskočit úvod, od začátku titulků Další díl. Když se nic nenajde, platí čas nastavený výše.")
             }
 
             Section {

@@ -32,6 +32,10 @@ struct PlayerView: View {
     @State private var interaction = 0
     @State private var scrub: Double?
     @State private var next: Playback?
+    /// Úvod, shrnutí, upoutávka a začátek titulků (kapitoly, databáze, titulky).
+    @State private var segments: [SkipSegment] = []
+    /// Úseky už jednou přeskočené samy (po přetočení zpět se znovu nepřeskakují).
+    @State private var autoSkipped: Set<Double> = []
     @State private var nextResolved = false
     @State private var appliedRemoteProgress = false
     @State private var translation: TranslationSession.Configuration?
@@ -101,6 +105,13 @@ struct PlayerView: View {
                     .padding(.trailing)
                     .padding(.bottom, 64)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            } else if let skip = currentSkip {
+                Button(skip.skipTitle, systemImage: "forward.fill") { player.seek(to: skip.end ?? player.duration) }
+                    .buttonStyle(.glass)
+                    .padding(.trailing)
+                    .padding(.bottom, 64)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .transition(.opacity)
             }
         }
         .statusBarHidden(!visible)
@@ -215,6 +226,27 @@ struct PlayerView: View {
         .onChange(of: playing) {
             guard player.isLoaded, !player.hasEnded else { return }
             scrobble(playing ? .start : .pause)
+        }
+        // Úvod a titulky: kapitoly + databáze, jakmile je známá délka videa.
+        .task(id: player.duration > 0) {
+            guard player.duration > 0, PlaybackPreferences.skipSegments else { return }
+            await loadSegments()
+        }
+        // Konec dialogů v titulcích (doplní začátek titulků, když ho nic jiného nemá).
+        .task(id: externalSubtitleKey) {
+            guard player.duration > 0, PlaybackPreferences.skipSegments,
+                  !segments.contains(where: { $0.kind == .credits }) else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if let credits = SkipSegments.creditsFromSubtitles(player.externalSubtitleCues(), duration: player.duration) {
+                segments = SkipSegments.merge([segments, [credits]])
+            }
+        }
+        // Samo přeskočit úvod a shrnutí (každý úsek jen jednou).
+        .onChange(of: currentSkip?.start) { _, start in
+            guard let start, let skip = currentSkip, PlaybackPreferences.autoSkip,
+                  skip.kind != .credits, !autoSkipped.contains(start) else { return }
+            autoSkipped.insert(start)
+            player.seek(to: skip.end ?? player.duration)
         }
         // Další díl se hledá až ke konci, aby byl odkaz čerstvý.
         .task(id: fetchNext) {
@@ -635,12 +667,45 @@ struct PlayerView: View {
 
     /// Další díl se hledá s předstihem, aby byl odkaz připravený.
     private var fetchNext: Bool {
-        player.hasEnded || (player.duration > 60 && remaining <= Double(max(PlaybackPreferences.nextSeconds + 30, 90)))
+        if let creditsStart, player.currentTime >= creditsStart - 60 { return true }
+        return player.hasEnded || (player.duration > 60 && remaining <= Double(max(PlaybackPreferences.nextSeconds + 30, 90)))
     }
 
-    /// Tlačítko se ukáže podle Nastavení → Přehrávač → Zobrazit další díl.
+    /// Tlačítko se ukáže od začátku titulků, jinak podle Nastavení → Přehrávač → Zobrazit další díl.
     private var showNextButton: Bool {
-        player.hasEnded || (player.duration > 60 && remaining <= Double(PlaybackPreferences.nextSeconds))
+        if let creditsStart, player.currentTime >= creditsStart { return true }
+        return player.hasEnded || (player.duration > 60 && remaining <= Double(PlaybackPreferences.nextSeconds))
+    }
+
+    /// Začátek závěrečných titulků, je-li známý (jen u dílů seriálu).
+    private var creditsStart: Double? {
+        guard context.season != nil, player.duration > 60 else { return nil }
+        return segments.first { $0.kind == .credits }?.start
+    }
+
+    /// Právě běžící úvod, shrnutí nebo upoutávka.
+    private var currentSkip: SkipSegment? {
+        guard player.isLoaded, player.duration > 0, !player.hasEnded else { return nil }
+        return segments.first { $0.kind != .credits && $0.contains(player.currentTime, duration: player.duration) }
+    }
+
+    /// Mění se, když přibude nebo se přepne externí soubor titulků.
+    private var externalSubtitleKey: String {
+        let files = player.tracks.filter { $0.type == "sub" && $0.externalFile != nil }
+        return files.map { "\($0.externalFile ?? "")\($0.selected)" }.joined(separator: "|") + "|\(player.duration > 0)"
+    }
+
+    private func loadSegments() async {
+        let fromChapters = SkipSegments.fromChapters(player.chapters(), duration: player.duration)
+        segments = SkipSegments.merge([fromChapters])
+        let item = context.item
+        guard item.type != WebDAVFile.type else { return }
+        let imdb = TMDBClient.imdbID(in: item.id) ?? TMDBClient.imdbID(in: context.videoID)
+        let tmdb = item.id.hasPrefix("tmdb:") ? Int(item.id.dropFirst(5).split(separator: ":").first ?? "") : nil
+        let fromDB = await SkipSegments.fromDatabases(imdb: imdb, tmdb: tmdb, season: context.season, episode: context.episode,
+                                                      isMovie: context.season == nil, duration: player.duration)
+        if Task.isCancelled { return }
+        segments = SkipSegments.merge([fromChapters, fromDB, segments.filter { $0.source == .subtitles }])
     }
 
     private var nearEnd: Bool {
