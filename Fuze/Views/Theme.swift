@@ -158,14 +158,14 @@ struct GlassSheetBackground: View {
         ZStack {
             Rectangle().fill(.ultraThinMaterial)
             AmbientBackground(url: url, strength: 0.22, base: .clear)
-            Color(white: 0.15).opacity(0.1)
+            Color(white: 0.15).opacity(0.04)
             // Lesk skla: světlejší horní okraj, který k dolu mizí.
-            LinearGradient(colors: [.white.opacity(0.12), .white.opacity(0.03), .clear],
+            LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.04), .clear],
                            startPoint: .top, endPoint: .center)
         }
         .overlay {
             ContainerRelativeShape().strokeBorder(
-                LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom),
+                LinearGradient(colors: [.white.opacity(0.42), .white.opacity(0.1)], startPoint: .top, endPoint: .bottom),
                 lineWidth: 1)
         }
         .ignoresSafeArea()
