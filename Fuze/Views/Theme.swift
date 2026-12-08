@@ -180,7 +180,9 @@ struct GlassCover<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @Environment(\.dismiss) private var dismiss
     @State private var drag: CGFloat = 0
-    private let gap: CGFloat = 10
+    /// Horní bezpečný okraj: pozadí prezentace ho ignoruje, okno má začínat pod stavovým řádkem.
+    @State private var safeTop: CGFloat = 0
+    private let gap: CGFloat = 0
     private let shape = RoundedRectangle(cornerRadius: 38, style: .continuous)
 
     var body: some View {
@@ -194,14 +196,26 @@ struct GlassCover<Content: View>: View {
                 .padding(.top, gap + 6)
                 .allowsHitTesting(false)
         }
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { safeTop = proxy.safeAreaInsets.top }
+                    .onChange(of: proxy.safeAreaInsets.top) { _, top in safeTop = top }
+            }
+            .ignoresSafeArea()
+        }
         .offset(y: drag)
         // Sklo jako pozadí prezentace (stejně jako editor widgetů), tvarované do okna.
         .presentationBackground {
             GlassSheetBackground(url: url)
+                // Matnější než ostatní okna: navíc jemné mléčné sklo.
+                .overlay { Rectangle().fill(.ultraThinMaterial).opacity(0.75) }
+                .overlay { Color(white: 0.12).opacity(0.18) }
                 .containerShape(shape)
                 .clipShape(shape)
-                .padding(.top, gap)
-                .ignoresSafeArea(.all, edges: .bottom)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.top, safeTop + gap)
+                .ignoresSafeArea()
                 .offset(y: drag)
         }
         // Stažení dolů za horní část okna (záhlaví), obsah se dál normálně posouvá.

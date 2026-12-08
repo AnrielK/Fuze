@@ -55,31 +55,53 @@ struct SearchView: View {
             // Navigace jinak kreslí vlastní neprůhledné pozadí přes pozadí okna.
             .containerBackground(.clear, for: .navigation)
             .navigationTitle("Hledat")
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Zavřít", systemImage: "xmark") { dismiss() }
                 }
             }
             // Pole pro hledání dole, na dosah palce.
+            // Při psaní se pole roztáhne a vedle se ukáže kulaté tlačítko pro skrytí klávesnice;
+            // bez klávesnice je užší a víc odsazené (jako ve Fusion).
             .safeAreaInset(edge: .bottom) {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Hledat…", text: $text)
-                        .focused($focused)
-                        .submitLabel(.search)
-                        .autocorrectionDisabled()
-                    if !text.isEmpty {
-                        Button("Smazat", systemImage: "xmark.circle.fill") { text = "" }
-                            .labelStyle(.iconOnly)
-                            .foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Hledat…", text: $text)
+                            .focused($focused)
+                            .submitLabel(.search)
+                            .autocorrectionDisabled()
+                        if !text.isEmpty {
+                            Button("Smazat", systemImage: "xmark.circle.fill") { text = "" }
+                                .labelStyle(.iconOnly)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 46)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .overlay(Capsule().stroke(.white.opacity(0.25)))
+                    .contentShape(.capsule)
+                    .onTapGesture { focused = true }
+                    if focused {
+                        Button {
+                            focused = false
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 18, weight: .semibold))
+                                .frame(width: 46, height: 46)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .overlay(Circle().stroke(.white.opacity(0.25)))
+                        .accessibilityLabel("Skrýt klávesnici")
+                        .transition(.scale.combined(with: .opacity))
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .overlay(Capsule().stroke(.white.opacity(0.25)))
-                .padding(.horizontal)
+                .padding(.horizontal, focused ? 8 : 26)
                 .padding(.bottom, 8)
+                .animation(.smooth(duration: 0.25), value: focused)
             }
             .onAppear { focused = true }
             // Hledá se průběžně, krátce po dopsání.
