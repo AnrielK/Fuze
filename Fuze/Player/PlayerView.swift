@@ -750,7 +750,9 @@ struct PlayerView: View {
 
     private static func clock(_ seconds: Double) -> String {
         let s = Int(max(seconds, 0))
-        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+        let h = s / 3600, m = s / 60 % 60, sec = s % 60
+        let two = { (v: Int) in v < 10 ? "0\(v)" : "\(v)" }
+        return h > 0 ? "\(h):\(two(m)):\(two(sec))" : "\(s / 60):\(two(sec))"
     }
 
     /// Snímky se zkoumají v posledních 12 minutách dílu, dokud se začátek titulků nenajde jinak.
@@ -763,15 +765,17 @@ struct PlayerView: View {
     /// Každé 4 s snímek obrazu; tři snímky s titulky po sobě = titulky začaly u prvního z nich.
     private func watchVisionCredits() async {
         var run: [Double] = []
+        let cache = player.cacheAccess
+        let grabber = FrameGrabber { start, end, path in cache.dump(from: start, to: end, path: path) }
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(4))
             let time = player.currentTime
-            guard let frame = await player.snapshot(), !Task.isCancelled else {
+            guard let frame = await grabber.frame(near: time), !Task.isCancelled else {
                 visionStatus = "snímek se nepodařil (\(Self.clock(time)))"
                 continue
             }
             let result = await CreditsDetector.analyze(frame)
-            visionStatus = "\(Self.clock(time)): \(result.lines) ř., jas \(String(format: "%.2f", result.brightness))"
+            visionStatus = "\(Self.clock(time)): \(result.lines) ř., jas \(Int(result.brightness * 100)) %"
                 + (result.isCredits ? " → titulky \(run.count + 1)/3" : "")
             if result.isCredits {
                 // Po přetočení se řada počítá znovu.
