@@ -5,10 +5,13 @@ import Vision
 /// případně méně textu na tmavém pozadí. Používá rozpoznávání textu z Vision
 /// (model je součástí iOS, nic se nestahuje a vše běží v zařízení).
 enum CreditsDetector {
-    static func isCredits(_ image: CGImage) async -> Bool {
+    static func isCredits(_ image: CGImage) async -> Bool { await analyze(image).isCredits }
+
+    /// Výsledek i s počtem řádků a jasem (pro diagnostiku).
+    static func analyze(_ image: CGImage) async -> (isCredits: Bool, lines: Int, brightness: Double) {
         let lines = await textLines(in: image)
-        if lines >= 4 { return true }
-        return lines >= 2 && averageBrightness(image) < 0.12
+        let brightness = averageBrightness(image)
+        return (lines >= 4 || (lines >= 2 && brightness < 0.12), lines, brightness)
     }
 
     /// Počet řádků textu (rychlé rozpoznání, bez jazykové opravy), mimo hlavní vlákno.

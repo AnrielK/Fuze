@@ -302,6 +302,7 @@ struct PlayerSettingsView: View {
     @AppStorage(P.nextSecondsKey) private var nextSeconds = 30
     @AppStorage(P.skipSegmentsKey) private var skipSegments = true
     @AppStorage(P.autoSkipKey) private var autoSkip = false
+    @AppStorage(P.skipDiagnosticsKey) private var skipDiagnostics = false
     @AppStorage(P.defaultPlayerKey) private var defaultPlayer = P.Player.fuze.rawValue
     @AppStorage(P.audioKey) private var audio = ""
     @AppStorage(P.audioFallbackKey) private var audioFallback = ""
@@ -325,6 +326,8 @@ struct PlayerSettingsView: View {
             Section {
                 Toggle("Rozpoznat úvod a titulky", isOn: $skipSegments)
                 Toggle("Automaticky přeskočit úvod a shrnutí", isOn: $autoSkip)
+                    .disabled(!skipSegments)
+                Toggle("Ukázat rozpoznávání v přehrávači", isOn: $skipDiagnostics)
                     .disabled(!skipSegments)
             } header: {
                 Text("Úvod a titulky")

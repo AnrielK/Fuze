@@ -41,6 +41,9 @@ enum PlaybackPreferences {
     static var autoplayNext: Bool { defaults.object(forKey: autoplayNextKey) as? Bool ?? true }
     static var autoSkip: Bool { defaults.bool(forKey: autoSkipKey) }
     static var skipSegments: Bool { defaults.object(forKey: skipSegmentsKey) as? Bool ?? true }
+    /// V přehrávači ukázat, co se o úvodu a titulcích zjistilo.
+    static let skipDiagnosticsKey = "skipDiagnostics"
+    static var skipDiagnostics: Bool { defaults.bool(forKey: skipDiagnosticsKey) }
 
     static let nextSecondsOptions = [5, 10, 20, 30, 45, 60, 90]
     static var nextSeconds: Int {

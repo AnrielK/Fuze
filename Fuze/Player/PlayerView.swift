@@ -36,6 +36,9 @@ struct PlayerView: View {
     @State private var segments: [SkipSegment] = []
     /// Úseky už jednou přeskočené samy (po přetočení zpět se znovu nepřeskakují).
     @State private var autoSkipped: Set<Double> = []
+    /// Poslední výsledek rozpoznání ze snímku (diagnostika).
+    @State private var visionStatus = ""
+    private let showsSkipDiagnostics = PlaybackPreferences.skipDiagnostics
     @State private var nextResolved = false
     @State private var appliedRemoteProgress = false
     @State private var translation: TranslationSession.Configuration?
@@ -98,6 +101,17 @@ struct PlayerView: View {
             controls
                 .opacity(visible ? 1 : 0)
                 .allowsHitTesting(visible)
+
+            if showsSkipDiagnostics {
+                Text(skipDiagnosticsText)
+                    .font(.caption2.monospaced())
+                    .padding(8)
+                    .background(.black.opacity(0.6), in: .rect(cornerRadius: 8))
+                    .padding(.top, 60)
+                    .padding(.leading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .allowsHitTesting(false)
+            }
 
             if let next, showNextButton {
                 Button("Další díl", systemImage: "forward.end.fill") {
@@ -725,6 +739,20 @@ struct PlayerView: View {
         return !segments.contains { $0.kind == .credits && $0.source != .learned }
     }
 
+    private var skipDiagnosticsText: String {
+        let list = segments.map { "\($0.kind.rawValue) \(Self.clock($0.start))–\($0.end.map(Self.clock) ?? "konec") [\($0.source.rawValue)]" }
+        var lines = list.isEmpty ? ["úseky: nic"] : list
+        lines.append("díl: \(context.season.map { "S\($0)E\(context.episode ?? 0)" } ?? "film (titulky se nehledají)")")
+        lines.append("snímky: " + (visionCreditsWatch ? "běží" : "neběží (posledních 12 min dílu)"))
+        if !visionStatus.isEmpty { lines.append(visionStatus) }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func clock(_ seconds: Double) -> String {
+        let s = Int(max(seconds, 0))
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
+
     /// Snímky se zkoumají v posledních 12 minutách dílu, dokud se začátek titulků nenajde jinak.
     private var visionCreditsWatch: Bool {
         PlaybackPreferences.skipSegments && context.season != nil && player.duration > 600 && remaining <= 720
@@ -738,8 +766,14 @@ struct PlayerView: View {
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(4))
             let time = player.currentTime
-            guard let frame = await player.snapshot(), !Task.isCancelled else { continue }
-            if await CreditsDetector.isCredits(frame) {
+            guard let frame = await player.snapshot(), !Task.isCancelled else {
+                visionStatus = "snímek se nepodařil (\(Self.clock(time)))"
+                continue
+            }
+            let result = await CreditsDetector.analyze(frame)
+            visionStatus = "\(Self.clock(time)): \(result.lines) ř., jas \(String(format: "%.2f", result.brightness))"
+                + (result.isCredits ? " → titulky \(run.count + 1)/3" : "")
+            if result.isCredits {
                 // Po přetočení se řada počítá znovu.
                 if let last = run.last, time - last > 12 || time < last { run = [] }
                 run.append(time)
