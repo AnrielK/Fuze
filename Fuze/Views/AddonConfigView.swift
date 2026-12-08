@@ -323,17 +323,6 @@ struct AddonConfigPage: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Zavřít", systemImage: "xmark") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) {
-                    // Některé stránky adresu jen zkopírují do schránky.
-                    Button("Použít adresu ze schránky", systemImage: "doc.on.clipboard") {
-                        if let text = UIPasteboard.general.string, let link = Self.installURL(text) {
-                            Task {
-                                let error = await onInstall(link)
-                                withAnimation { banner = error.map { "Chyba: \($0)" } ?? "Doplněk nainstalován" }
-                            }
-                        }
-                    }
-                }
             }
         }
     }

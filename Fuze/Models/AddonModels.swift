@@ -144,6 +144,7 @@ struct MetaPreview: Codable, Hashable {
     var year: String? { releaseInfo.map { String($0.prefix(4)) } }
 
     private enum CodingKeys: String, CodingKey { case id, type, name, poster, background, logo, releaseInfo }
+    private enum ExtraKeys: String, CodingKey { case imdbID = "imdb_id" }
 
     init(id: String, type: String, name: String, poster: String?,
          background: String? = nil, logo: String? = nil, releaseInfo: String? = nil) {
@@ -161,6 +162,10 @@ struct MetaPreview: Codable, Hashable {
         id = try c.decode(String.self, forKey: .id)
         type = try c.decode(String.self, forKey: .type)
         name = try c.decode(String.self, forKey: .name)
+        // Stream Cinema má čistá id (scc:<oid>); IMDb id posílá zvlášť → zapamatovat pro TMDB/Trakt.
+        if let imdb = try? decoder.container(keyedBy: ExtraKeys.self).decode(String.self, forKey: .imdbID) {
+            IMDbRegistry.remember(imdb, for: id)
+        }
         poster = try? c.decode(String.self, forKey: .poster)
         background = try? c.decode(String.self, forKey: .background)
         logo = try? c.decode(String.self, forKey: .logo)
@@ -269,7 +274,7 @@ struct MetaDetail: Decodable {
     }
 
     private enum Keys: String, CodingKey {
-        case name, description, poster, background, logo, releaseInfo, genres, imdbRating, runtime, videos
+        case id, name, description, poster, background, logo, releaseInfo, genres, imdbRating, runtime, videos
         case cast, director, trailerStreams
         case trailers, writer, country, language, released, certification, network, budget, revenue
         case appExtras = "app_extras"
@@ -290,6 +295,7 @@ struct MetaDetail: Decodable {
         cast = try? c.decode([String].self, forKey: .cast)
         director = try? c.decode([String].self, forKey: .director)
         imdbID = try? c.decode(String.self, forKey: .imdbID)
+        if let imdbID, let id = try? c.decode(String.self, forKey: .id) { IMDbRegistry.remember(imdbID, for: id) }
         trailerStreams = try? c.decode([Lossy<Trailer>].self, forKey: .trailerStreams)
         trailers = try? c.decode([Lossy<TypedVideo>].self, forKey: .trailers)
         people = (try? c.decode(Extras.self, forKey: .appExtras))?.cast?.compactMap(\.value) ?? []
@@ -358,3 +364,34 @@ struct SubtitleItem: Decodable, Hashable {
 }
 
 struct SubtitleResponse: Decodable { let subtitles: [Lossy<SubtitleItem>]? }
+
+
+/// IMDb id titulů z doplňků, které ho nemají v id (Stream Cinema: `scc:<oid>` + `imdb_id`).
+/// Uloží se natrvalo, ať knihovna a Pokračovat najdou TMDB/Trakt i po restartu.
+enum IMDbRegistry {
+    private static let key = "imdbRegistry"
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var map: [String: String] = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+
+    static func remember(_ imdb: String, for id: String) {
+        guard imdb.hasPrefix("tt"), !id.contains(imdb) else { return }
+        let base = baseID(id)
+        lock.lock()
+        defer { lock.unlock() }
+        guard map[base] != imdb else { return }
+        map[base] = imdb
+        UserDefaults.standard.set(map, forKey: key)
+    }
+
+    static func lookup(_ id: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return map[baseID(id)]
+    }
+
+    /// `scc:<oid>:1:2` (epizoda) → `scc:<oid>`.
+    private static func baseID(_ id: String) -> String {
+        guard id.hasPrefix("scc:") else { return id }
+        return id.split(separator: ":").prefix(2).joined(separator: ":")
+    }
+}
