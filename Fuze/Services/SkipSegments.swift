@@ -4,7 +4,7 @@ import Foundation
 /// začínají závěrečné titulky (další díl).
 struct SkipSegment: Equatable, Sendable {
     enum Kind: String, Sendable { case intro, recap, credits, preview }
-    enum Source: String, Sendable { case chapters, theIntroDB, introDB, subtitles }
+    enum Source: String, Sendable { case chapters, theIntroDB, introDB, subtitles, learned }
 
     let kind: Kind
     let start: Double
@@ -88,11 +88,12 @@ enum SkipSegments {
         guard imdb != nil || tmdb != nil else { return [] }
         let key = "\(imdb ?? "")|\(tmdb ?? 0)|\(season ?? -1)|\(episode ?? -1)"
         if let cached = await Cache.shared.get(key) { return cached }
-        var segments = (try? await theIntroDB(imdb: imdb, tmdb: tmdb, season: season, episode: episode,
-                                              isMovie: isMovie, duration: duration)) ?? []
-        if segments.isEmpty, let imdb {
-            segments = (try? await introDB(imdb: imdb, season: season, episode: episode, isMovie: isMovie)) ?? []
-        }
+        // Obě databáze najednou; IntroDB doplní, co TheIntroDB nemá (často titulky).
+        async let first = try? theIntroDB(imdb: imdb, tmdb: tmdb, season: season, episode: episode,
+                                          isMovie: isMovie, duration: duration)
+        async let second: [SkipSegment]? = imdb == nil ? nil
+            : try? introDB(imdb: imdb!, season: season, episode: episode, isMovie: isMovie)
+        var segments = merge([await first ?? [], await second ?? []])
         // Časy, které se do tohoto videa nevejdou (jiná verze), se zahodí.
         // Úvod, shrnutí a upoutávka bez konce nedávají smysl (nevíme, kam skočit).
         segments = segments.filter {
@@ -160,6 +161,32 @@ enum SkipSegments {
             return SkipSegment(kind: kind, start: (raw.start_ms ?? 0) / 1000, end: raw.end_ms.map { $0 / 1000 }, source: .introDB)
         }
         return [map(response.recap, .recap), map(response.intro, .intro), map(response.outro, .credits)].compactMap { $0 }
+    }
+
+    // MARK: Naučené u seriálu
+
+    /// Kolik sekund před koncem začínají titulky u dílů téhož seriálu (posledních pár dílů).
+    /// Ukládá se po rozpoznání titulků i po klepnutí na Další díl.
+    enum Learned {
+        private static let key = "creditsBeforeEnd"
+
+        static func remember(series: String, beforeEnd: Double) {
+            guard beforeEnd >= 15, beforeEnd <= 900 else { return }
+            var all = UserDefaults.standard.dictionary(forKey: key) as? [String: [Double]] ?? [:]
+            var values = all[series] ?? []
+            values.append(beforeEnd.rounded())
+            all[series] = Array(values.suffix(5))
+            // Jen posledních 300 seriálů.
+            if all.count > 300, let drop = all.keys.first(where: { $0 != series }) { all[drop] = nil }
+            UserDefaults.standard.set(all, forKey: key)
+        }
+
+        /// Medián uložených hodnot (odolný vůči jednomu odlišnému dílu).
+        static func beforeEnd(series: String) -> Double? {
+            let all = UserDefaults.standard.dictionary(forKey: key) as? [String: [Double]] ?? [:]
+            guard let values = all[series]?.sorted(), !values.isEmpty else { return nil }
+            return values[values.count / 2]
+        }
     }
 
     // MARK: Spojení

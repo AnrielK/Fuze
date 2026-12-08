@@ -100,7 +100,13 @@ struct PlayerView: View {
                 .allowsHitTesting(visible)
 
             if let next, showNextButton {
-                Button("Další díl", systemImage: "forward.end.fill") { onNext(next) }
+                Button("Další díl", systemImage: "forward.end.fill") {
+                    // Kde uživatel odešel na další díl, tam u tohoto seriálu začínají titulky.
+                    if !player.hasEnded, player.duration > 0, context.season != nil {
+                        SkipSegments.Learned.remember(series: context.item.id, beforeEnd: player.duration - player.currentTime)
+                    }
+                    onNext(next)
+                }
                     .buttonStyle(.glassProminent)
                     .padding(.trailing)
                     .padding(.bottom, 64)
@@ -235,11 +241,21 @@ struct PlayerView: View {
         // Konec dialogů v titulcích (doplní začátek titulků, když ho nic jiného nemá).
         .task(id: externalSubtitleKey) {
             guard player.duration > 0, PlaybackPreferences.skipSegments,
-                  !segments.contains(where: { $0.kind == .credits }) else { return }
+                  !segments.contains(where: { $0.kind == .credits && $0.source != .learned }) else { return }
             try? await Task.sleep(for: .seconds(1))
             if let credits = SkipSegments.creditsFromSubtitles(player.externalSubtitleCues(), duration: player.duration) {
-                segments = SkipSegments.merge([segments, [credits]])
+                segments = SkipSegments.merge([segments.filter { $0.source != .learned }, [credits]])
             }
+        }
+        // Vložené titulky ke konci: z mezipaměti se čte, kde končí poslední dialog.
+        .task(id: embeddedCreditsWatch) {
+            guard embeddedCreditsWatch else { return }
+            await watchEmbeddedCredits()
+        }
+        // Rozpoznaný začátek titulků se zapamatuje pro další díly seriálu.
+        .onChange(of: segments.first { $0.kind == .credits && $0.source != .learned }?.start) { _, start in
+            guard let start, context.season != nil, player.duration > start else { return }
+            SkipSegments.Learned.remember(series: context.item.id, beforeEnd: player.duration - start)
         }
         // Samo přeskočit úvod a shrnutí (každý úsek jen jednou).
         .onChange(of: currentSkip?.start) { _, start in
@@ -695,9 +711,47 @@ struct PlayerView: View {
         return files.map { "\($0.externalFile ?? "")\($0.selected)" }.joined(separator: "|") + "|\(player.duration > 0)"
     }
 
+    /// Hlídat konec dialogů ve vložených titulcích: posledních 15 minut, když začátek titulků ještě není známý.
+    private var embeddedCreditsWatch: Bool {
+        guard PlaybackPreferences.skipSegments, context.season != nil, player.duration > 600,
+              remaining <= 900, !player.hasEnded else { return false }
+        guard let track = player.tracks.first(where: { $0.type == "sub" && $0.selected }),
+              track.externalFile == nil, track.isTextSubtitle else { return false }
+        return !segments.contains { $0.kind == .credits && $0.source != .learned }
+    }
+
+    /// Čte z mezipaměti titulky před přehrávanou pozicí. Když mezipaměť sahá až na konec,
+    /// rozhodne konec posledního dialogu; jinak aspoň dlouhé ticho bez titulků v posledních minutách.
+    private func watchEmbeddedCredits() async {
+        let cache = player.cacheAccess
+        let reader = SubtitleCacheReader { start, end, path in cache.dump(from: start, to: end, path: path) }
+        var cues: [SubtitleCue] = []
+        var readUntil = max(player.time, player.duration - 900)
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(10))
+            let duration = player.duration
+            guard let cacheEnd = cache.cacheEnd(), cacheEnd - readUntil >= 10 else { continue }
+            guard let found = await reader.cues(from: max(readUntil - 1, player.time), to: cacheEnd - 0.5),
+                  !Task.isCancelled else { continue }
+            readUntil = cacheEnd - 0.5
+            let known = cues
+            cues.append(contentsOf: found.filter { cue in !known.contains { $0.text == cue.text && abs($0.start - cue.start) < 1 } })
+            var credits = cacheEnd >= duration - 2
+                ? SkipSegments.creditsFromSubtitles(cues, duration: duration) : nil
+            if credits == nil, let last = cues.max(by: { $0.end < $1.end }),
+               cacheEnd - last.end >= 60, duration - last.end <= min(600, duration * 0.15) {
+                credits = SkipSegment(kind: .credits, start: last.end + 2, end: nil, source: .subtitles)
+            }
+            if let credits {
+                segments = SkipSegments.merge([segments.filter { $0.source != .learned }, [credits]])
+                return
+            }
+        }
+    }
+
     private func loadSegments() async {
         let fromChapters = SkipSegments.fromChapters(player.chapters(), duration: player.duration)
-        segments = SkipSegments.merge([fromChapters])
+        segments = SkipSegments.merge([fromChapters, learnedCredits])
         let item = context.item
         guard item.type != WebDAVFile.type else { return }
         let imdb = TMDBClient.imdbID(in: item.id) ?? TMDBClient.imdbID(in: context.videoID)
@@ -705,7 +759,14 @@ struct PlayerView: View {
         let fromDB = await SkipSegments.fromDatabases(imdb: imdb, tmdb: tmdb, season: context.season, episode: context.episode,
                                                       isMovie: context.season == nil, duration: player.duration)
         if Task.isCancelled { return }
-        segments = SkipSegments.merge([fromChapters, fromDB, segments.filter { $0.source == .subtitles }])
+        segments = SkipSegments.merge([fromChapters, fromDB, segments.filter { $0.source == .subtitles }, learnedCredits])
+    }
+
+    /// Začátek titulků podle předchozích dílů seriálu (nejslabší zdroj, jen když nic jiného není).
+    private var learnedCredits: [SkipSegment] {
+        guard context.season != nil, player.duration > 600,
+              let beforeEnd = SkipSegments.Learned.beforeEnd(series: context.item.id) else { return [] }
+        return [SkipSegment(kind: .credits, start: player.duration - beforeEnd, end: nil, source: .learned)]
     }
 
     private var nearEnd: Bool {
