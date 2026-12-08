@@ -89,12 +89,10 @@ struct ItemLink<Label: View>: View {
             // Zdroje jako skleněné okno ve stylu vyhledávání (stejně jako z detailu).
             Button(action: { streams = context }, label: label)
                 .buttonStyle(.plain)
-                .sheet(item: $streams) { context in
+                // Přes celý displej jako editor widgetů (průsvitné sklo).
+                .fullScreenCover(item: $streams) { context in
                     NavigationStack { StreamsView(context: context, modal: true) }
-                        .presentationDetents([.large])
                         .presentationBackground { GlassSheetBackground(url: ambient.url) }
-                        // Bez ztmavení obsahu pod oknem – průsvitné jako editor widgetů.
-                        .presentationBackgroundInteraction(.enabled(upThrough: .large))
                 }
         } else if let context = item.context {
             NavigationLink(value: context, label: label).buttonStyle(.plain)
