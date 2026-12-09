@@ -68,6 +68,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
     private var keys: [Double] = []
     /// Poslední výpis měl data.
     private var chunkOK = false
+    private var codecID = AV_CODEC_ID_NONE
     private var lastDTS = -Double.infinity
     private var resyncs = 0
 
@@ -151,12 +152,20 @@ final class PiPCacheDecoder: @unchecked Sendable {
         queue.async { [self] in
             running = false
             generation += 1
+            pending.removeAll()
+            if requesting {
+                layer.sampleBufferRenderer.stopRequestingMediaData()
+                requesting = false
+            }
         }
     }
 
     /// Po skoku v čase (přetočení) se podává znovu od nového místa.
     private func reset(at time: Double, flush: Bool = true) {
-        if flush { layer.sampleBufferRenderer.flush() } else { flushPending = true }
+        if flush {
+            layer.sampleBufferRenderer.flush()
+            pending.removeAll()
+        } else { flushPending = true }
         needKeyframe = true
         sent.removeAll()
         known.removeAll()
@@ -201,7 +210,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
                     // Začátky k vyzkoušení: od posledních klíčových snímků (překryv = přesné navázání),
                     // na začátku od aktuálního času a o kus dřív (dlouhé skupiny snímků).
                     let starts: [(Double, Double?)] = keys.isEmpty
-                        ? [(readUntil, nil), (readUntil - 5, nil), (readUntil - 12, nil)]
+                        ? [(readUntil, nil), (readUntil - 5, nil), (readUntil - 12, nil), (readUntil - 25, nil)]
                         : keys.suffix(3).reversed().map { ($0 + 0.001, $0) }
                     for (start, key) in starts where start >= 0 {
                         chunkOK = false
@@ -341,7 +350,9 @@ final class PiPCacheDecoder: @unchecked Sendable {
             let clock = lock.withLock { clockTime }
             showFrom = max(showFrom, clock + 0.35)
             var found = false
-            for (i, packet) in packets.enumerated() where packet.pointee.flags & AV_PKT_FLAG_KEY != 0 {
+            // Začít jde jen od opravdového bodu vstupu (H.264 IDR, HEVC IRAP). MKV označí jako
+            // klíčový i obyčejný I-snímek; od něj by H.264 skládal obraz z chybějících předloh → kostičky.
+            for (i, packet) in packets.enumerated() where isSync(packet) {
                 let raw = packet.pointee.pts != Int64.min ? packet.pointee.pts : packet.pointee.dts
                 guard raw != Int64.min else { continue }
                 if !found || Self.seconds(raw, base) + offset <= showFrom + 0.05 {
@@ -349,7 +360,10 @@ final class PiPCacheDecoder: @unchecked Sendable {
                     found = true
                 } else { break }
             }
-            guard found else { return note("bez klíčového snímku") }
+            guard found else {
+                chunkOK = false
+                return note("bez IDR snímku")
+            }
         }
 
         // Pakety jdou v pořadí souboru (= pořadí dekódování). MKV nemá DTS a časy snímků s B-snímky
@@ -362,8 +376,9 @@ final class PiPCacheDecoder: @unchecked Sendable {
             let millis = Int64((pts * 1000).rounded())
             guard !sent.contains(millis) else { continue }
             let key = packet.pointee.flags & AV_PKT_FLAG_KEY != 0
+            let sync = key && isSync(packet)
             if needKeyframe {
-                guard key else { continue }
+                guard sync else { continue }
                 needKeyframe = false
             }
             sent.insert(millis)
@@ -375,7 +390,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
             known[Self.fingerprint(packet)] = pts
             fedUntil = max(fedUntil, pts)
             let duration = packet.pointee.duration > 0 ? Self.seconds(packet.pointee.duration, base) : 0
-            selected.append((packet, pts, duration, key))
+            selected.append((packet, pts, duration, sync))
         }
         // MKV nemá časy dekódování; vrstva je u B-snímků potřebuje. Pakety jsou v pořadí dekódování,
         // takže i-tý čas dekódování = i-tý nejmenší čas zobrazení minus zpoždění přeuspořádání.
@@ -436,6 +451,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
             return nil
         }
         lock.withLock { codecName = name }
+        codecID = p.codec_id
         guard let extradata = p.extradata, p.extradata_size > 0 else {
             note("chybí parametry kodeku")
             return nil
@@ -515,21 +531,63 @@ final class PiPCacheDecoder: @unchecked Sendable {
         if flushPending {
             // Připravený snímek nahradí vlastní obraz.
             renderer.flush()
+            pending.removeAll()
             flushPending = false
         }
         if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
             note(renderer.status == .failed ? "vrstva: \(renderer.error?.localizedDescription ?? "chyba")" : "vrstva chce znovu začít")
             renderer.flush()
+            pending.removeAll()
             needKeyframe = true
             sent.removeAll()
             known.removeAll()
             lastDTS = -.infinity
             return
         }
-        renderer.enqueue(sample)
-        lock.withLock {
-            frames += 1
-            lastPTS = pts
+        // Do vrstvy jen tolik, kolik chce (`isReadyForMoreMediaData`); zbytek čeká. Vrstva jinak
+        // rozbalí celou zásobu dopředu (u 4K stovky MB snímků) a obraz pak sekal.
+        pending.append(sample)
+        lock.withLock { lastPTS = pts }
+        drain()
+    }
+
+    private var pending: [CMSampleBuffer] = []
+    private var requesting = false
+
+    /// Pošle čekající snímky, kolik vrstva zrovna vezme (jen na `queue`).
+    private func drain() {
+        let renderer = layer.sampleBufferRenderer
+        if !requesting {
+            requesting = true
+            renderer.requestMediaDataWhenReady(on: queue) { [weak self] in self?.drain() }
         }
+        var count = 0
+        while renderer.isReadyForMoreMediaData, !pending.isEmpty {
+            renderer.enqueue(pending.removeFirst())
+            count += 1
+        }
+        if count > 0 { lock.withLock { frames += count } }
+    }
+
+    /// Otevřený bod vstupu: H.264 IDR (NAL 5), HEVC IRAP (NAL 16–21); jiné kodeky podle značky.
+    private func isSync(_ packet: UnsafeMutablePointer<AVPacket>) -> Bool {
+        guard packet.pointee.flags & AV_PKT_FLAG_KEY != 0 else { return false }
+        guard codecID == AV_CODEC_ID_H264 || codecID == AV_CODEC_ID_HEVC,
+              let data = packet.pointee.data else { return true }
+        let size = Int(packet.pointee.size)
+        var offset = 0
+        while offset + 5 <= size {
+            let length = Int(data[offset]) << 24 | Int(data[offset + 1]) << 16 | Int(data[offset + 2]) << 8 | Int(data[offset + 3])
+            let header = data[offset + 4]
+            if codecID == AV_CODEC_ID_H264 {
+                if header & 0x1f == 5 { return true }
+            } else {
+                let type = (header >> 1) & 0x3f
+                if (16...21).contains(type) { return true }
+            }
+            guard length > 0 else { break }
+            offset += 4 + length
+        }
+        return false
     }
 }
