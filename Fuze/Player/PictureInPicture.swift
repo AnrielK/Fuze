@@ -348,6 +348,7 @@ final class PiPController: NSObject {
         return "možné \(controller.isPictureInPicturePossible ? "ano" : "ne"), samo \(controller.canStartPictureInPictureAutomaticallyFromInline ? "ano" : "ne"), "
             + "snímků \(renderer.frameCount), vrstva \(layer.sampleBufferRenderer.status == .failed ? "chyba" : "ok"), "
             + "pauza \(player?.isPaused == true ? "ano" : "ne")"
+            + (usesDecoder ? ", mezipaměť: \(decoder?.status ?? "-")" : "")
     }
 
     // MARK: Druhý dekodér (z mezipaměti mpv)
@@ -626,6 +627,9 @@ final class PiPController: NSObject {
             self.renderer.setEnabled(false)
             if self.usesDecoder {
                 let last = self.decoder?.lastFrame
+                if PlaybackPreferences.skipDiagnostics, let status = self.decoder?.status {
+                    self.message = "PiP z mezipaměti: \(status)"
+                }
                 self.stopDecoder()
                 if let last, let image = SampleBufferRenderer.image(from: last) { self.showCover?(image) }
             } else if let image = self.renderer.lastFrameImage() { self.showCover?(image) }

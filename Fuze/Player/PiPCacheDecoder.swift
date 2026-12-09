@@ -5,18 +5,17 @@ import Foundation
 import Libavcodec
 import Libavformat
 import Libavutil
-import VideoToolbox
 
-/// Druhý dekodér pro obraz v obraze: video bere z vyrovnávací paměti mpv (`dump-cache`, jako
-/// titulky ze snímků), takže se nic nestahuje znovu. Dekóduje hardwarově (VideoToolbox přes
-/// libavcodec), snímky zmenší na velikost okna a posílá je s časem do `AVSampleBufferDisplayLayer`.
-/// Časová osa vrstvy jede podle mpv, které dál hraje zvuk a drží data; jeho obraz se zatím nekreslí.
+/// Druhý zdroj obrazu pro okno PiP: komprimované video (H.264/HEVC/AV1) bere z vyrovnávací paměti
+/// mpv (`dump-cache`, jako titulky ze snímků) a předává ho rovnou `AVSampleBufferDisplayLayer`.
+/// Nic se znovu nestahuje a sami nic nedekódujeme: vrstva si video rozbalí hardwarově sama.
+/// Časová osa vrstvy jede podle mpv, které dál hraje zvuk a drží data; jeho obraz se nekreslí.
 final class PiPCacheDecoder: @unchecked Sendable {
     private let dump: AudioSnippetReader.Dump
     private let cacheEnd: () -> Double?
     private let layer: AVSampleBufferDisplayLayer
     private let timebase: CMTimebase?
-    private let queue = DispatchQueue(label: "fuze.pip-cache-decoder", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "fuze.pip-cache-feed", qos: .userInitiated)
     private let lock = NSLock()
 
     // Stav hodin (z hlavního vlákna).
@@ -24,27 +23,26 @@ final class PiPCacheDecoder: @unchecked Sendable {
     private var clockPaused = false
     private var clockSpeed = 1.0
 
-    // Stav dekodéru (jen na `queue`).
+    // Stav podávání (jen na `queue`).
     private var running = false
     private var generation = 0
-    private var codec: UnsafeMutablePointer<AVCodecContext>?
-    private var device: UnsafeMutablePointer<AVBufferRef>?
-    private var codecID = AV_CODEC_ID_NONE
+    private var format: CMVideoFormatDescription?
+    private var formatKey: Data?
     private var readUntil = 0.0
     private var lastDTS = -Double.infinity
     private var needKeyframe = true
-    private var discardBefore = 0.0
+    private var showFrom = 0.0
     private var expectedTime = 0.0
-    private var transfer: VTPixelTransferSession?
-    private var pool: CVPixelBufferPool?
-    private var poolKey = (width: 0, height: 0, format: OSType(0))
-    private var frames = 0
-    private var last: CVPixelBuffer?
+    private var flushPending = false
 
-    /// Jak daleko dopředu se dekóduje (s). Víc snímků = víc paměti.
-    private static let lead = 1.6
-    /// Šířka snímků pro okno PiP.
-    private static let width = 960
+    // Diagnostika (pod zámkem).
+    private var frames = 0
+    private var codecName = "?"
+    private var problem: String?
+    private var lastPTS = 0.0
+
+    /// Jak daleko dopředu se podává (s).
+    private static let lead = 2.0
 
     init(dump: @escaping AudioSnippetReader.Dump, cacheEnd: @escaping () -> Double?,
          layer: AVSampleBufferDisplayLayer, timebase: CMTimebase?) {
@@ -54,16 +52,24 @@ final class PiPCacheDecoder: @unchecked Sendable {
         self.timebase = timebase
     }
 
-    deinit {
-        if codec != nil { avcodec_free_context(&codec) }
-        if device != nil { av_buffer_unref(&device) }
-    }
-
     /// Počet snímků poslaných do vrstvy od posledního startu.
     var frameCount: Int { lock.withLock { frames } }
 
-    /// Poslední snímek (pro kryt při návratu do aplikace).
-    var lastFrame: CVPixelBuffer? { lock.withLock { last } }
+    /// Snímek, který vrstva právě ukazuje (kryt při návratu do aplikace).
+    var lastFrame: CVPixelBuffer? { layer.sampleBufferRenderer.copyDisplayedPixelBuffer() }
+
+    /// Stav pro diagnostiku.
+    var status: String {
+        let renderer = layer.sampleBufferRenderer
+        let clock = timebase.map { CMTimebaseGetTime($0).seconds } ?? .nan
+        let failed = renderer.status == .failed ? (renderer.error?.localizedDescription ?? "chyba") : nil
+        return lock.withLock {
+            var text = "\(codecName), snímků \(frames), čas \(String(format: "%.1f", clock)) / \(String(format: "%.1f", lastPTS))"
+            if let failed { text += ", vrstva: \(failed)" }
+            if let problem { text += ", \(problem)" }
+            return text
+        }
+    }
 
     /// Čas, pauza a rychlost přehrávače (volá se z hlavního vlákna při změnách).
     func update(time: Double, paused: Bool, speed: Double) {
@@ -84,16 +90,19 @@ final class PiPCacheDecoder: @unchecked Sendable {
         CMTimebaseSetRate(timebase, rate: paused ? 0 : speed)
     }
 
-    /// Spustí dekódování od daného času (klíčový snímek se hledá pár sekund zpátky).
+    /// Spustí podávání od daného času (klíčový snímek se hledá pár sekund zpátky).
     func start(at time: Double) {
         queue.async { [self] in
             running = true
             generation += 1
-            // Vrstva se nemaže: připravený snímek zůstane vidět, než přijde první dekódovaný.
-            reset(at: time, flush: false)
-            lock.withLock { frames = 0 }
+            lock.withLock {
+                frames = 0
+                problem = nil
+            }
             let (t, paused, speed) = lock.withLock { (clockTime, clockPaused, clockSpeed) }
             syncTimebase(time: t, paused: paused, speed: speed, force: true)
+            // Vrstva se maže až s prvním vlastním snímkem: do té doby zůstane připravený snímek.
+            reset(at: time, flush: false)
             tick(generation)
         }
     }
@@ -105,55 +114,66 @@ final class PiPCacheDecoder: @unchecked Sendable {
         }
     }
 
-    /// Po skoku v čase (přetočení) se dekóduje znovu od nového místa.
+    /// Po skoku v čase (přetočení) se podává znovu od nového místa.
     private func reset(at time: Double, flush: Bool = true) {
-        if let codec { avcodec_flush_buffers(codec) }
-        if flush { layer.sampleBufferRenderer.flush() }
+        if flush { layer.sampleBufferRenderer.flush() } else { flushPending = true }
         needKeyframe = true
         lastDTS = -.infinity
         readUntil = max(time - 7, 0)
-        discardBefore = time - 0.05
+        showFrom = time - 0.05
         expectedTime = time
     }
 
     private func tick(_ token: Int) {
         guard running, token == generation else { return }
-        let (now, paused) = lock.withLock { (clockTime, clockPaused) }
+        let (now, paused, speed) = lock.withLock { (clockTime, clockPaused, clockSpeed) }
         // Skok v čase (přetočení v okně nebo v aplikaci).
         if abs(now - expectedTime) > 3 {
             reset(at: now)
+            syncTimebase(time: now, paused: paused, speed: speed, force: true)
         }
         expectedTime = now
         let target = now + Self.lead
-        if readUntil < target, let available = cacheEnd() {
-            // Po startu jen kousek za aktuální pozici, ať je první snímek co nejdřív.
-            let end = min(needKeyframe ? now + 0.6 : target + 1, available - 0.1)
-            if end > readUntil + 0.15 {
-                decodeChunk(from: readUntil, to: end)
-                readUntil = end
+        if let available = cacheEnd() {
+            if readUntil < target {
+                let end = min(needKeyframe ? now + 0.8 : target + 1, available - 0.1)
+                if end > readUntil + 0.15 {
+                    feedChunk(from: readUntil, to: end)
+                    readUntil = end
+                } else if needKeyframe {
+                    note("mezipaměť končí v \(String(format: "%.1f", available))")
+                }
             }
+        } else {
+            note("mezipaměť nedostupná")
         }
         let delay = paused ? 0.5 : 0.25
         queue.asyncAfter(deadline: .now() + delay) { [weak self] in self?.tick(token) }
     }
 
+    private func note(_ text: String) { lock.withLock { problem = text } }
+
     // MARK: Úsek mezipaměti
 
-    private func decodeChunk(from start: Double, to end: Double) {
+    private func feedChunk(from start: Double, to end: Double) {
         let file = FileManager.default.temporaryDirectory.appending(path: "fuze-pip-\(UUID().uuidString).mkv")
         defer { try? FileManager.default.removeItem(at: file) }
-        guard dump(start, end, file.path) == nil else { return }
+        if let error = dump(start, end, file.path) { return note("výpis: \(error)") }
 
-        var format: UnsafeMutablePointer<AVFormatContext>?
-        guard avformat_open_input(&format, file.path, nil, nil) >= 0, let context = format else { return }
-        defer { avformat_close_input(&format) }
-        guard avformat_find_stream_info(context, nil) >= 0 else { return }
-        let index = av_find_best_stream(context, AVMEDIA_TYPE_VIDEO, -1, -1, nil, 0)
-        guard index >= 0, let stream = context.pointee.streams[Int(index)], let parameters = stream.pointee.codecpar else { return }
-        for i in 0..<Int(context.pointee.nb_streams) where Int32(i) != index {
-            context.pointee.streams[i]?.pointee.discard = AVDISCARD_ALL
+        var context: UnsafeMutablePointer<AVFormatContext>?
+        guard avformat_open_input(&context, file.path, nil, nil) >= 0, let format = context else {
+            return note("výpis nejde otevřít")
         }
-        guard prepareCodec(parameters) else { return }
+        defer { avformat_close_input(&context) }
+        guard avformat_find_stream_info(format, nil) >= 0 else { return note("výpis bez údajů") }
+        let index = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nil, 0)
+        guard index >= 0, let stream = format.pointee.streams[Int(index)], let parameters = stream.pointee.codecpar else {
+            return note("ve výpisu není video")
+        }
+        for i in 0..<Int(format.pointee.nb_streams) where Int32(i) != index {
+            format.pointee.streams[i]?.pointee.discard = AVDISCARD_ALL
+        }
+        guard let description = formatDescription(parameters) else { return }
         let base = stream.pointee.time_base
 
         // Pakety přečíst celé, posun časů výpisu se dopočítá z konce úseku (jako u titulků).
@@ -164,11 +184,11 @@ final class PiPCacheDecoder: @unchecked Sendable {
                 av_packet_free(&pointer)
             }
         }
-        var lastEnd = -Double.infinity
         guard let reading = av_packet_alloc() else { return }
         var readingPointer: UnsafeMutablePointer<AVPacket>? = reading
         defer { av_packet_free(&readingPointer) }
-        while av_read_frame(context, reading) >= 0 {
+        var lastEnd = -Double.infinity
+        while av_read_frame(format, reading) >= 0 {
             defer { av_packet_unref(reading) }
             guard reading.pointee.stream_index == index, let copy = av_packet_clone(reading) else { continue }
             packets.append(copy)
@@ -177,18 +197,23 @@ final class PiPCacheDecoder: @unchecked Sendable {
                 lastEnd = max(lastEnd, Self.seconds(pts + max(copy.pointee.duration, 0), base))
             }
         }
+        guard !packets.isEmpty else { return note("prázdný výpis") }
         var offset = lastEnd.isFinite ? end - lastEnd : 0
         if abs(offset) < 1.5 { offset = 0 }
 
-        // Po startu/přetočení se dekóduje až od posledního klíčového snímku před cílem,
-        // ne od začátku úseku (u 4K to jsou sekundy práce navíc).
+        // Po startu/přetočení až od posledního klíčového snímku před cílem.
         var first = 0
         if needKeyframe {
+            var found = false
             for (i, packet) in packets.enumerated() where packet.pointee.flags & AV_PKT_FLAG_KEY != 0 {
                 let raw = packet.pointee.pts != Int64.min ? packet.pointee.pts : packet.pointee.dts
                 guard raw != Int64.min else { continue }
-                if Self.seconds(raw, base) + offset <= discardBefore + 0.05 { first = i } else { break }
+                if !found || Self.seconds(raw, base) + offset <= showFrom + 0.05 {
+                    first = i
+                    found = true
+                } else { break }
             }
+            guard found else { return note("bez klíčového snímku") }
         }
 
         for packet in packets[first...] {
@@ -199,15 +224,14 @@ final class PiPCacheDecoder: @unchecked Sendable {
             let pts = Self.seconds(rawPTS, base) + offset
             // Překryv úseků: pakety už poslané se přeskočí.
             guard dts > lastDTS + 0.0005 else { continue }
+            let key = packet.pointee.flags & AV_PKT_FLAG_KEY != 0
             if needKeyframe {
-                guard packet.pointee.flags & AV_PKT_FLAG_KEY != 0 else { continue }
+                guard key else { continue }
                 needKeyframe = false
             }
             lastDTS = dts
-            packet.pointee.dts = Int64(dts * 1_000_000)
-            packet.pointee.pts = Int64(pts * 1_000_000)
-            packet.pointee.duration = 0
-            send(packet)
+            let duration = packet.pointee.duration > 0 ? Self.seconds(packet.pointee.duration, base) : 0
+            enqueue(packet, format: description, pts: pts, dts: dts, duration: duration, key: key)
         }
     }
 
@@ -215,106 +239,115 @@ final class PiPCacheDecoder: @unchecked Sendable {
         Double(value) * Double(base.num) / Double(max(base.den, 1))
     }
 
-    // MARK: Dekodér
+    // MARK: Popis formátu
 
-    private func prepareCodec(_ parameters: UnsafeMutablePointer<AVCodecParameters>) -> Bool {
-        if codec != nil, codecID == parameters.pointee.codec_id { return true }
-        if codec != nil { avcodec_free_context(&codec) }
-        guard let decoder = avcodec_find_decoder(parameters.pointee.codec_id),
-              let created = avcodec_alloc_context3(decoder) else { return false }
-        codec = created
-        codecID = parameters.pointee.codec_id
-        guard avcodec_parameters_to_context(created, parameters) >= 0 else { return false }
-        created.pointee.pkt_timebase = AVRational(num: 1, den: 1_000_000)
-        if device == nil {
-            av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, nil, nil, 0)
+    /// Popis komprimovaného videa pro vrstvu z `extradata` kontejneru (avcC/hvcC/av1C).
+    private func formatDescription(_ parameters: UnsafeMutablePointer<AVCodecParameters>) -> CMVideoFormatDescription? {
+        let p = parameters.pointee
+        let codec: CMVideoCodecType
+        let atom: String
+        let name: String
+        switch p.codec_id {
+        case AV_CODEC_ID_H264: codec = kCMVideoCodecType_H264; atom = "avcC"; name = "H.264"
+        case AV_CODEC_ID_HEVC: codec = kCMVideoCodecType_HEVC; atom = "hvcC"; name = "HEVC"
+        case AV_CODEC_ID_AV1: codec = kCMVideoCodecType_AV1; atom = "av1C"; name = "AV1"
+        default:
+            let other = String(cString: avcodec_get_name(p.codec_id))
+            lock.withLock { codecName = other }
+            note("kodek nejde předat")
+            return nil
         }
-        if let device { created.pointee.hw_device_ctx = av_buffer_ref(device) }
-        created.pointee.get_format = { _, formats in
-            var pointer = formats
-            while let current = pointer?.pointee, current != AV_PIX_FMT_NONE {
-                if current == AV_PIX_FMT_VIDEOTOOLBOX { return current }
-                pointer = pointer?.advanced(by: 1)
-            }
-            return formats?.pointee ?? AV_PIX_FMT_NONE
+        lock.withLock { codecName = name }
+        guard let extradata = p.extradata, p.extradata_size > 0 else {
+            note("chybí parametry kodeku")
+            return nil
         }
-        return avcodec_open2(created, decoder, nil) >= 0
+        let data = Data(bytes: extradata, count: Int(p.extradata_size))
+        // Parametry Annex B (začínají 00 00 01) vrstva neumí; MKV/MP4 mají formát s délkami.
+        if codec != kCMVideoCodecType_AV1, data.starts(with: [0, 0, 1]) || data.starts(with: [0, 0, 0, 1]) {
+            note("parametry ve formátu Annex B")
+            return nil
+        }
+        if let format, formatKey == data { return format }
+        var extensions: [CFString: Any] = [
+            kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: [atom: data],
+        ]
+        // Barvy (HDR10/HLG), ať vrstva obraz správně namapuje.
+        if p.color_primaries == AVCOL_PRI_BT2020 {
+            extensions[kCMFormatDescriptionExtension_ColorPrimaries] = kCMFormatDescriptionColorPrimaries_ITU_R_2020
+            extensions[kCMFormatDescriptionExtension_YCbCrMatrix] = kCMFormatDescriptionYCbCrMatrix_ITU_R_2020
+        }
+        if p.color_trc == AVCOL_TRC_SMPTE2084 {
+            extensions[kCMFormatDescriptionExtension_TransferFunction] = kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ
+        } else if p.color_trc == AVCOL_TRC_ARIB_STD_B67 {
+            extensions[kCMFormatDescriptionExtension_TransferFunction] = kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG
+        }
+        var created: CMVideoFormatDescription?
+        let status = CMVideoFormatDescriptionCreate(allocator: nil, codecType: codec,
+                                                    width: p.width, height: p.height,
+                                                    extensions: extensions as CFDictionary,
+                                                    formatDescriptionOut: &created)
+        guard status == noErr, let created else {
+            note("popis formátu \(status)")
+            return nil
+        }
+        format = created
+        formatKey = data
+        return created
     }
 
-    private func send(_ packet: UnsafeMutablePointer<AVPacket>) {
-        guard let codec else { return }
-        // AVERROR(EAGAIN) = -35 na Darwinu: nejdřív vybrat hotové snímky, pak paket znovu.
-        if avcodec_send_packet(codec, packet) == -35 {
-            receiveAll()
-            _ = avcodec_send_packet(codec, packet)
-        }
-        receiveAll()
-    }
+    // MARK: Vrstva
 
-    private func receiveAll() {
-        guard let codec, let frame = av_frame_alloc() else { return }
-        var framePointer: UnsafeMutablePointer<AVFrame>? = frame
-        defer { av_frame_free(&framePointer) }
-        while avcodec_receive_frame(codec, frame) >= 0 {
-            defer { av_frame_unref(frame) }
-            let raw = frame.pointee.best_effort_timestamp != Int64.min ? frame.pointee.best_effort_timestamp : frame.pointee.pts
-            guard raw != Int64.min else { continue }
-            let time = Double(raw) / 1_000_000
-            guard time >= discardBefore,
-                  frame.pointee.format == AV_PIX_FMT_VIDEOTOOLBOX.rawValue,
-                  let opaque = frame.pointee.data.3 else { continue }
-            let source = Unmanaged<CVPixelBuffer>.fromOpaque(opaque).takeUnretainedValue()
-            guard let small = scaled(source) else { continue }
-            enqueue(small, at: time)
-        }
-    }
-
-    /// Zmenšení na šířku okna (VideoToolbox, na grafice), formát a barvy zůstanou.
-    private func scaled(_ source: CVPixelBuffer) -> CVPixelBuffer? {
-        let width = CVPixelBufferGetWidth(source), height = CVPixelBufferGetHeight(source)
-        guard width > 0, height > 0 else { return nil }
-        let scale = min(Double(Self.width) / Double(width), 1)
-        let outWidth = max(Int(Double(width) * scale) & ~1, 16)
-        let outHeight = max(Int(Double(height) * scale) & ~1, 16)
-        let format = CVPixelBufferGetPixelFormatType(source)
-        if pool == nil || poolKey != (outWidth, outHeight, format) {
-            let attributes: [String: Any] = [
-                kCVPixelBufferPixelFormatTypeKey as String: format,
-                kCVPixelBufferWidthKey as String: outWidth,
-                kCVPixelBufferHeightKey as String: outHeight,
-                kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
-            ]
-            pool = nil
-            CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)
-            poolKey = (outWidth, outHeight, format)
-        }
-        if transfer == nil { VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &transfer) }
-        guard let pool, let transfer else { return nil }
-        var created: CVPixelBuffer?
-        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &created)
-        guard let destination = created,
-              VTPixelTransferSessionTransferImage(transfer, from: source, to: destination) == noErr else { return nil }
-        CVBufferPropagateAttachments(source, destination)
-        return destination
-    }
-
-    private func enqueue(_ buffer: CVPixelBuffer, at time: Double) {
-        var format: CMVideoFormatDescription?
-        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer, formatDescriptionOut: &format)
-        guard let format else { return }
-        var timing = CMSampleTimingInfo(duration: .invalid,
-                                        presentationTimeStamp: CMTime(seconds: time, preferredTimescale: 90_000),
-                                        decodeTimeStamp: .invalid)
+    private func enqueue(_ packet: UnsafeMutablePointer<AVPacket>, format: CMVideoFormatDescription,
+                         pts: Double, dts: Double, duration: Double, key: Bool) {
+        let size = Int(packet.pointee.size)
+        guard size > 0, let source = packet.pointee.data else { return }
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: size,
+                                                 blockAllocator: nil, customBlockSource: nil, offsetToData: 0,
+                                                 dataLength: size, flags: kCMBlockBufferAssureMemoryNowFlag,
+                                                 blockBufferOut: &block) == noErr, let block,
+              CMBlockBufferReplaceDataBytes(with: source, blockBuffer: block, offsetIntoDestination: 0,
+                                            dataLength: size) == noErr else { return }
+        var timing = CMSampleTimingInfo(
+            duration: duration > 0 ? CMTime(seconds: duration, preferredTimescale: 90_000) : .invalid,
+            presentationTimeStamp: CMTime(seconds: pts, preferredTimescale: 90_000),
+            decodeTimeStamp: CMTime(seconds: dts, preferredTimescale: 90_000))
+        var sampleSize = size
         var sample: CMSampleBuffer?
-        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: buffer, formatDescription: format,
-                                                 sampleTiming: &timing, sampleBufferOut: &sample)
-        guard let sample else { return }
+        guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format,
+                                        sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+                                        sampleSizeEntryCount: 1, sampleSizeArray: &sampleSize,
+                                        sampleBufferOut: &sample) == noErr, let sample else { return }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
+           CFArrayGetCount(attachments) > 0 {
+            let dictionary = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+            if !key {
+                CFDictionarySetValue(dictionary, Unmanaged.passUnretained(kCMSampleAttachmentKey_NotSync).toOpaque(),
+                                     Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+            }
+            // Snímky před cílem (od klíčového snímku) se jen rozbalí, neukazují se.
+            if pts < showFrom {
+                CFDictionarySetValue(dictionary, Unmanaged.passUnretained(kCMSampleAttachmentKey_DoNotDisplay).toOpaque(),
+                                     Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+            }
+        }
         let renderer = layer.sampleBufferRenderer
-        if renderer.status == .failed { renderer.flush() }
+        if flushPending {
+            // Připravený snímek nahradí vlastní obraz.
+            renderer.flush()
+            flushPending = false
+        }
+        if renderer.status == .failed {
+            note("vrstva: \(renderer.error?.localizedDescription ?? "chyba")")
+            renderer.flush()
+            needKeyframe = true
+            return
+        }
         renderer.enqueue(sample)
         lock.withLock {
             frames += 1
-            last = buffer
+            lastPTS = pts
         }
     }
 }

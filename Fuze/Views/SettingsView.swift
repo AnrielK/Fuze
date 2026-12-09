@@ -332,7 +332,7 @@ struct PlayerSettingsView: View {
 
             Section {
                 Toggle("Při odchodu na plochu", isOn: $autoPiP)
-                Toggle("Druhý dekodér z mezipaměti", isOn: $pipCacheDecoder)
+                Toggle("Video z mezipaměti přímo do okna", isOn: $pipCacheDecoder)
                     .disabled(pipFromMemory)
                 Toggle("Obraz z paměti (vždy připravené)", isOn: $pipFromMemory)
             } header: {
