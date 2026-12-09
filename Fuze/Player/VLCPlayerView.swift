@@ -365,8 +365,9 @@ extension VLCEngine: @preconcurrency VLCDrawable, @preconcurrency VLCPictureInPi
 
     func mediaController() -> any VLCPictureInPictureMediaControlling { self }
 
-    func pictureInPictureReady() -> (any VLCPictureInPictureWindowControlling) -> Void {
+    func pictureInPictureReady() -> (((any VLCPictureInPictureWindowControlling)?) -> Void)? {
         { [weak self] controller in
+            guard let controller else { return }
             Task { @MainActor in
                 self?.pip = controller
                 self?.pipAvailable = true
