@@ -329,7 +329,7 @@ struct PlayerView: View {
         }
         .onChange(of: player.hasEnded && nextResolved) { _, finished in
             guard finished else { return }
-            if let next, PlaybackPreferences.autoplayNext { onNext(next) } else { dismiss() }
+            if let next, PlaybackPreferences.autoplayNext { onNext(next) } else { close() }
         }
         .onChange(of: scenePhase) { handleScenePhase() }
         .onDisappear {
@@ -856,6 +856,20 @@ struct PlayerView: View {
 
     private var isTorrent: Bool { playback.url.scheme == TorBox.scheme }
 
+    /// Zavření přehrávače: nejdřív otočit displej na výšku, teprve pak zavřít,
+    /// jinak se obrazovky pod přehrávačem na chvíli vykreslí na šířku.
+    private func close() {
+        let landscape = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.effectiveGeometry.interfaceOrientation }
+            .contains { $0.isLandscape }
+        OrientationLock.set(.portrait)
+        guard landscape else { return dismiss() }
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            dismiss()
+        }
+    }
+
     /// Přechody aplikace (plocha, návrat, ovládací centrum).
     private func handleScenePhase() {
         switch scenePhase {
@@ -950,7 +964,7 @@ struct PlayerView: View {
     private var controls: some View {
         VStack {
             HStack {
-                Button("Zavřít", systemImage: "xmark") { dismiss() }
+                Button("Zavřít", systemImage: "xmark") { close() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.glass)
                 Text(context.title).font(.headline).lineLimit(1)
