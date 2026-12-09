@@ -371,8 +371,9 @@ final class PiPController: NSObject {
         }
         usesDecoder = true
         renderer.setEnabled(false)
-        decoder?.update(time: player.time, paused: player.isPaused, speed: player.speed)
-        decoder?.start(at: player.time)
+        let clock = player.audioClock
+        decoder?.update(time: clock, paused: player.isPaused, speed: player.speed)
+        decoder?.start(at: clock)
     }
 
     private func stopDecoder() {
@@ -381,9 +382,11 @@ final class PiPController: NSObject {
     }
 
     /// Hodiny pro druhý dekodér (čas, pauza, rychlost mpv).
+    /// Hodiny jdou podle zvuku: čas mpv (`time-pos`) se s vypnutým obrazem posouvá skokově,
+    /// podle toho, jak mpv stíhá vlastní video, a okno by se pak zasekávalo spolu s ním.
     func clockChanged() {
         guard usesDecoder, let player else { return }
-        decoder?.update(time: player.time, paused: player.isPaused, speed: player.speed)
+        decoder?.update(time: player.audioClock, paused: player.isPaused, speed: player.speed)
     }
 
     /// Obraz mpv vypnout (na pozadí Metal kreslit nesmí); s druhým dekodérem jen `vo=null`,

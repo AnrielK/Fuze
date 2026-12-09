@@ -107,7 +107,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
         guard let timebase else { return }
         let current = CMTimebaseGetTime(timebase).seconds
         // Drobné rozdíly hodin mpv se nedorovnávají: každé posunutí času vrstvy = zaškobrtnutí obrazu.
-        if force || !current.isFinite || abs(current - time) > 0.35 {
+        if force || !current.isFinite || abs(current - time) > 0.5 {
             CMTimebaseSetTime(timebase, time: CMTime(seconds: time, preferredTimescale: 90_000))
         }
         CMTimebaseSetRate(timebase, rate: paused ? 0 : speed)

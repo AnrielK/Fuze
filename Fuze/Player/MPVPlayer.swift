@@ -202,6 +202,11 @@ final class MPVPlayer {
         }
     }
 
+    /// Pozice podle zvuku (plynulá i tehdy, když mpv obraz nekreslí); jinak `time`.
+    var audioClock: Double {
+        core?.string("audio-pts").flatMap(Double.init) ?? time
+    }
+
     /// Metal výstup běží a má nakonfigurovaný obraz.
     var metalOutputRunning: Bool {
         guard let core else { return false }
