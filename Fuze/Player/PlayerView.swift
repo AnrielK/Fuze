@@ -3,6 +3,7 @@ import Translation
 
 struct PlayerView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.closePlayer) private var closePlayer
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AddonStore.self) private var addons
     @Environment(WatchStore.self) private var watch
@@ -863,11 +864,15 @@ struct PlayerView: View {
             .compactMap { ($0 as? UIWindowScene)?.effectiveGeometry.interfaceOrientation }
             .contains { $0.isLandscape }
         OrientationLock.set(.portrait)
-        guard landscape else { return dismiss() }
+        guard landscape else { return finishClose() }
         Task {
             try? await Task.sleep(for: .milliseconds(450))
-            dismiss()
+            finishClose()
         }
+    }
+
+    private func finishClose() {
+        if let closePlayer { closePlayer() } else { dismiss() }
     }
 
     /// Přechody aplikace (plocha, návrat, ovládací centrum).

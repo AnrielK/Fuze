@@ -91,7 +91,7 @@ struct StreamsView: View {
         }
         .navigationTitle(context.title)
         .task { await load() }
-        .fullScreenCover(item: $playing) { PlayerScreen(playback: $0) }
+        .playerPresentation(item: $playing)
         .alert("Nelze přehrát", isPresented: Binding(get: { resolveError != nil }, set: { if !$0 { resolveError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
