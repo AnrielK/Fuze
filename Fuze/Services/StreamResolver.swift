@@ -71,13 +71,18 @@ enum StreamResolver {
         // file_download ale VIP odkaz dá (stejně jako v iOS-SCC).
         if let download = try? await link("file_download"), !isFree(download) { return download }
         // Free oběma cestami: rozhodne stav účtu.
-        if let user = try? await post("/user_data/", ["wst": token]), value("status", in: user) == "OK" {
+        let user = (try? await post("/user_data/", ["wst": token])) ?? ""
+        if value("status", in: user) == "OK" {
             if value("vip", in: user) != "1" {
                 throw Failure.webshare("účet „\(value("username", in: user) ?? "?")“ nemá aktivní VIP, bez něj Webshare nepřehraje.")
             }
-            throw Failure.webshare("tento soubor Webshare vydává jen do neplacené fronty. Zkus jiný zdroj.")
+            throw Failure.webshare("tento soubor Webshare vydává jen do neplacené fronty (VIP \(value("vip_days", in: user) ?? "?") dní). Zkus jiný zdroj.")
         }
-        throw Failure.webshare("přihlášení v doplňku propadlo. Přihlas se znovu v Nastavení → Doplňky → Stream Cinema → Nastavení.")
+        // Diagnostika: co Webshare k přihlášení z telefonu řekl.
+        let detail = [value("status", in: user), value("code", in: user), value("message", in: user)]
+            .compactMap { $0 }.joined(separator: " ")
+        throw Failure.webshare("přihlášení z doplňku Webshare z telefonu nepřijal (\(detail.isEmpty ? "bez odpovědi" : detail)). "
+                               + "Přihlas se znovu v Nastavení → Doplňky → Stream Cinema → Nastavení.")
     }
 
     private static func value(_ tag: String, in xml: String) -> String? {
