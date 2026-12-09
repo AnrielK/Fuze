@@ -51,7 +51,12 @@ enum StreamResolver {
             throw Failure.webshare("přihlášení v doplňku propadlo. Přihlas se znovu v Nastavení → Doplňky → "
                                    + "Stream Cinema → Nastavení (Otevřít stránku nastavení).")
         }
-        return try await webshareLink(ident: info.ident, token: info.wst, device: info.deviceUuid)
+        // Odkaz z telefonu; když ho Webshare telefonu nevydá (přihlášení z doplňku z jiné
+        // IP adresy apod.), přehraje se přesměrováním ze serveru jako ve Stremiu a Fusion.
+        if let link = try? await webshareLink(ident: info.ident, token: info.wst, device: info.deviceUuid) {
+            return link
+        }
+        return url
     }
 
     private static func webshareLink(ident: String, token: String, device: String) async throws -> URL {
