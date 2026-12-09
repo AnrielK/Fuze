@@ -42,8 +42,12 @@ final class PiPCacheDecoder: @unchecked Sendable {
     private var problem: String?
     private var lastPTS = 0.0
 
-    /// Jak daleko dopředu se podává (s).
-    private static let lead = 2.0
+    /// Kolik videa (s) se drží ve vrstvě dopředu a pod kolik se doplňuje. Výpis z mezipaměti
+    /// začíná vždy klíčovým snímkem, proto se dělá zřídka a po větších kusech.
+    private static let lead = 6.0
+    private static let refillBelow = 3.0
+    /// Nejvyšší čas snímku poslaného do vrstvy.
+    private var fedUntil = -Double.infinity
 
     init(dump: @escaping AudioSnippetReader.Dump, cacheEnd: @escaping () -> Double?,
          layer: AVSampleBufferDisplayLayer, timebase: CMTimebase?) {
@@ -88,7 +92,8 @@ final class PiPCacheDecoder: @unchecked Sendable {
     private func syncTimebase(time: Double, paused: Bool, speed: Double, force: Bool) {
         guard let timebase else { return }
         let current = CMTimebaseGetTime(timebase).seconds
-        if force || !current.isFinite || abs(current - time) > 0.15 {
+        // Drobné rozdíly hodin mpv se nedorovnávají: každé posunutí času vrstvy = zaškobrtnutí obrazu.
+        if force || !current.isFinite || abs(current - time) > 0.35 {
             CMTimebaseSetTime(timebase, time: CMTime(seconds: time, preferredTimescale: 90_000))
         }
         CMTimebaseSetRate(timebase, rate: paused ? 0 : speed)
@@ -123,6 +128,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
         if flush { layer.sampleBufferRenderer.flush() } else { flushPending = true }
         needKeyframe = true
         sent.removeAll()
+        fedUntil = -.infinity
         readUntil = max(time - 7, 0)
         showFrom = time - 0.05
         expectedTime = time
@@ -142,11 +148,11 @@ final class PiPCacheDecoder: @unchecked Sendable {
             note("dekodér vrstvy obnoven")
             reset(at: now)
         }
-        let target = now + Self.lead
         if let available = cacheEnd() {
-            if readUntil < target {
-                let end = min(needKeyframe ? now + 0.8 : target + 1, available - 0.1)
-                if end > readUntil + 0.15 {
+            if needKeyframe || fedUntil - now < Self.refillBelow {
+                // První kus krátký (rychlý první snímek), další do zásoby.
+                let end = min(now + (needKeyframe ? 1.5 : Self.lead), available - 0.1)
+                if end > readUntil + 0.3 {
                     feedChunk(from: readUntil, to: end)
                     readUntil = end
                 } else if needKeyframe {
@@ -156,7 +162,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
         } else {
             note("mezipaměť nedostupná")
         }
-        let delay = paused ? 0.5 : 0.25
+        let delay = paused ? 0.5 : 0.3
         queue.asyncAfter(deadline: .now() + delay) { [weak self] in self?.tick(token) }
     }
 
@@ -210,9 +216,12 @@ final class PiPCacheDecoder: @unchecked Sendable {
         var offset = lastEnd.isFinite ? end - lastEnd : 0
         if abs(offset) < 1.5 { offset = 0 }
 
-        // Po startu/přetočení až od posledního klíčového snímku před cílem.
+        // Po startu/přetočení až od posledního klíčového snímku před cílem. Ukazovat se začne kousek
+        // před aktuálním časem: snímky od klíčového se mezitím rozbalí a první obraz nepřijde pozdě.
         var first = 0
         if needKeyframe {
+            let clock = lock.withLock { clockTime }
+            showFrom = max(showFrom, clock + 0.35)
             var found = false
             for (i, packet) in packets.enumerated() where packet.pointee.flags & AV_PKT_FLAG_KEY != 0 {
                 let raw = packet.pointee.pts != Int64.min ? packet.pointee.pts : packet.pointee.dts
@@ -239,6 +248,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
                 needKeyframe = false
             }
             sent.insert(millis)
+            fedUntil = max(fedUntil, pts)
             let duration = packet.pointee.duration > 0 ? Self.seconds(packet.pointee.duration, base) : 0
             enqueue(packet, format: description, pts: pts, duration: duration, key: key)
         }
