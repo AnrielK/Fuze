@@ -89,7 +89,8 @@ final class PiPCacheDecoder: @unchecked Sendable {
         queue.async { [self] in
             running = true
             generation += 1
-            reset(at: time)
+            // Vrstva se nemaže: připravený snímek zůstane vidět, než přijde první dekódovaný.
+            reset(at: time, flush: false)
             lock.withLock { frames = 0 }
             let (t, paused, speed) = lock.withLock { (clockTime, clockPaused, clockSpeed) }
             syncTimebase(time: t, paused: paused, speed: speed, force: true)
@@ -105,9 +106,9 @@ final class PiPCacheDecoder: @unchecked Sendable {
     }
 
     /// Po skoku v čase (přetočení) se dekóduje znovu od nového místa.
-    private func reset(at time: Double) {
+    private func reset(at time: Double, flush: Bool = true) {
         if let codec { avcodec_flush_buffers(codec) }
-        layer.sampleBufferRenderer.flush()
+        if flush { layer.sampleBufferRenderer.flush() }
         needKeyframe = true
         lastDTS = -.infinity
         readUntil = max(time - 7, 0)
@@ -125,7 +126,8 @@ final class PiPCacheDecoder: @unchecked Sendable {
         expectedTime = now
         let target = now + Self.lead
         if readUntil < target, let available = cacheEnd() {
-            let end = min(target + 1, available - 0.1)
+            // Po startu jen kousek za aktuální pozici, ať je první snímek co nejdřív.
+            let end = min(needKeyframe ? now + 0.6 : target + 1, available - 0.1)
             if end > readUntil + 0.15 {
                 decodeChunk(from: readUntil, to: end)
                 readUntil = end
@@ -178,7 +180,18 @@ final class PiPCacheDecoder: @unchecked Sendable {
         var offset = lastEnd.isFinite ? end - lastEnd : 0
         if abs(offset) < 1.5 { offset = 0 }
 
-        for packet in packets {
+        // Po startu/přetočení se dekóduje až od posledního klíčového snímku před cílem,
+        // ne od začátku úseku (u 4K to jsou sekundy práce navíc).
+        var first = 0
+        if needKeyframe {
+            for (i, packet) in packets.enumerated() where packet.pointee.flags & AV_PKT_FLAG_KEY != 0 {
+                let raw = packet.pointee.pts != Int64.min ? packet.pointee.pts : packet.pointee.dts
+                guard raw != Int64.min else { continue }
+                if Self.seconds(raw, base) + offset <= discardBefore + 0.05 { first = i } else { break }
+            }
+        }
+
+        for packet in packets[first...] {
             let rawDTS = packet.pointee.dts != Int64.min ? packet.pointee.dts : packet.pointee.pts
             let rawPTS = packet.pointee.pts != Int64.min ? packet.pointee.pts : rawDTS
             guard rawDTS != Int64.min else { continue }

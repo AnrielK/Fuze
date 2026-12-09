@@ -202,6 +202,12 @@ final class MPVPlayer {
         }
     }
 
+    /// Metal výstup běží a má nakonfigurovaný obraz.
+    var metalOutputRunning: Bool {
+        guard let core else { return false }
+        return core.string("current-vo") == "gpu-next" && core.string("vo-configured") == "yes"
+    }
+
     /// Když se Metal do chvíle nerozjede, obnoví se obrazová stopa (pomalejší, ale spolehlivé).
     private func verifyMetalOutput(generation: Int) {
         Task { [weak self] in

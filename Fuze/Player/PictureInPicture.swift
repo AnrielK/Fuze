@@ -538,6 +538,11 @@ final class PiPController: NSObject {
     /// Když do 4 s žádné nemá (nepodporovaný kodek…), použije se kreslení do paměti.
     private func startDecoderPiP(_ controller: AVPictureInPictureController) {
         if !usesDecoder { startDecoder() }
+        // Vrstva má připravený snímek (nebo černou): okno se otevře hned, dekodér ho pak plní.
+        if controller.isPictureInPicturePossible {
+            controller.invalidatePlaybackState()
+            controller.startPictureInPicture()
+        }
         starting = Task { [weak self] in
             let deadline = Date.now.addingTimeInterval(4)
             while Date.now < deadline, !Task.isCancelled {
@@ -628,7 +633,17 @@ final class PiPController: NSObject {
             self.waitingForMetal = true
             self.setInlineHidden?(false)
             self.player?.setOutput(software: false)
-            try? await Task.sleep(for: .seconds(3))
+            // `vo-configured` se při přechodu z `vo=null` nemusí přepnout (bylo „yes“ už předtím),
+            // proto se Metal výstup hlídá přímo; kryt nečeká zbytečně celé 3 s.
+            let deadline = Date.now.addingTimeInterval(3)
+            while Date.now < deadline, self.waitingForMetal, !self.isActive {
+                try? await Task.sleep(for: .milliseconds(40))
+                if self.player?.metalOutputRunning == true {
+                    // Dva snímky na vykreslení prvního obrazu.
+                    try? await Task.sleep(for: .milliseconds(60))
+                    break
+                }
+            }
             self.outputRestored()
         }
     }
