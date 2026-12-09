@@ -25,9 +25,16 @@ struct Playback: Identifiable {
 
     init?(stream: StreamItem, addonBase: String, context: PlaybackContext) {
         // Addon nesmí přehrávači podstrčit místní soubor ani jiný protokol.
-        guard let url = stream.url.flatMap(URL.init(string:)),
-              ["http", "https", "rtmp", "rtsp"].contains(url.scheme?.lowercased()) else { return nil }
-        self.url = url
+        if let url = stream.url.flatMap(URL.init(string:)),
+           ["http", "https", "rtmp", "rtsp"].contains(url.scheme?.lowercased()) {
+            self.url = url
+        } else if stream.url == nil, TorBox.isConfigured,
+                  let torrent = TorBox.url(for: stream, season: context.season, episode: context.episode) {
+            // Torrent: odkaz vydá TorBox až při přehrání (StreamResolver).
+            self.url = torrent
+        } else {
+            return nil
+        }
         self.headers = stream.headers
         self.context = context
         self.addonBase = addonBase

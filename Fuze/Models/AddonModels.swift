@@ -321,6 +321,10 @@ struct MetaResponse: Decodable { let meta: MetaDetail }
 struct StreamItem: Decodable, Hashable {
     let url: String?
     let externalUrl: String?
+    /// Torrent (Torrentio…): přehraje se přes TorBox.
+    let infoHash: String?
+    let fileIdx: Int?
+    let sources: [String]?
     let name: String?
     let title: String?
     let description: String?
@@ -331,6 +335,8 @@ struct StreamItem: Decodable, Hashable {
         let proxyHeaders: ProxyHeaders?
         /// Služba u Stream Cinema (webshare / fastshare / hellspy).
         let provider: String?
+        /// Název souboru v torrentu (podle něj se v TorBoxu vybere soubor).
+        let filename: String?
 
         struct ProxyHeaders: Decodable, Hashable { let request: [String: String]? }
     }
