@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreVideo
 import Foundation
 import Libavcodec
 import Libavformat
@@ -31,7 +32,26 @@ final class FrameGrabber: @unchecked Sendable {
         }
     }
 
+    /// Barevný snímek (NV12) pro vrstvu obrazu v obraze, zmenšený na šířku nejvýš `maxWidth`.
+    func pixelBuffer(near time: Double, maxWidth: Int = 960) async -> CVPixelBuffer? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let file = FileManager.default.temporaryDirectory.appending(path: "fuze-frame-\(UUID().uuidString).mkv")
+                defer { try? FileManager.default.removeItem(at: file) }
+                guard self.dump(max(time - 6, 0), time + 0.5, file.path) == nil else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                continuation.resume(returning: Self.withKeyframe(file.path) { Self.nv12($0, maxWidth: maxWidth) })
+            }
+        }
+    }
+
     private static func decodeKeyframe(_ path: String, maxWidth: Int) -> CGImage? {
+        withKeyframe(path) { luma($0, maxWidth: maxWidth) }
+    }
+
+    private static func withKeyframe<T>(_ path: String, _ body: (UnsafeMutablePointer<AVFrame>) -> T?) -> T? {
         var format: UnsafeMutablePointer<AVFormatContext>?
         guard avformat_open_input(&format, path, nil, nil) >= 0, let context = format else { return nil }
         defer { avformat_close_input(&format) }
@@ -70,7 +90,60 @@ final class FrameGrabber: @unchecked Sendable {
         avcodec_send_packet(codec, nil)
         guard avcodec_receive_frame(codec, frame) >= 0 else { return nil }
         defer { av_frame_unref(frame) }
-        return luma(frame, maxWidth: maxWidth)
+        return body(frame)
+    }
+
+    /// YUV 4:2:0 (8/10 bit, planární i NV12/P010) → 8bit NV12, zmenšení vynecháním pixelů.
+    private static func nv12(_ frame: UnsafeMutablePointer<AVFrame>, maxWidth: Int) -> CVPixelBuffer? {
+        let width = Int(frame.pointee.width), height = Int(frame.pointee.height)
+        guard width > 0, height > 0, let descriptor = av_pix_fmt_desc_get(AVPixelFormat(frame.pointee.format)),
+              descriptor.pointee.log2_chroma_w == 1, descriptor.pointee.log2_chroma_h == 1,
+              descriptor.pointee.nb_components >= 3 else { return nil }
+        let depth = Int(descriptor.pointee.comp.0.depth)
+        let shift = Int(descriptor.pointee.comp.0.shift)
+        let bytes = depth > 8 ? 2 : 1
+        let semiPlanar = descriptor.pointee.comp.1.plane == descriptor.pointee.comp.2.plane
+        let step = max(1, Int((Double(width) / Double(maxWidth)).rounded(.up)))
+        let outWidth = (width / step) & ~1, outHeight = (height / step) & ~1
+        guard outWidth > 0, outHeight > 0 else { return nil }
+        var created: CVPixelBuffer?
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()] as CFDictionary
+        CVPixelBufferCreate(nil, outWidth, outHeight, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attributes, &created)
+        guard let buffer = created, let yPlane = frame.pointee.data.0, let cbPlane = frame.pointee.data.1 else { return nil }
+        let crPlane = frame.pointee.data.2
+        let yStride = Int(frame.pointee.linesize.0), cStride = Int(frame.pointee.linesize.1)
+        let crStride = Int(frame.pointee.linesize.2)
+        func sample(_ row: UnsafeMutablePointer<UInt8>, _ index: Int) -> UInt8 {
+            guard bytes == 2 else { return row[index] }
+            let value = Int(row[index * 2]) | Int(row[index * 2 + 1]) << 8
+            return UInt8(min(255, value >> (shift + depth - 8)))
+        }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        guard let outY = CVPixelBufferGetBaseAddressOfPlane(buffer, 0)?.assumingMemoryBound(to: UInt8.self),
+              let outC = CVPixelBufferGetBaseAddressOfPlane(buffer, 1)?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        let outYStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+        let outCStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
+        for y in 0..<outHeight {
+            let row = yPlane + (y * step) * yStride
+            let out = outY + y * outYStride
+            for x in 0..<outWidth { out[x] = sample(row, x * step) }
+        }
+        for cy in 0..<(outHeight / 2) {
+            let out = outC + cy * outCStride
+            let cbRow = cbPlane + (cy * step) * cStride
+            for cx in 0..<(outWidth / 2) {
+                let source = cx * step
+                if semiPlanar {
+                    out[cx * 2] = sample(cbRow, source * 2)
+                    out[cx * 2 + 1] = sample(cbRow, source * 2 + 1)
+                } else if let crPlane {
+                    out[cx * 2] = sample(cbRow, source)
+                    out[cx * 2 + 1] = sample(crPlane + (cy * step) * crStride, source)
+                }
+            }
+        }
+        return buffer
     }
 
     /// Jasová složka (Y) jako 8bitový šedotónový obrázek, zmenšená vynecháním pixelů.

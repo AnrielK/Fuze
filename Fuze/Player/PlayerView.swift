@@ -269,6 +269,16 @@ struct PlayerView: View {
             guard player.isLoaded, !player.hasEnded else { return }
             scrobble(playing ? .start : .pause)
         }
+        // Snímek pro okno PiP z mezipaměti (každých pár sekund), aby se při odchodu na plochu otevřelo hned.
+        .task(id: pipFramesWatch) {
+            guard pipFramesWatch else { return }
+            let cache = player.cacheAccess
+            let grabber = FrameGrabber { start, end, path in cache.dump(from: start, to: end, path: path) }
+            while !Task.isCancelled {
+                if let frame = await grabber.pixelBuffer(near: player.currentTime) { player.pip.preparedFrame = frame }
+                try? await Task.sleep(for: .seconds(8))
+            }
+        }
         // Vestavěný torrent: stav připojení, dokud se video nerozběhne.
         .task {
             await watchTorrentStatus()
@@ -856,6 +866,12 @@ struct PlayerView: View {
     }
 
     private var isTorrent: Bool { playback.url.scheme == TorBox.scheme }
+
+    /// Připravovat snímek pro PiP: hraje se přes Metal a okno se má otevřít při odchodu na plochu.
+    private var pipFramesWatch: Bool {
+        PlaybackPreferences.autoPiP && PiPController.isSupported && player.isLoaded && !player.isPaused
+            && !player.pip.isActive && !player.pip.inlineMode && scenePhase == .active
+    }
 
     /// Zavření přehrávače: nejdřív otočit displej na výšku, teprve pak zavřít,
     /// jinak se obrazovky pod přehrávačem na chvíli vykreslí na šířku.

@@ -61,6 +61,31 @@ final class SampleBufferRenderer: @unchecked Sendable {
         self.layer = layer
     }
 
+    /// Připravený snímek z mezipaměti: okno PiP má hned co ukázat, živé snímky přijdou po něm.
+    func enqueueStill(_ buffer: CVPixelBuffer) {
+        var format: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer, formatDescriptionOut: &format)
+        guard let format else { return }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: buffer, formatDescription: format,
+                                                 sampleTiming: &timing, sampleBufferOut: &sample)
+        guard let sample else { return }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
+           CFArrayGetCount(attachments) > 0 {
+            let dictionary = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+            CFDictionarySetValue(dictionary, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                                 Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+        }
+        let renderer = layer.sampleBufferRenderer
+        if renderer.status == .failed { renderer.flush() }
+        renderer.enqueue(sample)
+        lock.lock()
+        rendered += 1
+        last = buffer
+        lock.unlock()
+    }
+
     func resetFrameCount() {
         lock.lock()
         rendered = 0
@@ -281,6 +306,9 @@ final class PiPController: NSObject {
         self.controller = controller
     }
 
+    /// Snímek z mezipaměti připravený pro okamžité otevření okna (obnovuje ho přehrávač).
+    @ObservationIgnored var preparedFrame: CVPixelBuffer?
+
     /// Spuštěno odchodem na plochu: neúspěch se nehlásí (video jen hraje dál zvukem).
     @ObservationIgnored private var silent = false
 
@@ -325,6 +353,8 @@ final class PiPController: NSObject {
         renderer.resetFrameCount()
         renderer.setEnabled(true)
         layer.isHidden = false
+        // Snímek z mezipaměti hned: okno se může otevřít dřív, než naběhne kreslení do paměti.
+        if let still = preparedFrame { renderer.enqueueStill(still) }
         player.setOutput(software: true)
         let renderer = renderer
         starting = Task { [weak self] in
