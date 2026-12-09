@@ -200,12 +200,12 @@ final class PiPCacheDecoder: @unchecked Sendable {
                 if end > max(fedUntil, readUntil) + 0.3 || needKeyframe {
                     // Začátky k vyzkoušení: od posledních klíčových snímků (překryv = přesné navázání),
                     // na začátku od aktuálního času a o kus dřív (dlouhé skupiny snímků).
-                    let starts: [Double] = keys.isEmpty
-                        ? [readUntil, readUntil - 5, readUntil - 12]
-                        : keys.suffix(3).reversed().map { $0 + 0.001 }
-                    for start in starts where start >= 0 {
+                    let starts: [(Double, Double?)] = keys.isEmpty
+                        ? [(readUntil, nil), (readUntil - 5, nil), (readUntil - 12, nil)]
+                        : keys.suffix(3).reversed().map { ($0 + 0.001, $0) }
+                    for (start, key) in starts where start >= 0 {
                         chunkOK = false
-                        feedChunk(from: start, to: max(end, start + 0.5))
+                        feedChunk(from: start, to: max(end, start + 0.5), key: key)
                         if chunkOK { break }
                     }
                 }
@@ -221,7 +221,8 @@ final class PiPCacheDecoder: @unchecked Sendable {
 
     // MARK: Úsek mezipaměti
 
-    private func feedChunk(from start: Double, to end: Double) {
+    /// `key`: skutečný čas klíčového snímku, kterým výpis začíná (když ho známe).
+    private func feedChunk(from start: Double, to end: Double, key keyStart: Double? = nil) {
         let file = FileManager.default.temporaryDirectory.appending(path: "fuze-pip-\(UUID().uuidString).mkv")
         defer { try? FileManager.default.removeItem(at: file) }
         let began = Date.now
@@ -288,8 +289,18 @@ final class PiPCacheDecoder: @unchecked Sendable {
         // končící klíčovým snímkem posunul obraz o celou skupinu snímků → zásek, skok, zásek.
         var offset = 0.0
         var anchored = false
-        // Navázání na už poslané pakety (přesné).
-        if !known.isEmpty {
+        // Výpis začíná klíčovým snímkem, který už vrstva má a jehož čas známe: přesné navázání.
+        // (Otisky paketů jsou až záloha: ve statických scénách bývají pakety stejné a otisk by
+        // ukázal na jiný snímek → poslané znovu → rozbitý obraz.)
+        if let keyStart,
+           let firstKey = packets.first(where: { $0.pointee.flags & AV_PKT_FLAG_KEY != 0 }) {
+            let raw = firstKey.pointee.pts != Int64.min ? firstKey.pointee.pts : firstKey.pointee.dts
+            if raw != Int64.min {
+                offset = keyStart - Self.seconds(raw, base)
+                anchored = true
+            }
+        }
+        if !anchored && !known.isEmpty {
             for packet in packets {
                 let raw = packet.pointee.pts != Int64.min ? packet.pointee.pts : packet.pointee.dts
                 guard raw != Int64.min, let absolute = known[Self.fingerprint(packet)] else { continue }
