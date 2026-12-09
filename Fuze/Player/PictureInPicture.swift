@@ -496,7 +496,16 @@ final class PiPController: NSObject {
             self.waitingForMetal = true
             self.setInlineHidden?(false)
             self.player?.setOutput(software: false)
-            try? await Task.sleep(for: .seconds(3))
+            // `vo-configured` se při přepnutí výstupu nemusí změnit (bylo „yes“ už předtím), proto se
+            // Metal výstup hlídá přímo; kryt nečeká zbytečně celé 3 s.
+            let deadline = Date.now.addingTimeInterval(3)
+            while Date.now < deadline, self.waitingForMetal, !self.isActive {
+                try? await Task.sleep(for: .milliseconds(40))
+                if self.player?.metalOutputRunning == true {
+                    try? await Task.sleep(for: .milliseconds(60))
+                    break
+                }
+            }
             self.outputRestored()
         }
     }
