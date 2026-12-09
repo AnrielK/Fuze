@@ -184,6 +184,12 @@ final class MPVCore {
         command(["set", name, value])
     }
 
+    /// Nastaví vlastnost hned a řekne, jestli ji mpv přijal (třeba neznámý filtr ne).
+    func setNow(_ name: String, _ value: String) -> Bool {
+        guard let handle else { return false }
+        return mpv_set_property_string(handle, name, value) >= 0
+    }
+
     /// Okamžitá hodnota vlastnosti (volá se jen občas z hlavního vlákna).
     func string(_ name: String) -> String? {
         guard let handle, let value = mpv_get_property_string(handle, name) else { return nil }
