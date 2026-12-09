@@ -32,6 +32,20 @@ struct PlayerView: View {
     @State private var interaction = 0
     @State private var scrub: Double?
     @State private var next: Playback?
+    /// Úvod, shrnutí, upoutávka a začátek titulků (kapitoly, databáze, titulky).
+    @State private var segments: [SkipSegment] = []
+    /// Úseky už jednou přeskočené samy (po přetočení zpět se znovu nepřeskakují).
+    @State private var autoSkipped: Set<Double> = []
+    /// Úseky už poslané na server (každý jednou za přehrání).
+    @State private var reported: Set<String> = []
+    /// Druhy úseků, které už Stream Cinema pro tuto verzi videa má (ty se neposílají);
+    /// nil = odpověď ještě nepřišla.
+    @State private var sccKinds: Set<SkipSegment.Kind>?
+    /// Výsledek posledního odeslání na server (diagnostika).
+    @State private var shareStatus = ""
+    /// Poslední výsledek rozpoznání ze snímku (diagnostika).
+    @State private var visionStatus = ""
+    private let showsSkipDiagnostics = PlaybackPreferences.skipDiagnostics
     @State private var nextResolved = false
     @State private var appliedRemoteProgress = false
     @State private var translation: TranslationSession.Configuration?
@@ -95,12 +109,36 @@ struct PlayerView: View {
                 .opacity(visible ? 1 : 0)
                 .allowsHitTesting(visible)
 
+            if showsSkipDiagnostics {
+                Text(skipDiagnosticsText)
+                    .font(.caption2.monospaced())
+                    .padding(8)
+                    .background(.black.opacity(0.6), in: .rect(cornerRadius: 8))
+                    .padding(.top, 60)
+                    .padding(.leading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .allowsHitTesting(false)
+            }
+
             if let next, showNextButton {
-                Button("Další díl", systemImage: "forward.end.fill") { onNext(next) }
+                Button("Další díl", systemImage: "forward.end.fill") {
+                    // Kde uživatel odešel na další díl, tam u tohoto seriálu začínají titulky.
+                    if !player.hasEnded, player.duration > 0, context.season != nil {
+                        SkipSegments.Learned.remember(series: context.item.id, beforeEnd: player.duration - player.currentTime)
+                    }
+                    onNext(next)
+                }
                     .buttonStyle(.glassProminent)
                     .padding(.trailing)
                     .padding(.bottom, 64)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            } else if let skip = currentSkip {
+                Button(skip.skipTitle, systemImage: "forward.fill") { player.seek(to: skip.end ?? player.duration) }
+                    .buttonStyle(.glass)
+                    .padding(.trailing)
+                    .padding(.bottom, 64)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .transition(.opacity)
             }
         }
         .statusBarHidden(!visible)
@@ -215,6 +253,45 @@ struct PlayerView: View {
         .onChange(of: playing) {
             guard player.isLoaded, !player.hasEnded else { return }
             scrobble(playing ? .start : .pause)
+        }
+        // Úvod a titulky: kapitoly + databáze, jakmile je známá délka videa.
+        .task(id: player.duration > 0) {
+            guard player.duration > 0, PlaybackPreferences.skipSegments else { return }
+            await loadSegments()
+        }
+        // Konec dialogů v titulcích (doplní začátek titulků, když ho nic jiného nemá).
+        .task(id: externalSubtitleKey) {
+            guard player.duration > 0, PlaybackPreferences.skipSegments,
+                  !segments.contains(where: { $0.kind == .credits && !$0.isEstimate }) else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if let credits = SkipSegments.creditsFromSubtitles(player.externalSubtitleCues(), duration: player.duration) {
+                segments = SkipSegments.merge([segments.filter { !$0.isEstimate }, [credits]])
+            }
+        }
+        // Vložené titulky ke konci: z mezipaměti se čte, kde končí poslední dialog.
+        .task(id: embeddedCreditsWatch) {
+            guard embeddedCreditsWatch else { return }
+            await watchEmbeddedCredits()
+        }
+        // Snímky ke konci: rozpoznání textu (Vision) pozná začínající titulky.
+        .task(id: visionCreditsWatch) {
+            guard visionCreditsWatch else { return }
+            await watchVisionCredits()
+        }
+        // Vlastní zjištění (kapitoly, titulky, snímky) se pošlou do Stream Cinema pro ostatní zařízení.
+        .onChange(of: segments) { _, list in shareSegments(list) }
+        .onChange(of: sccKinds) { _, _ in shareSegments(segments) }
+        // Rozpoznaný začátek titulků se zapamatuje pro další díly seriálu.
+        .onChange(of: segments.first { $0.kind == .credits && !$0.isEstimate }?.start) { _, start in
+            guard let start, context.season != nil, player.duration > start else { return }
+            SkipSegments.Learned.remember(series: context.item.id, beforeEnd: player.duration - start)
+        }
+        // Samo přeskočit úvod a shrnutí (každý úsek jen jednou).
+        .onChange(of: currentSkip?.start) { _, start in
+            guard let start, let skip = currentSkip, PlaybackPreferences.autoSkip,
+                  skip.kind != .credits, !autoSkipped.contains(start) else { return }
+            autoSkipped.insert(start)
+            player.seek(to: skip.end ?? player.duration)
         }
         // Další díl se hledá až ke konci, aby byl odkaz čerstvý.
         .task(id: fetchNext) {
@@ -635,12 +712,173 @@ struct PlayerView: View {
 
     /// Další díl se hledá s předstihem, aby byl odkaz připravený.
     private var fetchNext: Bool {
-        player.hasEnded || (player.duration > 60 && remaining <= Double(max(PlaybackPreferences.nextSeconds + 30, 90)))
+        if let creditsStart, player.currentTime >= creditsStart - 60 { return true }
+        return player.hasEnded || (player.duration > 60 && remaining <= Double(max(PlaybackPreferences.nextSeconds + 30, 90)))
     }
 
-    /// Tlačítko se ukáže podle Nastavení → Přehrávač → Zobrazit další díl.
+    /// Tlačítko se ukáže od začátku titulků, jinak podle Nastavení → Přehrávač → Zobrazit další díl.
     private var showNextButton: Bool {
-        player.hasEnded || (player.duration > 60 && remaining <= Double(PlaybackPreferences.nextSeconds))
+        if let creditsStart, player.currentTime >= creditsStart { return true }
+        return player.hasEnded || (player.duration > 60 && remaining <= Double(PlaybackPreferences.nextSeconds))
+    }
+
+    /// Začátek závěrečných titulků, je-li známý (jen u dílů seriálu).
+    private var creditsStart: Double? {
+        guard context.season != nil, player.duration > 60 else { return nil }
+        return segments.first { $0.kind == .credits }?.start
+    }
+
+    /// Právě běžící úvod, shrnutí nebo upoutávka.
+    private var currentSkip: SkipSegment? {
+        guard player.isLoaded, player.duration > 0, !player.hasEnded else { return nil }
+        return segments.first { $0.kind != .credits && $0.contains(player.currentTime, duration: player.duration) }
+    }
+
+    /// Mění se, když přibude nebo se přepne externí soubor titulků.
+    private var externalSubtitleKey: String {
+        let files = player.tracks.filter { $0.type == "sub" && $0.externalFile != nil }
+        return files.map { "\($0.externalFile ?? "")\($0.selected)" }.joined(separator: "|") + "|\(player.duration > 0)"
+    }
+
+    /// Hlídat konec dialogů ve vložených titulcích: posledních 15 minut, když začátek titulků ještě není známý.
+    private var embeddedCreditsWatch: Bool {
+        guard PlaybackPreferences.skipSegments, context.season != nil, player.duration > 600,
+              remaining <= 900, !player.hasEnded else { return false }
+        guard let track = player.tracks.first(where: { $0.type == "sub" && $0.selected }),
+              track.externalFile == nil, track.isTextSubtitle else { return false }
+        return !segments.contains { $0.kind == .credits && !$0.isEstimate }
+    }
+
+    private var skipDiagnosticsText: String {
+        let list = segments.map { "\($0.kind.rawValue) \(Self.clock($0.start))–\($0.end.map(Self.clock) ?? "konec") [\($0.source.rawValue)]" }
+        var lines = list.isEmpty ? ["úseky: nic"] : list
+        lines.append("díl: \(context.season.map { "S\($0)E\(context.episode ?? 0)" } ?? "film (titulky se nehledají)")")
+        lines.append("snímky: " + (visionCreditsWatch ? "běží" : "neběží (posledních 12 min dílu)"))
+        if !visionStatus.isEmpty { lines.append(visionStatus) }
+        lines.append(sccBase == nil ? "sdílení: zdroj není Stream Cinema" : (shareStatus.isEmpty ? "sdílení: zatím nic" : shareStatus))
+        return lines.joined(separator: "\n")
+    }
+
+    private static func clock(_ seconds: Double) -> String {
+        let s = Int(max(seconds, 0))
+        let h = s / 3600, m = s / 60 % 60, sec = s % 60
+        let two = { (v: Int) in v < 10 ? "0\(v)" : "\(v)" }
+        return h > 0 ? "\(h):\(two(m)):\(two(sec))" : "\(s / 60):\(two(sec))"
+    }
+
+    /// Snímky se zkoumají v posledních 12 minutách dílu, dokud se začátek titulků nenajde jinak.
+    private var visionCreditsWatch: Bool {
+        PlaybackPreferences.skipSegments && context.season != nil && player.duration > 600 && remaining <= 720
+            && player.isLoaded && !player.hasEnded && !player.isPaused
+            && !segments.contains { $0.kind == .credits && !$0.isEstimate }
+    }
+
+    /// Každé 4 s snímek obrazu; tři snímky s titulky po sobě = titulky začaly u prvního z nich.
+    private func watchVisionCredits() async {
+        var run: [Double] = []
+        let cache = player.cacheAccess
+        let grabber = FrameGrabber { start, end, path in cache.dump(from: start, to: end, path: path) }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(4))
+            let time = player.currentTime
+            guard let frame = await grabber.frame(near: time), !Task.isCancelled else {
+                visionStatus = "snímek se nepodařil (\(Self.clock(time)))"
+                continue
+            }
+            let result = await CreditsDetector.analyze(frame)
+            visionStatus = "\(Self.clock(time)): \(result.lines) ř., jas \(Int(result.brightness * 100)) %"
+                + (result.isCredits ? " → titulky \(run.count + 1)/3" : "")
+            if result.isCredits {
+                // Po přetočení se řada počítá znovu.
+                if let last = run.last, time - last > 12 || time < last { run = [] }
+                run.append(time)
+                if run.count >= 3 {
+                    let credits = SkipSegment(kind: .credits, start: max(run[0] - 2, 0), end: nil, source: .vision)
+                    segments = SkipSegments.merge([segments.filter { !$0.isEstimate }, [credits]])
+                    return
+                }
+            } else {
+                run = []
+            }
+        }
+    }
+
+    /// Čte z mezipaměti titulky před přehrávanou pozicí. Když mezipaměť sahá až na konec,
+    /// rozhodne konec posledního dialogu; jinak aspoň dlouhé ticho bez titulků v posledních minutách.
+    private func watchEmbeddedCredits() async {
+        let cache = player.cacheAccess
+        let reader = SubtitleCacheReader { start, end, path in cache.dump(from: start, to: end, path: path) }
+        var cues: [SubtitleCue] = []
+        var readUntil = max(player.time, player.duration - 900)
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(10))
+            let duration = player.duration
+            guard let cacheEnd = cache.cacheEnd(), cacheEnd - readUntil >= 10 else { continue }
+            guard let found = await reader.cues(from: max(readUntil - 1, player.time), to: cacheEnd - 0.5),
+                  !Task.isCancelled else { continue }
+            readUntil = cacheEnd - 0.5
+            let known = cues
+            cues.append(contentsOf: found.filter { cue in !known.contains { $0.text == cue.text && abs($0.start - cue.start) < 1 } })
+            var credits = cacheEnd >= duration - 2
+                ? SkipSegments.creditsFromSubtitles(cues, duration: duration) : nil
+            if credits == nil, let last = cues.max(by: { $0.end < $1.end }),
+               cacheEnd - last.end >= 60, duration - last.end <= min(600, duration * 0.15) {
+                credits = SkipSegment(kind: .credits, start: last.end + 2, end: nil, source: .subtitles)
+            }
+            if let credits {
+                segments = SkipSegments.merge([segments.filter { !$0.isEstimate }, [credits]])
+                return
+            }
+        }
+    }
+
+    private func loadSegments() async {
+        let fromChapters = SkipSegments.fromChapters(player.chapters(), duration: player.duration)
+        segments = SkipSegments.merge([fromChapters, learnedCredits])
+        let item = context.item
+        guard item.type != WebDAVFile.type else { return }
+        let imdb = TMDBClient.imdbID(in: item.id) ?? TMDBClient.imdbID(in: context.videoID)
+        let tmdb = item.id.hasPrefix("tmdb:") ? Int(item.id.dropFirst(5).split(separator: ":").first ?? "") : nil
+        let base = sccBase, videoID = context.videoID, duration = player.duration
+        async let scc: [SkipSegment] = base == nil ? [] : SkipSegments.fromSCC(base: base!, id: videoID, duration: duration)
+        let fromDB = await SkipSegments.fromDatabases(imdb: imdb, tmdb: tmdb, season: context.season, episode: context.episode,
+                                                      isMovie: context.season == nil, duration: player.duration)
+        let fromSCC = await scc
+        if Task.isCancelled { return }
+        sccKinds = Set(fromSCC.filter { !$0.isEstimate }.map(\.kind))
+        // Přednost: kapitoly, časy tohoto dílu ze Stream Cinema, databáze, titulky, odhady z ostatních dílů.
+        segments = SkipSegments.merge([fromChapters, fromSCC.filter { !$0.isEstimate }, fromDB,
+                                       segments.filter { $0.source == .subtitles || $0.source == .vision },
+                                       fromSCC.filter(\.isEstimate), learnedCredits])
+    }
+
+    /// Pošle do Stream Cinema jen to, co tam pro tuto verzi videa ještě není
+    /// (čte se, co doplnil první, kdo díl pustil). Čeká na odpověď serveru.
+    private func shareSegments(_ list: [SkipSegment]) {
+        guard let base = sccBase, let known = sccKinds, player.duration > 0 else { return }
+        let id = context.videoID, duration = player.duration
+        for segment in list where segment.isShareable && !known.contains(segment.kind) {
+            let key = segment.kind.rawValue
+            guard !reported.contains(key) else { continue }
+            reported.insert(key)
+            Task {
+                let status = await SkipSegments.report(segment, base: base, id: id, duration: duration)
+                shareStatus = "odesláno \(segment.kind.rawValue): \(status == 200 ? "OK" : "chyba \(status)")"
+            }
+        }
+        if list.allSatisfy({ !$0.isShareable || known.contains($0.kind) }), shareStatus.isEmpty, !known.isEmpty {
+            shareStatus = "sdílení: časy už v databázi jsou (\(known.map(\.rawValue).sorted().joined(separator: ", ")))"
+        }
+    }
+
+    /// Stream Cinema (`…/stremio/<klíč>`), ze kterého zdroj pochází – tam se časy sdílejí.
+    private var sccBase: String? { SkipSegments.sccBase(from: playback.addonBase) }
+
+    /// Začátek titulků podle předchozích dílů seriálu (nejslabší zdroj, jen když nic jiného není).
+    private var learnedCredits: [SkipSegment] {
+        guard context.season != nil, player.duration > 600,
+              let beforeEnd = SkipSegments.Learned.beforeEnd(series: context.item.id) else { return [] }
+        return [SkipSegment(kind: .credits, start: player.duration - beforeEnd, end: nil, source: .learned)]
     }
 
     private var nearEnd: Bool {

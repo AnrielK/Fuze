@@ -279,6 +279,25 @@ final class MPVPlayer {
         subtitleError = nil
     }
 
+    // MARK: Úseky (úvod, titulky)
+
+    /// Kapitoly souboru (název, začátek v sekundách).
+    func chapters() -> [(title: String, time: Double)] {
+        guard let core, let count = core.string("chapter-list/count").flatMap(Int.init), count > 0 else { return [] }
+        return (0..<min(count, 200)).compactMap { index in
+            guard let time = core.string("chapter-list/\(index)/time").flatMap(Double.init) else { return nil }
+            return (core.string("chapter-list/\(index)/title") ?? "", time)
+        }
+    }
+
+    /// Řádky vybraných (jinak prvních přidaných) externích titulků; vložené stopy číst nejde.
+    func externalSubtitleCues() -> [SubtitleCue] {
+        let selected = tracks.first { $0.type == "sub" && $0.selected && $0.externalFile != nil }?.externalFile
+        guard let path = selected ?? addedSubtitles.first?.path,
+              let data = FileManager.default.contents(atPath: path) else { return [] }
+        return SubtitleFile.parse(data, fileExtension: (path as NSString).pathExtension)
+    }
+
     // MARK: Pozadí
 
     /// Jak dlouho smí pozastavený soubor na pozadí držet spojení, než se zavře.

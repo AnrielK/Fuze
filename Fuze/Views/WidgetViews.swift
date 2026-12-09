@@ -34,7 +34,7 @@ struct WidgetData<Content: View>: View {
     private var allItems: [WidgetItem] {
         switch source {
         case .continueWatching:
-            (continueSource == ContinueSource.trakt.rawValue && trakt.isConnected ? watch.remoteEntries : watch.entries).map {
+            WatchStore.unique(continueSource == ContinueSource.trakt.rawValue && trakt.isConnected ? watch.remoteEntries : watch.entries).map {
                 WidgetItem(preview: $0.context.item, context: $0.context,
                            progress: min($0.position / max($0.duration, 1), 1), label: $0.context.title)
             }
