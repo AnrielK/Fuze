@@ -25,8 +25,8 @@ struct SkipSegment: Equatable, Sendable {
     /// Jen odhad z ostatních dílů (naučený v zařízení nebo ze serveru), ne čas tohoto dílu.
     var isEstimate: Bool { source == .learned || source == .sccSeries }
 
-    /// Vlastní zjištění Fuze, které stojí za to poslat na server pro ostatní zařízení.
-    var isShareable: Bool { [.chapters, .subtitles, .vision].contains(source) }
+    /// Čas tohoto dílu zjištěný v zařízení (i z databází) – pošle se na server pro ostatní.
+    var isShareable: Bool { ![.scc, .sccSeries, .learned].contains(source) }
 
     func contains(_ time: Double, duration: Double) -> Bool {
         time >= start && time < (end ?? duration) - 1
@@ -197,9 +197,10 @@ enum SkipSegments {
         }
     }
 
-    /// Pošle zjištěný úsek na server (bez čekání na výsledek; chyba nevadí).
-    static func report(_ segment: SkipSegment, base: String, id: String, duration: Double) {
-        guard let url = sccURL(base: base, id: id) else { return }
+    /// Pošle zjištěný úsek na server; vrátí HTTP stav (0 = bez odpovědi) pro diagnostiku.
+    @discardableResult
+    static func report(_ segment: SkipSegment, base: String, id: String, duration: Double) async -> Int {
+        guard let url = sccURL(base: base, id: id) else { return 0 }
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -207,7 +208,8 @@ enum SkipSegments {
                                    "duration": duration, "source": segment.source.rawValue]
         if let end = segment.end { body["end"] = end }
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        Task.detached(priority: .background) { _ = try? await URLSession.shared.data(for: request) }
+        guard let (_, response) = try? await URLSession.shared.data(for: request) else { return 0 }
+        return (response as? HTTPURLResponse)?.statusCode ?? 0
     }
 
     // MARK: Naučené u seriálu

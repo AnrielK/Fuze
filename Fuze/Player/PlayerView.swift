@@ -38,6 +38,8 @@ struct PlayerView: View {
     @State private var autoSkipped: Set<Double> = []
     /// Úseky už poslané na server (každý jednou za přehrání).
     @State private var reported: Set<String> = []
+    /// Výsledek posledního odeslání na server (diagnostika).
+    @State private var shareStatus = ""
     /// Poslední výsledek rozpoznání ze snímku (diagnostika).
     @State private var visionStatus = ""
     private let showsSkipDiagnostics = PlaybackPreferences.skipDiagnostics
@@ -276,11 +278,15 @@ struct PlayerView: View {
         // Vlastní zjištění (kapitoly, titulky, snímky) se pošlou do Stream Cinema pro ostatní zařízení.
         .onChange(of: segments) { _, list in
             guard let base = sccBase, player.duration > 0 else { return }
+            let id = context.videoID, duration = player.duration
             for segment in list where segment.isShareable {
                 let key = "\(segment.kind.rawValue)|\(Int(segment.start))"
                 guard !reported.contains(key) else { continue }
                 reported.insert(key)
-                SkipSegments.report(segment, base: base, id: context.videoID, duration: player.duration)
+                Task {
+                    let status = await SkipSegments.report(segment, base: base, id: id, duration: duration)
+                    shareStatus = "odesláno \(segment.kind.rawValue): \(status == 200 ? "OK" : "chyba \(status)")"
+                }
             }
         }
         // Rozpoznaný začátek titulků se zapamatuje pro další díly seriálu.
@@ -757,6 +763,7 @@ struct PlayerView: View {
         lines.append("díl: \(context.season.map { "S\($0)E\(context.episode ?? 0)" } ?? "film (titulky se nehledají)")")
         lines.append("snímky: " + (visionCreditsWatch ? "běží" : "neběží (posledních 12 min dílu)"))
         if !visionStatus.isEmpty { lines.append(visionStatus) }
+        lines.append(sccBase == nil ? "sdílení: zdroj není Stream Cinema" : (shareStatus.isEmpty ? "sdílení: zatím nic" : shareStatus))
         return lines.joined(separator: "\n")
     }
 
