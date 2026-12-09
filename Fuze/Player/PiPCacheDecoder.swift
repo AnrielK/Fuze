@@ -65,6 +65,8 @@ final class PiPCacheDecoder: @unchecked Sendable {
     private var keys: [Double] = []
     /// Poslední výpis měl data.
     private var chunkOK = false
+    private var lastDTS = -Double.infinity
+    private var resyncs = 0
 
     init(dump: @escaping AudioSnippetReader.Dump, cacheEnd: @escaping () -> Double?,
          probe: @escaping (Double) -> Double?,
@@ -94,7 +96,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
             if let failed { text += ", vrstva: \(failed)" }
             if flush { text += ", čeká na flush" }
             if lastOffset != 0 { text += ", posun \(String(format: "%.2f", lastOffset))" }
-            text += "\nkusů \(chunks), výpis \(Int(dumpMillis)) ms, čtení \(Int(parseMillis)) ms, nových \(lastNew), "
+            text += "\nsrovnání hodin \(resyncs), kusů \(chunks), výpis \(Int(dumpMillis)) ms, čtení \(Int(parseMillis)) ms, nových \(lastNew), "
                 + "zásoba \(String(format: "%.1f", stock)) s, paměť +\(String(format: "%.1f", ahead)) s, úsek \(lastRange)"
             if let problem { text += ", \(problem)" }
             return text
@@ -117,6 +119,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
         // Drobné rozdíly hodin mpv se nedorovnávají: každé posunutí času vrstvy = zaškobrtnutí obrazu.
         if force || !current.isFinite || abs(current - time) > 0.5 {
             CMTimebaseSetTime(timebase, time: CMTime(seconds: time, preferredTimescale: 90_000))
+            if !force { lock.withLock { resyncs += 1 } }
         }
         CMTimebaseSetRate(timebase, rate: paused ? 0 : speed)
     }
@@ -128,6 +131,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
             generation += 1
             lock.withLock {
                 frames = 0
+                resyncs = 0
                 problem = nil
             }
             let (t, paused, speed) = lock.withLock { (clockTime, clockPaused, clockSpeed) }
@@ -151,6 +155,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
         needKeyframe = true
         sent.removeAll()
         known.removeAll()
+        lastDTS = -.infinity
         fedUntil = -.infinity
         keys.removeAll()
         // mpv začne výpis sám u klíčového snímku před tímto časem.
@@ -266,6 +271,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
         }
         guard !packets.isEmpty else { return note("prázdný výpis") }
         chunkOK = true
+        lock.withLock { problem = nil }
         // Výpis začíná klíčovým snímkem před `start` a končí, kde mají data konec (ne přesně v `end`).
         // Časy ve výpisu jsou obvykle původní: pak se nic neposouvá. Jen když zjevně začínají jinde
         // (od nuly), dopočítá se posun z konce úseku. Dřív se posun počítal pokaždé z konce a kus
@@ -327,6 +333,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
 
         // Pakety jdou v pořadí souboru (= pořadí dekódování). MKV nemá DTS a časy snímků s B-snímky
         // nejdou popořadě, proto se překryv hlídá podle času zobrazení, ne podle „posledního času“.
+        var selected: [(packet: UnsafeMutablePointer<AVPacket>, pts: Double, duration: Double, key: Bool)] = []
         for packet in packets[first...] {
             let raw = packet.pointee.pts != Int64.min ? packet.pointee.pts : packet.pointee.dts
             guard raw != Int64.min else { continue }
@@ -347,7 +354,19 @@ final class PiPCacheDecoder: @unchecked Sendable {
             known[Self.fingerprint(packet)] = pts
             fedUntil = max(fedUntil, pts)
             let duration = packet.pointee.duration > 0 ? Self.seconds(packet.pointee.duration, base) : 0
-            enqueue(packet, format: description, pts: pts, duration: duration, key: key)
+            selected.append((packet, pts, duration, key))
+        }
+        // MKV nemá časy dekódování; vrstva je u B-snímků potřebuje. Pakety jsou v pořadí dekódování,
+        // takže i-tý čas dekódování = i-tý nejmenší čas zobrazení minus zpoždění přeuspořádání.
+        let sortedPTS = selected.map(\.pts).sorted()
+        var delay = 0.0
+        for (i, item) in selected.enumerated() { delay = max(delay, sortedPTS[i] - item.pts) }
+        for (i, item) in selected.enumerated() {
+            var dts = sortedPTS[i] - delay
+            if dts <= lastDTS { dts = lastDTS + 0.0001 }
+            dts = min(dts, item.pts)
+            lastDTS = dts
+            enqueue(item.packet, format: description, pts: item.pts, dts: dts, duration: item.duration, key: item.key)
         }
         // Staré časy pryč, ať množina neroste.
         if sent.count > 3000 {
@@ -437,7 +456,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
     // MARK: Vrstva
 
     private func enqueue(_ packet: UnsafeMutablePointer<AVPacket>, format: CMVideoFormatDescription,
-                         pts: Double, duration: Double, key: Bool) {
+                         pts: Double, dts: Double, duration: Double, key: Bool) {
         let size = Int(packet.pointee.size)
         guard size > 0, let source = packet.pointee.data else { return }
         var block: CMBlockBuffer?
@@ -450,7 +469,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
         var timing = CMSampleTimingInfo(
             duration: duration > 0 ? CMTime(seconds: duration, preferredTimescale: 90_000) : .invalid,
             presentationTimeStamp: CMTime(seconds: pts, preferredTimescale: 90_000),
-            decodeTimeStamp: .invalid)
+            decodeTimeStamp: CMTime(seconds: dts, preferredTimescale: 90_000))
         var sampleSize = size
         var sample: CMSampleBuffer?
         guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format,
@@ -482,6 +501,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
             needKeyframe = true
             sent.removeAll()
             known.removeAll()
+            lastDTS = -.infinity
             return
         }
         renderer.enqueue(sample)
