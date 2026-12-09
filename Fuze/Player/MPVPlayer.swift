@@ -106,6 +106,7 @@ final class MPVPlayer {
     private func startIfReady() {
         guard core == nil, !isStopped, let layer, let pending else { return }
         pip.player = self
+        hwdecMode = "videotoolbox"
         core = MPVCore(output: .metal(layer, hdr: Self.hdrEnabled, pip: PiPController.isSupported ? pip.renderer : nil),
                        url: pending.url, headers: pending.headers,
                        start: pending.start, languages: [], extra: playerOptions) { [weak self] in self?.handle($0) }
@@ -183,10 +184,17 @@ final class MPVPlayer {
         guard let core else { return }
         outputGeneration += 1
         if software {
-            // Dekodér kopíruje snímky z VideoToolboxu do paměti a mpv je hned zmenší (960 px pro PiP,
-            // 1920 px pro kreslení z paměti i v přehrávači), aby je procesor nepřepočítával ve 4K.
-            core.set("hwdec", "videotoolbox-copy")
-            core.set("vf", "scale=w=\(maxWidth):h=-2")
+            // Zmenšení na grafice (scale_vt) bez změny dekodéru: změna hwdec znamená nový dekodér
+            // a přetočení na klíčový snímek, a to bylo při přechodu do PiP a zpět nejpomalejší.
+            // mpv pak malé snímky samo stáhne do paměti. Když scale_vt nejde, postaru: dekodér
+            // kopíruje do paměti a zmenšuje procesor.
+            if scaleVTWorks != false, let filter = vtScaleFilter(maxWidth: maxWidth), core.setNow("vf", filter) {
+                setHwdec("videotoolbox")
+                watchVTScale(generation: outputGeneration, maxWidth: maxWidth)
+            } else {
+                setHwdec("videotoolbox-copy")
+                core.set("vf", "scale=w=\(maxWidth):h=-2")
+            }
             core.set("sw-fast", "yes")
             core.set("vo", "libmpv")
         } else {
@@ -195,9 +203,44 @@ final class MPVPlayer {
                 core.setLayer(fresh)
             }
             core.set("vf", "")
-            core.set("hwdec", "videotoolbox")
+            setHwdec("videotoolbox")
             core.set("vo", "gpu-next")
             verifyMetalOutput(generation: outputGeneration)
+        }
+    }
+
+    @ObservationIgnored private var hwdecMode = "videotoolbox"
+    /// Funguje zmenšení snímků na grafice (scale_vt)? nil = ještě se nezkoušelo.
+    @ObservationIgnored private var scaleVTWorks: Bool?
+
+    /// hwdec jen při skutečné změně (každá změna = nový dekodér a přetočení).
+    private func setHwdec(_ mode: String) {
+        guard mode != hwdecMode else { return }
+        hwdecMode = mode
+        core?.set("hwdec", mode)
+    }
+
+    private func vtScaleFilter(maxWidth: Int) -> String? {
+        guard videoSize.width > 0, videoSize.height > 0 else { return nil }
+        let width = min(maxWidth, videoSize.width) & ~1
+        let height = max(Int(Double(width) * Double(videoSize.height) / Double(videoSize.width)) & ~1, 2)
+        return "scale_vt=w=\(width):h=\(height)"
+    }
+
+    /// Když přes scale_vt do 2,5 s nepřijde žádný snímek, přepne se na kopírování do paměti.
+    private func watchVTScale(generation: Int, maxWidth: Int) {
+        let before = pip.renderer.frameCount
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(2500))
+            guard let self, self.outputGeneration == generation, !self.isPaused,
+                  self.pip.renderer.frameCount == before, self.scaleVTWorks != true else {
+                if let self, self.outputGeneration == generation, self.pip.renderer.frameCount > before {
+                    self.scaleVTWorks = true
+                }
+                return
+            }
+            self.scaleVTWorks = false
+            self.setOutput(software: true, maxWidth: maxWidth)
         }
     }
 
