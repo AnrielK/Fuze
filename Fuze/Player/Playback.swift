@@ -13,6 +13,10 @@ struct Playback: Identifiable {
     var releaseName = ""
     /// Titulky dodané přímo se zdrojem.
     var subtitles: [SubtitleItem] = []
+    /// Který přehrávač v aplikaci: Fuze (mpv), nebo VLC.
+    var engine: Engine = .mpv
+
+    enum Engine { case mpv, vlc }
 
     init(file url: URL, headers: [String: String], context: PlaybackContext, subtitles: [SubtitleItem]) {
         self.url = url
@@ -50,7 +54,13 @@ struct PlayerScreen: View {
     init(playback: Playback) { _current = State(initialValue: playback) }
 
     var body: some View {
-        PlayerView(playback: current) { current = $0 }
+        Group {
+            if current.engine == .vlc {
+                VLCPlayerView(playback: current)
+            } else {
+                PlayerView(playback: current) { current = $0 }
+            }
+        }
             .id(current.id)
             .onAppear {
                 try? AVAudioSession.sharedInstance().setActive(true)

@@ -19,6 +19,7 @@
 		D0A27085D9CD4ED5B072CE7F /* FrameGrabber.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C8D36079E3402C86323E79 /* FrameGrabber.swift */; };
 		7DDEA7B3F9494EF68D7DC6D7 /* PlayerWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C57F0A26F7E945FD9823372F /* PlayerWindow.swift */; };
 		08CC7120A12070D0ECEE73BA /* VideoSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB217466C2B70B150990EC7A /* VideoSurface.swift */; };
+		B6B8AF58751385E20004055E /* VLCPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13984685BB60524639A3DC42 /* VLCPlayerView.swift */; };
 		0995097A683DEC7AD3F9A3A4 /* AddonsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C86137580FB341CA14369F93 /* AddonsView.swift */; };
 		0A494A24A1A4C310A42D38D9 /* WidgetEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C02FB56F09DAACF1844B245 /* WidgetEditorView.swift */; };
 		2216E11FA3C2084E9D293C1C /* PlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 247994BD24FE48F2E5887547 /* PlayerView.swift */; };
@@ -68,7 +69,23 @@
 		6A1F0C2E9B7D4E5F8A3C1D40 /* SubtitleCacheReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1F0C2E9B7D4E5F8A3C1D41 /* SubtitleCacheReader.swift */; };
 		4795EA2C584CDF1BC94E9A39 /* NameDeclension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 868BBA1A370FFBB43376B28E /* NameDeclension.swift */; };
 		2F99C4050ED09E1A5A685D08 /* GenderAgreement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85719CBEDDC6FC3C764C4F25 /* GenderAgreement.swift */; };
+		BD3DABBE13CFDA5D4D6ED412 /* VLCKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB63A3AF0282B28380B819A1 /* VLCKit.xcframework */; };
+		34D348FB2A74E279A03D587C /* VLCKit.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = BB63A3AF0282B28380B819A1 /* VLCKit.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7EBDC66C9AEBA14593C60697 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				34D348FB2A74E279A03D587C /* VLCKit.xcframework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		FCFFF807F72B40793BA6FEC5 /* StreamResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamResolver.swift; sourceTree = "<group>"; };
@@ -114,6 +131,7 @@
 		FA0FD4499FB5406A26D300DE /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		690213403FDCA9CC82F42D42 /* PictureInPicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureInPicture.swift; sourceTree = "<group>"; };
 		FB217466C2B70B150990EC7A /* VideoSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoSurface.swift; sourceTree = "<group>"; };
+		13984685BB60524639A3DC42 /* VLCPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VLCPlayerView.swift; sourceTree = "<group>"; };
 		C57F0A26F7E945FD9823372F /* PlayerWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerWindow.swift; sourceTree = "<group>"; };
 		D2C8D36079E3402C86323E79 /* FrameGrabber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameGrabber.swift; sourceTree = "<group>"; };
 		B46A6EE51B4B4B57B7D0D7AD /* CreditsDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreditsDetector.swift; sourceTree = "<group>"; };
@@ -134,6 +152,7 @@
 		6A1F0C2E9B7D4E5F8A3C1D41 /* SubtitleCacheReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleCacheReader.swift; sourceTree = "<group>"; };
 		868BBA1A370FFBB43376B28E /* NameDeclension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NameDeclension.swift; sourceTree = "<group>"; };
 		85719CBEDDC6FC3C764C4F25 /* GenderAgreement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenderAgreement.swift; sourceTree = "<group>"; };
+		BB63A3AF0282B28380B819A1 /* VLCKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = VLCKit.xcframework; path = Vendor/VLCKit.xcframework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -142,6 +161,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				D649DE70F9CA4EA721C5FA09 /* MPVKit in Frameworks */,
+				BD3DABBE13CFDA5D4D6ED412 /* VLCKit.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -152,6 +172,7 @@
 			isa = PBXGroup;
 			children = (
 				681057AE0A6F1AEF4C6C6D95 /* Config */,
+				BB63A3AF0282B28380B819A1 /* VLCKit.xcframework */,
 				601518E98AF2AE03839A9DC8 /* Fuze */,
 				E259C00F2DB8E89785BD7A0E /* Products */,
 			);
@@ -180,6 +201,7 @@
 				246F22773910BAB9F7EDD037 /* Playback.swift */,
 				247994BD24FE48F2E5887547 /* PlayerView.swift */,
 				FB217466C2B70B150990EC7A /* VideoSurface.swift */,
+				13984685BB60524639A3DC42 /* VLCPlayerView.swift */,
 				C57F0A26F7E945FD9823372F /* PlayerWindow.swift */,
 				D2C8D36079E3402C86323E79 /* FrameGrabber.swift */,
 				B46A6EE51B4B4B57B7D0D7AD /* CreditsDetector.swift */,
@@ -290,6 +312,7 @@
 			buildPhases = (
 				B1B40D2FFE6EE42F794C4F53 /* Sources */,
 				A79519E3C9D5193BA5C85ACF /* Frameworks */,
+				7EBDC66C9AEBA14593C60697 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -380,6 +403,7 @@
 				0088AB1093C96F4A1396B9A5 /* TMDB.swift in Sources */,
 				DE54254A2F5761CB769899DB /* Theme.swift in Sources */,
 				08CC7120A12070D0ECEE73BA /* VideoSurface.swift in Sources */,
+				B6B8AF58751385E20004055E /* VLCPlayerView.swift in Sources */,
 				7DDEA7B3F9494EF68D7DC6D7 /* PlayerWindow.swift in Sources */,
 				D0A27085D9CD4ED5B072CE7F /* FrameGrabber.swift in Sources */,
 				EF30121977D7452BB30530DC /* CreditsDetector.swift in Sources */,

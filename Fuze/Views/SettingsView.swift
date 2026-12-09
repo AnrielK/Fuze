@@ -362,6 +362,8 @@ struct PlayerSettingsView: View {
             } footer: {
                 Text(defaultPlayer == P.Player.fuze.rawValue
                      ? "Přehrává se ve vlastním přehrávači Fuze. Jiný přehrávač nabídne i podržení zdroje."
+                     : defaultPlayer == P.Player.vlcKit.rawValue
+                     ? "Přehrává se ve VLC přímo v aplikaci (obraz v obraze, rozkoukané se ukládá). Přeskakování úvodu, překlad titulků a další funkce má jen přehrávač Fuze."
                      : "Zdroj se po klepnutí předá vybrané aplikaci, která musí být nainstalovaná. Rozkoukané a Trakt se pak neukládají. Přehrávač Fuze nabídne podržení zdroje.")
             }
 

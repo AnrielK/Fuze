@@ -40,6 +40,9 @@ jobs:
       - name: Torrent engine
         run: TorrentEngine/build-ios.sh
 
+      - name: VLCKit
+        run: scripts/fetch-vlckit.sh
+
       - name: Build
         env:
           TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
@@ -78,6 +81,8 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+      - name: VLCKit
+        run: scripts/fetch-vlckit.sh
       - name: Build for simulator
         run: |
           set -o pipefail

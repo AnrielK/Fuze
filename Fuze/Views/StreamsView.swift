@@ -101,11 +101,12 @@ struct StreamsView: View {
 
     private func open(_ source: Source) {
         // Výchozí přehrávač z Nastavení → Přehrávač.
-        if let raw = source.stream.url, PlaybackPreferences.defaultPlayer != .fuze {
+        if let raw = source.stream.url, !PlaybackPreferences.defaultPlayer.isInternal {
             openExternal(raw, in: PlaybackPreferences.defaultPlayer)
         } else if source.stream.url != nil || source.stream.infoHash != nil {
             // Torrent: odkaz vydá TorBox až v přehrávači.
             playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
+            if PlaybackPreferences.defaultPlayer == .vlcKit { playing?.engine = .vlc }
         } else if let url = source.stream.externalUrl.flatMap(URL.init(string:)) {
             openURL(url)
         }
@@ -122,7 +123,15 @@ struct StreamsView: View {
                     }
                 }
             }
-            ForEach(PlaybackPreferences.Player.allCases.filter { $0 != .fuze }) { player in
+            if PlaybackPreferences.defaultPlayer != .vlcKit {
+                Button("Přehrát ve VLC (v aplikaci)") {
+                    if let source = sources.first(where: { $0.stream.url == raw }) {
+                        playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
+                        playing?.engine = .vlc
+                    }
+                }
+            }
+            ForEach(PlaybackPreferences.Player.allCases.filter { !$0.isInternal }) { player in
                 if player.url(for: raw) != nil {
                     Button("Otevřít v \(player.name)") { openExternal(raw, in: player) }
                 }
