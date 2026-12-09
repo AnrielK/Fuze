@@ -14,6 +14,9 @@ final class PiPCacheDecoder: @unchecked Sendable {
     private let dump: AudioSnippetReader.Dump
     private let cacheEnd: () -> Double?
     private let probe: (Double) -> Double?
+    /// Poloha zvuku přímo z mpv. Události času z mpv chodí jen při novém snímku videa a mpv
+    /// během okna dekóduje jen klíčové snímky, takže by hodiny stály sekundy.
+    private let clock: () -> Double?
     private let layer: AVSampleBufferDisplayLayer
     private let timebase: CMTimebase?
     private let queue = DispatchQueue(label: "fuze.pip-cache-feed", qos: .userInitiated)
@@ -70,10 +73,12 @@ final class PiPCacheDecoder: @unchecked Sendable {
 
     init(dump: @escaping AudioSnippetReader.Dump, cacheEnd: @escaping () -> Double?,
          probe: @escaping (Double) -> Double?,
+         clock: @escaping () -> Double?,
          layer: AVSampleBufferDisplayLayer, timebase: CMTimebase?) {
         self.dump = dump
         self.cacheEnd = cacheEnd
         self.probe = probe
+        self.clock = clock
         self.layer = layer
         self.timebase = timebase
     }
@@ -166,7 +171,12 @@ final class PiPCacheDecoder: @unchecked Sendable {
 
     private func tick(_ token: Int) {
         guard running, token == generation else { return }
-        let (now, paused, speed) = lock.withLock { (clockTime, clockPaused, clockSpeed) }
+        var (now, paused, speed) = lock.withLock { (clockTime, clockPaused, clockSpeed) }
+        if !paused, let audio = clock(), audio.isFinite {
+            now = audio
+            lock.withLock { clockTime = audio }
+            syncTimebase(time: audio, paused: paused, speed: speed, force: false)
+        }
         let available0 = cacheEnd()
         lock.withLock {
             stock = fedUntil.isFinite ? fedUntil - now : 0

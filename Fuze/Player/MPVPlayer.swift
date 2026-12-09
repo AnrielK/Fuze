@@ -51,6 +51,8 @@ final class MPVPlayer {
 
         func cacheEnd() -> Double? { core?.cacheEnd() }
 
+        func audioClock() -> Double? { core?.audioPTS() }
+
         /// Čas, od kterého `dump-cache` z daného místa skutečně začne (začátek skupiny snímků).
         func dumpStart(at time: Double) -> Double? { core?.cacheDumpStart(at: time) }
     }

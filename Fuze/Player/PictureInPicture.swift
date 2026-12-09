@@ -368,7 +368,8 @@ final class PiPController: NSObject {
             let cache = player.cacheAccess
             decoder = PiPCacheDecoder(dump: { start, end, path in cache.dump(from: start, to: end, path: path) },
                                       cacheEnd: { cache.cacheEnd() },
-                                      probe: { cache.dumpStart(at: $0) }, layer: layer, timebase: timebase)
+                                      probe: { cache.dumpStart(at: $0) },
+                                      clock: { cache.audioClock() }, layer: layer, timebase: timebase)
         }
         usesDecoder = true
         renderer.setEnabled(false)

@@ -197,6 +197,15 @@ final class MPVCore {
         }
     }
 
+    /// Poloha zvuku (`audio-pts`). Volá se z pozadí.
+    func audioPTS() -> Double? {
+        lifetime.lock.withLock {
+            guard let mpv = lifetime.mpv, let value = mpv_get_property_string(mpv, "audio-pts") else { return nil }
+            defer { mpv_free(value) }
+            return Double(String(cString: value))
+        }
+    }
+
     /// Kam až (čas videa) sahá načtená vyrovnávací paměť. Volá se z pozadí.
     func cacheEnd() -> Double? {
         lifetime.lock.withLock {
