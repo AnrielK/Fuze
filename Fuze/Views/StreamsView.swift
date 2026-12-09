@@ -157,10 +157,18 @@ struct StreamsView: View {
         guard !loaded else { return }
         sources = []
         failed = []
-        let providers = store.addons.filter { $0.manifest.handles("stream", type: type, id: videoID) }
+        // Doplňky na IMDb id (Torrentio…) dostanou u titulů Stream Cinema (scc:…) id tt…[:řada:díl].
+        let imdbID = TMDBClient.imdbID(in: context.item.id).map { imdb in
+            context.season.map { "\(imdb):\($0):\(context.episode ?? 1)" } ?? imdb
+        }
+        let providers: [(Addon, String)] = store.addons.compactMap { addon in
+            if addon.manifest.handles("stream", type: type, id: videoID) { return (addon, videoID) }
+            if let imdbID, imdbID != videoID, addon.manifest.handles("stream", type: type, id: imdbID) { return (addon, imdbID) }
+            return nil
+        }
         await withTaskGroup(of: (Int, Addon, Result<[StreamItem], Error>).self) { group in
-            for (order, addon) in providers.enumerated() {
-                let type = type, videoID = videoID
+            for (order, (addon, videoID)) in providers.enumerated() {
+                let type = type
                 group.addTask {
                     do {
                         let streams = try await AddonClient.streams(base: addon.base, type: type, id: videoID)
