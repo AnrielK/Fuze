@@ -44,7 +44,7 @@
 		B0D7A448D31FF6145F4DBECC /* MPVPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79ED77B181A93899D55ACF4A /* MPVPlayer.swift */; };
 		CA6D787D8E594D83B98903CF /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D39BB1148448648402BFA0E /* SettingsView.swift */; };
 		D4247E9A67A05E51A3CA42CC /* AddonModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A61B7B33BF068AD10F9D815 /* AddonModels.swift */; };
-		D649DE70F9CA4EA721C5FA09 /* MPVKit in Frameworks */ = {isa = PBXBuildFile; productRef = 8A20BFAC57BC19B8AE340E4E /* MPVKit */; };
+		D649DE70F9CA4EA721C5FA09 /* MPVKit-GPL in Frameworks */ = {isa = PBXBuildFile; productRef = 8A20BFAC57BC19B8AE340E4E /* MPVKit-GPL */; };
 		D8150DCF94D91FD3F844CC14 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22A57D3496E5F15F6BAED2E1 /* RootView.swift */; };
 		D8A09C0C92FA269055EB3950 /* AddonStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14761D47C827BC434CC57A5C /* AddonStore.swift */; };
 		D9EC7107F0970D5D27AD6F76 /* AddonClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4A59DFF7102FF60FC34475E /* AddonClient.swift */; };
@@ -160,7 +160,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				D649DE70F9CA4EA721C5FA09 /* MPVKit in Frameworks */,
+				D649DE70F9CA4EA721C5FA09 /* MPVKit-GPL in Frameworks */,
 				BD3DABBE13CFDA5D4D6ED412 /* VLCKit.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -320,7 +320,7 @@
 			);
 			name = Fuze;
 			packageProductDependencies = (
-				8A20BFAC57BC19B8AE340E4E /* MPVKit */,
+				8A20BFAC57BC19B8AE340E4E /* MPVKit-GPL */,
 			);
 			productName = Fuze;
 			productReference = D63DA83372F55BB8EB999EF8 /* Fuze.app */;
@@ -612,19 +612,19 @@
 /* Begin XCRemoteSwiftPackageReference section */
 		8D81263BA81AC2E337F9364F /* XCRemoteSwiftPackageReference "MPVKit" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/mpvkit/MPVKit.git";
+			repositoryURL = "https://github.com/Alexk2309/MPVKit.git";
 			requirement = {
 				kind = exactVersion;
-				version = "1.1.0-n9.0.2";
+				version = "0.41.0-av5";
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		8A20BFAC57BC19B8AE340E4E /* MPVKit */ = {
+		8A20BFAC57BC19B8AE340E4E /* MPVKit-GPL */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 8D81263BA81AC2E337F9364F /* XCRemoteSwiftPackageReference "MPVKit" */;
-			productName = MPVKit;
+			productName = "MPVKit-GPL";
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

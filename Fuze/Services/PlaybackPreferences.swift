@@ -47,6 +47,10 @@ enum PlaybackPreferences {
     static let pipFromMemoryKey = "pipFromMemory"
     static var pipFromMemory: Bool { defaults.bool(forKey: pipFromMemoryKey) }
     static var autoPiP: Bool { defaults.object(forKey: autoPiPKey) as? Bool ?? true }
+    /// mpv kreslí přes `vo=avfoundation` přímo do vrstvy PiP (místo Metalu a přepínání výstupu).
+    /// Projeví se při dalším spuštění přehrávače.
+    static let avfoundationOutputKey = "mpvAVFoundationOutput"
+    static var avfoundationOutput: Bool { defaults.object(forKey: avfoundationOutputKey) as? Bool ?? true }
     /// V přehrávači ukázat, co se o úvodu a titulcích zjistilo.
     static let skipDiagnosticsKey = "skipDiagnostics"
     static var skipDiagnostics: Bool { defaults.bool(forKey: skipDiagnosticsKey) }

@@ -309,6 +309,7 @@ struct PlayerSettingsView: View {
     @AppStorage(P.skipDiagnosticsKey) private var skipDiagnostics = false
     @AppStorage(P.autoPiPKey) private var autoPiP = true
     @AppStorage(P.pipFromMemoryKey) private var pipFromMemory = false
+    @AppStorage(P.avfoundationOutputKey) private var avfoundationOutput = true
     @AppStorage(P.defaultPlayerKey) private var defaultPlayer = P.Player.fuze.rawValue
     @AppStorage(P.audioKey) private var audio = ""
     @AppStorage(P.audioFallbackKey) private var audioFallback = ""
@@ -331,11 +332,13 @@ struct PlayerSettingsView: View {
 
             Section {
                 Toggle("Při odchodu na plochu", isOn: $autoPiP)
+                Toggle("Výstup AVFoundation (PiP bez přepínání)", isOn: $avfoundationOutput)
                 Toggle("Obraz z paměti (vždy připravené)", isOn: $pipFromMemory)
+                    .disabled(avfoundationOutput)
             } header: {
                 Text("Obraz v obraze")
             } footer: {
-                Text("Při odchodu na plochu video pokračuje v malém okně (i stahování torrentu). Obraz z paměti: video se i v přehrávači kreslí do paměti, takže okno se otevře vždy a hned. Obraz je ale v nejvýš 1080p bez HDR a víc to bere baterii. Platí od dalšího spuštění videa.")
+                Text("Při odchodu na plochu video pokračuje v malém okně (i stahování torrentu). Výstup AVFoundation: mpv posílá obraz rovnou do systémové vrstvy (vo=avfoundation), okno se otevírá hned a v plné kvalitě, titulky jsou vidět i v okně; místo Metalu (gpu-next) ale HDR převádí systém. Obraz z paměti: video se i v přehrávači kreslí do paměti, takže okno se otevře vždy a hned. Obraz je ale v nejvýš 1080p bez HDR a víc to bere baterii. Platí od dalšího spuštění videa.")
             }
 
             Section {

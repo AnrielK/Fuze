@@ -1,6 +1,12 @@
 import Foundation
 import QuartzCore
+import AVFoundation
+#if canImport(Libmpv)
 import Libmpv
+#else
+// Fork MPVKit s výstupem vo_avfoundation (Streamyfin) má modul MPVKit.
+import MPVKit
+#endif
 
 struct Track: Identifiable, Hashable {
     let id: Int
@@ -43,6 +49,9 @@ enum VideoOutput {
     /// `pip` je připravené kreslení do paměti, na které se přepne výstup pro obraz v obraze.
     case metal(CAMetalLayer, hdr: Bool, pip: SampleBufferRenderer?)
     case software(SampleBufferRenderer)
+    /// `vo=avfoundation` (fork MPVKit): mpv posílá snímky z VideoToolboxu rovnou do vrstvy,
+    /// se kterou pracuje systémové PiP. Žádné přepínání výstupu, PiP jede i na pozadí.
+    case avfoundation(AVSampleBufferDisplayLayer)
 }
 
 /// Tenká obálka nad libmpv. Všechna volání po spuštění jsou asynchronní, aby neblokovala hlavní vlákno.
@@ -98,6 +107,18 @@ final class MPVCore {
             options["sw-fast"] = "yes"
             self.renderer = renderer
             keepAlive = renderer
+        case .avfoundation(let layer):
+            var wid = Int64(Int(bitPattern: Unmanaged.passUnretained(layer).toOpaque()))
+            mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &wid)
+            options["vo"] = "avfoundation"
+            // Titulky (libass) se skládají přímo do snímku, takže jsou vidět i v okně PiP.
+            // Ve forku Streamyfin musí jít hned po vo, ještě před hwdec.
+            mpv_set_option_string(mpv, "vo", "avfoundation")
+            mpv_set_option_string(mpv, "avfoundation-composite-osd", "yes")
+            options["hwdec"] = "videotoolbox"
+            options["hwdec-codecs"] = "all"
+            options["hwdec-software-fallback"] = "yes"
+            keepAlive = layer
         }
         if !languages.isEmpty {
             options["alang"] = languages.joined(separator: ",")

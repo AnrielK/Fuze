@@ -3,7 +3,12 @@ import CoreMedia
 import CoreImage
 import CoreVideo
 import UIKit
+#if canImport(Libmpv)
 import Libmpv
+#else
+// Fork MPVKit s výstupem vo_avfoundation (Streamyfin) má modul MPVKit.
+import MPVKit
+#endif
 
 /// Softwarové kreslení libmpv do `AVSampleBufferDisplayLayer`, se kterou umí pracovat systémové PiP.
 /// Kreslí se v malém rozlišení, protože PiP okno je malé a vše počítá procesor.
@@ -244,7 +249,7 @@ final class PiPController: NSObject {
 
     /// Metal má zase obraz, náhled z PiP se může schovat.
     func outputRestored() {
-        guard waitingForMetal, !isActive else { return }
+        guard !direct, waitingForMetal, !isActive else { return }
         waitingForMetal = false
         Task {
             // Krátká rezerva, než se první snímek opravdu objeví na displeji.
@@ -305,6 +310,10 @@ final class PiPController: NSObject {
         // Při odchodu na plochu může systém okno otevřít sám (přehrávač ho připraví ve fázi „inactive“).
         controller.canStartPictureInPictureAutomaticallyFromInline = PlaybackPreferences.autoPiP
         self.controller = controller
+        if direct {
+            setInlineHidden?(true)
+            return
+        }
         if let preparedFrame { renderer.enqueueStill(preparedFrame) } else { primePlaceholder() }
     }
 
@@ -340,6 +349,7 @@ final class PiPController: NSObject {
         return "možné \(controller.isPictureInPicturePossible ? "ano" : "ne"), samo \(controller.canStartPictureInPictureAutomaticallyFromInline ? "ano" : "ne"), "
             + "snímků \(renderer.frameCount), vrstva \(layer.sampleBufferRenderer.status == .failed ? "chyba" : "ok"), "
             + "pauza \(player?.isPaused == true ? "ano" : "ne")"
+            + (direct ? ", výstup avfoundation" : "")
     }
 
     /// Kreslení do paměti zapnuté předem, už při začátku odchodu na plochu.
@@ -381,7 +391,25 @@ final class PiPController: NSObject {
 
     /// Režim „z paměti“: obraz se i v přehrávači kreslí do vrstvy PiP, takže okno je pořád
     /// připravené a při odchodu na plochu ho systém otevře sám, hned.
+    /// Platí i pro výstup AVFoundation (`direct`), kde do vrstvy kreslí přímo mpv.
     private(set) var inlineMode = false
+
+    /// mpv kreslí přes `vo=avfoundation` rovnou do `layer`: výstup se nikdy nepřepíná,
+    /// vrstva je zároveň obraz v přehrávači i zdroj okna PiP.
+    @ObservationIgnored private(set) var direct = false
+
+    /// Zapne výstup AVFoundation (volá přehrávač před spuštěním mpv).
+    func enterDirectMode() {
+        guard !direct else { return }
+        direct = true
+        inlineMode = true
+        // Zástupné snímky by se pletly se snímky z mpv.
+        layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
+        layer.isHidden = false
+        layer.wantsExtendedDynamicRangeContent = true
+        layoutLayer()
+        setInlineHidden?(true)
+    }
 
     /// Zapne kreslení z paměti (po načtení videa). Metal se nepoužívá.
     func enterInlineMode() {

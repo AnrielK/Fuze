@@ -107,7 +107,15 @@ final class MPVPlayer {
         guard core == nil, !isStopped, let layer, let pending else { return }
         pip.player = self
         hwdecMode = "videotoolbox"
-        core = MPVCore(output: .metal(layer, hdr: Self.hdrEnabled, pip: PiPController.isSupported ? pip.renderer : nil),
+        // Výstup AVFoundation: mpv kreslí rovnou do vrstvy PiP, Metal vrstva zůstává jen jako spouštěč.
+        let output: VideoOutput
+        if PlaybackPreferences.avfoundationOutput {
+            pip.enterDirectMode()
+            output = .avfoundation(pip.layer)
+        } else {
+            output = .metal(layer, hdr: Self.hdrEnabled, pip: PiPController.isSupported ? pip.renderer : nil)
+        }
+        core = MPVCore(output: output,
                        url: pending.url, headers: pending.headers,
                        start: pending.start, languages: [], extra: playerOptions) { [weak self] in self?.handle($0) }
         if core == nil { error = "Přehrávač se nepodařilo spustit." }
@@ -136,8 +144,8 @@ final class MPVPlayer {
             isLoaded = true
             restoreTracksIfNeeded()
             pip.playbackChanged(paused: isPaused)
-            // Nastavení → Přehrávač → Obraz v obraze z paměti.
-            if PlaybackPreferences.pipFromMemory, core?.supportsSoftwareOutput == true { pip.enterInlineMode() }
+            // Nastavení → Přehrávač → Obraz v obraze z paměti (u výstupu AVFoundation zbytečné).
+            if !pip.direct, PlaybackPreferences.pipFromMemory, core?.supportsSoftwareOutput == true { pip.enterInlineMode() }
         case .ended: hasEnded = true
         case .failed(let message): error = message
         case .subtitle(let raw, let start, let end):
@@ -165,7 +173,7 @@ final class MPVPlayer {
 
     func startPiP(automatic: Bool = false) {
         guard isLoaded, !pip.isActive else { return }
-        guard core?.supportsSoftwareOutput == true else {
+        guard pip.direct || core?.supportsSoftwareOutput == true else {
             pip.message = "Obraz v obraze: kreslení do paměti se nepodařilo připravit."
             return
         }
@@ -181,7 +189,8 @@ final class MPVPlayer {
 
     /// Stejně jako v iOS-SCC: výstup se mění za chodu, soubor zůstane otevřený a data v paměti.
     func setOutput(software: Bool, maxWidth: Int = 960) {
-        guard let core else { return }
+        // Výstup AVFoundation se nepřepíná, PiP bere snímky přímo z něj.
+        guard let core, !pip.direct else { return }
         outputGeneration += 1
         if software {
             // Zmenšení na grafice (scale_vt) bez změny dekodéru: změna hwdec znamená nový dekodér
@@ -284,6 +293,8 @@ final class MPVPlayer {
     /// mpv si velikost vrstvy přečte jen při změně parametrů obrazu. Nepatrná změna poměru stran
     /// (o 0,01 %) ho k tomu donutí bez restartu dekodéru, takže obraz po otočení naskočí hned.
     func reconfigureVideo() {
+        // AVSampleBufferDisplayLayer se přizpůsobí sama; nové nastavení obrazu by ji jen vyprázdnilo (bliknutí).
+        if pip.direct { return }
         guard videoSize.width > 0, videoSize.height > 0 else {
             setVideoEnabled(false)
             setVideoEnabled(true)
@@ -295,7 +306,18 @@ final class MPVPlayer {
     }
 
     /// Na pozadí se vypíná obraz, jinak po návratu zůstane černá obrazovka.
-    func setVideoEnabled(_ enabled: Bool) { core?.set("vid", enabled ? "auto" : "no") }
+    func setVideoEnabled(_ enabled: Bool) {
+        // VideoToolbox a AVSampleBufferDisplayLayer smí běžet i na pozadí (okno PiP), obraz se nevypíná.
+        // Jen když iOS na pozadí dekodér zabil (vrstva hlásí chybu), obrazová stopa se obnoví.
+        if pip.direct {
+            guard enabled, pip.layer.sampleBufferRenderer.status == .failed else { return }
+            pip.layer.sampleBufferRenderer.flush()
+            core?.set("vid", "no")
+            core?.set("vid", "auto")
+            return
+        }
+        core?.set("vid", enabled ? "auto" : "no")
+    }
 
     /// Titulky se stahují zvlášť, aby se hlavičky streamu neposílaly na cizí server.
     func addSubtitle(_ subtitle: SubtitleItem) async {
