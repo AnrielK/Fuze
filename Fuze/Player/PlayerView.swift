@@ -38,6 +38,9 @@ struct PlayerView: View {
     @State private var autoSkipped: Set<Double> = []
     /// Úseky už poslané na server (každý jednou za přehrání).
     @State private var reported: Set<String> = []
+    /// Druhy úseků, které už Stream Cinema pro tuto verzi videa má (ty se neposílají);
+    /// nil = odpověď ještě nepřišla.
+    @State private var sccKinds: Set<SkipSegment.Kind>?
     /// Výsledek posledního odeslání na server (diagnostika).
     @State private var shareStatus = ""
     /// Poslední výsledek rozpoznání ze snímku (diagnostika).
@@ -276,19 +279,8 @@ struct PlayerView: View {
             await watchVisionCredits()
         }
         // Vlastní zjištění (kapitoly, titulky, snímky) se pošlou do Stream Cinema pro ostatní zařízení.
-        .onChange(of: segments) { _, list in
-            guard let base = sccBase, player.duration > 0 else { return }
-            let id = context.videoID, duration = player.duration
-            for segment in list where segment.isShareable {
-                let key = "\(segment.kind.rawValue)|\(Int(segment.start))"
-                guard !reported.contains(key) else { continue }
-                reported.insert(key)
-                Task {
-                    let status = await SkipSegments.report(segment, base: base, id: id, duration: duration)
-                    shareStatus = "odesláno \(segment.kind.rawValue): \(status == 200 ? "OK" : "chyba \(status)")"
-                }
-            }
-        }
+        .onChange(of: segments) { _, list in shareSegments(list) }
+        .onChange(of: sccKinds) { _, _ in shareSegments(segments) }
         // Rozpoznaný začátek titulků se zapamatuje pro další díly seriálu.
         .onChange(of: segments.first { $0.kind == .credits && !$0.isEstimate }?.start) { _, start in
             guard let start, context.season != nil, player.duration > start else { return }
@@ -853,10 +845,30 @@ struct PlayerView: View {
                                                       isMovie: context.season == nil, duration: player.duration)
         let fromSCC = await scc
         if Task.isCancelled { return }
+        sccKinds = Set(fromSCC.filter { !$0.isEstimate }.map(\.kind))
         // Přednost: kapitoly, časy tohoto dílu ze Stream Cinema, databáze, titulky, odhady z ostatních dílů.
         segments = SkipSegments.merge([fromChapters, fromSCC.filter { !$0.isEstimate }, fromDB,
                                        segments.filter { $0.source == .subtitles || $0.source == .vision },
                                        fromSCC.filter(\.isEstimate), learnedCredits])
+    }
+
+    /// Pošle do Stream Cinema jen to, co tam pro tuto verzi videa ještě není
+    /// (čte se, co doplnil první, kdo díl pustil). Čeká na odpověď serveru.
+    private func shareSegments(_ list: [SkipSegment]) {
+        guard let base = sccBase, let known = sccKinds, player.duration > 0 else { return }
+        let id = context.videoID, duration = player.duration
+        for segment in list where segment.isShareable && !known.contains(segment.kind) {
+            let key = segment.kind.rawValue
+            guard !reported.contains(key) else { continue }
+            reported.insert(key)
+            Task {
+                let status = await SkipSegments.report(segment, base: base, id: id, duration: duration)
+                shareStatus = "odesláno \(segment.kind.rawValue): \(status == 200 ? "OK" : "chyba \(status)")"
+            }
+        }
+        if list.allSatisfy({ !$0.isShareable || known.contains($0.kind) }), shareStatus.isEmpty, !known.isEmpty {
+            shareStatus = "sdílení: časy už v databázi jsou (\(known.map(\.rawValue).sorted().joined(separator: ", ")))"
+        }
     }
 
     /// Stream Cinema (`…/stremio/<klíč>`), ze kterého zdroj pochází – tam se časy sdílejí.
