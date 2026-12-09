@@ -21,6 +21,14 @@ final class SampleBufferRenderer: @unchecked Sendable {
     private var last: CVPixelBuffer?
     private static let imageContext = CIContext()
 
+    /// Snímek jako obrázek (kryt při návratu z PiP).
+    static func image(from buffer: CVPixelBuffer) -> UIImage? {
+        guard let image = imageContext.createCGImage(CIImage(cvPixelBuffer: buffer),
+                                                     from: CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(buffer),
+                                                                  height: CVPixelBufferGetHeight(buffer))) else { return nil }
+        return UIImage(cgImage: image)
+    }
+
     /// Poslední snímek z PiP jako obrázek; drží se na displeji, dokud Metal nenaběhne.
     func lastFrameImage() -> UIImage? {
         lock.lock()
@@ -312,7 +320,7 @@ final class PiPController: NSObject {
     /// které při odchodu na plochu otevře systém, začne aktuálním obrazem místo černé.
     @ObservationIgnored var preparedFrame: CVPixelBuffer? {
         didSet {
-            if let preparedFrame, !isActive, !inlineMode { renderer.enqueueStill(preparedFrame) }
+            if let preparedFrame, !isActive, !inlineMode, !usesDecoder { renderer.enqueueStill(preparedFrame) }
         }
     }
 
@@ -342,6 +350,59 @@ final class PiPController: NSObject {
             + "pauza \(player?.isPaused == true ? "ano" : "ne")"
     }
 
+    // MARK: Druhý dekodér (z mezipaměti mpv)
+
+    @ObservationIgnored private var decoder: PiPCacheDecoder?
+    /// Okno teď plní druhý dekodér (mpv obraz nekreslí, jen drží data a hraje zvuk).
+    @ObservationIgnored private(set) var usesDecoder = false
+    /// mpv má vypnutý výstup obrazu (`vo=null`), video se ale dál čte do mezipaměti.
+    @ObservationIgnored private var nullOutput = false
+
+    private var decoderEnabled: Bool { PlaybackPreferences.pipCacheDecoder }
+
+    /// Spustí druhý dekodér od aktuální pozice. Výstup mpv se nemění.
+    private func startDecoder() {
+        guard let player else { return }
+        if decoder == nil {
+            let cache = player.cacheAccess
+            decoder = PiPCacheDecoder(dump: { start, end, path in cache.dump(from: start, to: end, path: path) },
+                                      cacheEnd: { cache.cacheEnd() }, layer: layer, timebase: timebase)
+        }
+        usesDecoder = true
+        renderer.setEnabled(false)
+        decoder?.update(time: player.time, paused: player.isPaused, speed: player.speed)
+        decoder?.start(at: player.time)
+    }
+
+    private func stopDecoder() {
+        decoder?.stop()
+        usesDecoder = false
+    }
+
+    /// Hodiny pro druhý dekodér (čas, pauza, rychlost mpv).
+    func clockChanged() {
+        guard usesDecoder, let player else { return }
+        decoder?.update(time: player.time, paused: player.isPaused, speed: player.speed)
+    }
+
+    /// Obraz mpv vypnout (na pozadí Metal kreslit nesmí); s druhým dekodérem jen `vo=null`,
+    /// aby se video dál četlo do mezipaměti, jinak jako dřív `vid=no`.
+    func prepareForBackground() {
+        guard let player else { return }
+        if usesDecoder || (decoderEnabled && !inlineMode && !preSwitched) {
+            guard !nullOutput else { return }
+            nullOutput = true
+            player.setNullOutput()
+        } else if !inlineMode && !preSwitched {
+            player.setVideoEnabled(false)
+        }
+    }
+
+    /// Vrstva zase s připraveným snímkem (dekodér ji při startu vyprázdnil).
+    private func refillLayer() {
+        if let preparedFrame { renderer.enqueueStill(preparedFrame) } else { primePlaceholder() }
+    }
+
     /// Kreslení do paměti zapnuté předem, už při začátku odchodu na plochu.
     @ObservationIgnored private(set) var preSwitched = false
 
@@ -350,6 +411,8 @@ final class PiPController: NSObject {
     func preSwitch() {
         guard !isActive, !inlineMode, !preSwitched, let player, player.isLoaded, !player.isPaused else { return }
         preSwitched = true
+        // Druhý dekodér: obraz na displeji jede dál přes Metal, nic se nepřepíná.
+        if decoderEnabled { return startDecoder() }
         renderer.setEnabled(true)
         player.setOutput(software: true)
     }
@@ -358,6 +421,15 @@ final class PiPController: NSObject {
     func cancelPreSwitch() {
         guard preSwitched, !isActive else { return }
         preSwitched = false
+        if usesDecoder {
+            stopDecoder()
+            refillLayer()
+            if nullOutput {
+                nullOutput = false
+                player?.setOutput(software: false)
+            }
+            return
+        }
         restoreOutput()
     }
 
@@ -371,8 +443,18 @@ final class PiPController: NSObject {
         renderer.setEnabled(true)
         setInlineHidden?(true)
         guard let player else { return }
-        player.setVideoEnabled(true)
-        if !inlineMode && !preSwitched { player.setOutput(software: true) }
+        if inlineMode {
+            player.setVideoEnabled(true)
+        } else if decoderEnabled || usesDecoder {
+            if !usesDecoder { startDecoder() }
+            if !nullOutput {
+                nullOutput = true
+                player.setNullOutput()
+            }
+        } else {
+            player.setVideoEnabled(true)
+            if !preSwitched { player.setOutput(software: true) }
+        }
         preSwitched = false
     }
 
@@ -417,9 +499,13 @@ final class PiPController: NSObject {
         restoring = false
         waitingForMetal = false
         layoutLayer()
+        layer.isHidden = false
+        if decoderEnabled {
+            startDecoderPiP(controller)
+            return
+        }
         renderer.resetFrameCount()
         renderer.setEnabled(true)
-        layer.isHidden = false
         // Snímek z mezipaměti hned: okno se může otevřít dřív, než naběhne kreslení do paměti.
         if let still = preparedFrame { renderer.enqueueStill(still) }
         player.setOutput(software: true)
@@ -448,6 +534,46 @@ final class PiPController: NSObject {
         }
     }
 
+    /// Tlačítko v přehrávači s druhým dekodérem: okno se otevře, jakmile má dekodér snímky.
+    /// Když do 4 s žádné nemá (nepodporovaný kodek…), použije se kreslení do paměti.
+    private func startDecoderPiP(_ controller: AVPictureInPictureController) {
+        if !usesDecoder { startDecoder() }
+        starting = Task { [weak self] in
+            let deadline = Date.now.addingTimeInterval(4)
+            while Date.now < deadline, !Task.isCancelled {
+                guard let self else { return }
+                if controller.isPictureInPictureActive { self.starting = nil; return }
+                if (self.decoder?.frameCount ?? 0) > 0 && controller.isPictureInPicturePossible {
+                    self.starting = nil
+                    controller.invalidatePlaybackState()
+                    controller.startPictureInPicture()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            guard let self, !Task.isCancelled, let player = self.player else { return }
+            // Záloha: dosavadní cesta přes kreslení do paměti.
+            self.stopDecoder()
+            self.renderer.resetFrameCount()
+            self.renderer.setEnabled(true)
+            player.setOutput(software: true)
+            let renderer = self.renderer
+            self.starting = Task { [weak self] in
+                let deadline = Date.now.addingTimeInterval(16)
+                while Date.now < deadline, !Task.isCancelled {
+                    if renderer.frameCount > 0 && controller.isPictureInPicturePossible {
+                        self?.starting = nil
+                        controller.startPictureInPicture()
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(30))
+                }
+                guard let self, !Task.isCancelled else { return }
+                self.finish(resume: true, message: self.silent ? nil : "Obraz v obraze se nespustil.")
+            }
+        }
+    }
+
     func stop() {
         if let starting {
             starting.cancel()
@@ -462,7 +588,8 @@ final class PiPController: NSObject {
     /// Stav se hlásí i mimo PiP: systém okno při odchodu na plochu otevře sám jen u videa,
     /// o kterém ví, že hraje (jinak si pamatuje stav z doby před spuštěním = pauza).
     func playbackChanged(paused: Bool? = nil) {
-        if let paused, let timebase { CMTimebaseSetRate(timebase, rate: paused ? 0 : 1) }
+        clockChanged()
+        if !usesDecoder, let paused, let timebase { CMTimebaseSetRate(timebase, rate: paused ? 0 : 1) }
         guard isActive || paused != nil else { return }
         controller?.invalidatePlaybackState()
     }
@@ -492,7 +619,12 @@ final class PiPController: NSObject {
             guard let self, !self.isActive else { return }
             // Poslední snímek z PiP zůstane vidět, dokud Metal nevykreslí nový obraz.
             self.renderer.setEnabled(false)
-            if let image = self.renderer.lastFrameImage() { self.showCover?(image) }
+            if self.usesDecoder {
+                let last = self.decoder?.lastFrame
+                self.stopDecoder()
+                if let last, let image = SampleBufferRenderer.image(from: last) { self.showCover?(image) }
+            } else if let image = self.renderer.lastFrameImage() { self.showCover?(image) }
+            self.nullOutput = false
             self.waitingForMetal = true
             self.setInlineHidden?(false)
             self.player?.setOutput(software: false)
@@ -518,6 +650,11 @@ extension PiPController: AVPictureInPictureControllerDelegate {
             starting?.cancel()
             starting = nil
             isStarting = false
+            // Okno plní druhý dekodér: mpv obraz nekreslí (Metal by na pozadí stejně nesměl).
+            if usesDecoder && !nullOutput {
+                nullOutput = true
+                player?.setNullOutput()
+            }
         }
     }
 

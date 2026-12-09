@@ -118,6 +118,7 @@ final class MPVPlayer {
         case .time(let value):
             let jumped = abs(value - time) > 2
             time = value
+            pip.clockChanged()
             if jumped {
                 pip.playbackChanged()
                 // Po přeskoku řádky z jiného místa neplatí.
@@ -224,6 +225,7 @@ final class MPVPlayer {
     func setSpeed(_ speed: Double) {
         self.speed = speed
         core?.set("speed", String(speed))
+        pip.clockChanged()
     }
     func selectAudio(_ id: Int) { core?.set("aid", String(id)) }
     func selectSubtitle(_ id: Int?) { core?.set("sid", id.map(String.init) ?? "no") }
@@ -238,6 +240,12 @@ final class MPVPlayer {
         aspectNudged.toggle()
         let aspect = Double(videoSize.width) / Double(videoSize.height) * 1.0001
         core?.set("video-aspect-override", aspectNudged ? String(format: "%.6f", aspect) : "no")
+    }
+
+    /// Obraz se nekreslí, ale video se dál dekóduje a čte do mezipaměti (okno PiP plní druhý dekodér).
+    func setNullOutput() {
+        outputGeneration += 1
+        core?.set("vo", "null")
     }
 
     /// Na pozadí se vypíná obraz, jinak po návratu zůstane černá obrazovka.

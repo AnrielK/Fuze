@@ -908,8 +908,8 @@ struct PlayerView: View {
             // vypnout obraz (Metal na pozadí kreslit nesmí) a hrát dál. Když okno do pár
             // sekund nenaskočí, přehrávání se zastaví jako dřív.
             if PlaybackPreferences.autoPiP, PiPController.isSupported, player.isLoaded, !player.isPaused, !player.hasEnded {
-                // Kreslení do paměti smí na pozadí běžet dál; Metal ne.
-                if !player.pip.inlineMode && !player.pip.preSwitched { player.setVideoEnabled(false) }
+                // Metal na pozadí kreslit nesmí; druhý dekodér potřebuje video dál v mezipaměti.
+                player.pip.prepareForBackground()
                 backgroundFallback?.cancel()
                 let state = player.pip.debugState
                 backgroundFallback = Task {

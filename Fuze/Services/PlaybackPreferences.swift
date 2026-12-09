@@ -45,6 +45,9 @@ enum PlaybackPreferences {
     static let autoPiPKey = "autoPiP"
     /// Obraz se kreslí z paměti i v přehrávači, okno PiP je tak pořád připravené.
     static let pipFromMemoryKey = "pipFromMemory"
+    /// Okno PiP plní druhý dekodér z mezipaměti mpv (Metal se na celé ploše nepřepíná).
+    static let pipCacheDecoderKey = "pipCacheDecoder"
+    static var pipCacheDecoder: Bool { defaults.object(forKey: pipCacheDecoderKey) as? Bool ?? true }
     static var pipFromMemory: Bool { defaults.bool(forKey: pipFromMemoryKey) }
     static var autoPiP: Bool { defaults.object(forKey: autoPiPKey) as? Bool ?? true }
     /// V přehrávači ukázat, co se o úvodu a titulcích zjistilo.

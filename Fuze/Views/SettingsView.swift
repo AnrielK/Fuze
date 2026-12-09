@@ -309,6 +309,7 @@ struct PlayerSettingsView: View {
     @AppStorage(P.skipDiagnosticsKey) private var skipDiagnostics = false
     @AppStorage(P.autoPiPKey) private var autoPiP = true
     @AppStorage(P.pipFromMemoryKey) private var pipFromMemory = false
+    @AppStorage(P.pipCacheDecoderKey) private var pipCacheDecoder = true
     @AppStorage(P.defaultPlayerKey) private var defaultPlayer = P.Player.fuze.rawValue
     @AppStorage(P.audioKey) private var audio = ""
     @AppStorage(P.audioFallbackKey) private var audioFallback = ""
@@ -331,6 +332,8 @@ struct PlayerSettingsView: View {
 
             Section {
                 Toggle("Při odchodu na plochu", isOn: $autoPiP)
+                Toggle("Druhý dekodér z mezipaměti", isOn: $pipCacheDecoder)
+                    .disabled(pipFromMemory)
                 Toggle("Obraz z paměti (vždy připravené)", isOn: $pipFromMemory)
             } header: {
                 Text("Obraz v obraze")
