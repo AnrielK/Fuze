@@ -56,7 +56,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
     var frameCount: Int { lock.withLock { frames } }
 
     /// Snímek, který vrstva právě ukazuje (kryt při návratu do aplikace).
-    var lastFrame: CVPixelBuffer? { layer.sampleBufferRenderer.copyDisplayedPixelBuffer() }
+    var lastFrame: CVPixelBuffer? { layer.sampleBufferRenderer.displayedPixelBuffer() }
 
     /// Stav pro diagnostiku.
     var status: String {
