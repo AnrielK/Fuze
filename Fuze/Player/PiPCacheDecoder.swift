@@ -41,6 +41,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
     private var codecName = "?"
     private var problem: String?
     private var lastPTS = 0.0
+    private var lastOffset = 0.0
 
     /// Kolik videa (s) se drží ve vrstvě dopředu a pod kolik se doplňuje. Výpis z mezipaměti
     /// začíná vždy klíčovým snímkem, proto se dělá zřídka a po větších kusech.
@@ -74,6 +75,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
             var text = "\(codecName), snímků \(frames), obraz \(shown ? "ano" : "ne"), čas \(String(format: "%.1f", clock)) / \(String(format: "%.1f", lastPTS))"
             if let failed { text += ", vrstva: \(failed)" }
             if flush { text += ", čeká na flush" }
+            if lastOffset != 0 { text += ", posun \(String(format: "%.2f", lastOffset))" }
             if let problem { text += ", \(problem)" }
             return text
         }
@@ -203,6 +205,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
         var readingPointer: UnsafeMutablePointer<AVPacket>? = reading
         defer { av_packet_free(&readingPointer) }
         var lastEnd = -Double.infinity
+        var firstStart = Double.infinity
         while av_read_frame(format, reading) >= 0 {
             defer { av_packet_unref(reading) }
             guard reading.pointee.stream_index == index, let copy = av_packet_clone(reading) else { continue }
@@ -210,11 +213,19 @@ final class PiPCacheDecoder: @unchecked Sendable {
             let pts = copy.pointee.pts != Int64.min ? copy.pointee.pts : copy.pointee.dts
             if pts != Int64.min {
                 lastEnd = max(lastEnd, Self.seconds(pts + max(copy.pointee.duration, 0), base))
+                firstStart = min(firstStart, Self.seconds(pts, base))
             }
         }
         guard !packets.isEmpty else { return note("prázdný výpis") }
-        var offset = lastEnd.isFinite ? end - lastEnd : 0
-        if abs(offset) < 1.5 { offset = 0 }
+        // Výpis začíná klíčovým snímkem před `start` a končí, kde mají data konec (ne přesně v `end`).
+        // Časy ve výpisu jsou obvykle původní: pak se nic neposouvá. Jen když zjevně začínají jinde
+        // (od nuly), dopočítá se posun z konce úseku. Dřív se posun počítal pokaždé z konce a kus
+        // končící klíčovým snímkem posunul obraz o celou skupinu snímků → zásek, skok, zásek.
+        var offset = 0.0
+        if !(firstStart >= start - 20 && firstStart <= start + 1), lastEnd.isFinite {
+            offset = end - lastEnd
+        }
+        lock.withLock { lastOffset = offset }
 
         // Po startu/přetočení až od posledního klíčového snímku před cílem. Ukazovat se začne kousek
         // před aktuálním časem: snímky od klíčového se mezitím rozbalí a první obraz nepřijde pozdě.
