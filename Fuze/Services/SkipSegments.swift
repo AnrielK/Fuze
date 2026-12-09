@@ -4,7 +4,7 @@ import Foundation
 /// začínají závěrečné titulky (další díl).
 struct SkipSegment: Equatable, Sendable {
     enum Kind: String, Sendable { case intro, recap, credits, preview }
-    enum Source: String, Sendable { case chapters, theIntroDB, introDB, subtitles, vision, learned }
+    enum Source: String, Sendable { case chapters, scc, theIntroDB, introDB, subtitles, vision, sccSeries, learned }
 
     let kind: Kind
     let start: Double
@@ -21,6 +21,12 @@ struct SkipSegment: Equatable, Sendable {
         case .credits: "Přeskočit titulky"
         }
     }
+
+    /// Jen odhad z ostatních dílů (naučený v zařízení nebo ze serveru), ne čas tohoto dílu.
+    var isEstimate: Bool { source == .learned || source == .sccSeries }
+
+    /// Vlastní zjištění Fuze, které stojí za to poslat na server pro ostatní zařízení.
+    var isShareable: Bool { [.chapters, .subtitles, .vision].contains(source) }
 
     func contains(_ time: Double, duration: Double) -> Bool {
         time >= start && time < (end ?? duration) - 1
@@ -161,6 +167,47 @@ enum SkipSegments {
             return SkipSegment(kind: kind, start: (raw.start_ms ?? 0) / 1000, end: raw.end_ms.map { $0 / 1000 }, source: .introDB)
         }
         return [map(response.recap, .recap), map(response.intro, .intro), map(response.outro, .credits)].compactMap { $0 }
+    }
+
+    // MARK: Stream Cinema (sdílené mezi zařízeními)
+
+    /// Základ adresy Stream Cinema (`…/stremio/<klíč>`) z adresy doplňku, nebo nil.
+    static func sccBase(from addonBase: String) -> String? {
+        guard let match = addonBase.firstMatch(of: /^(https?:\/\/[^\/]+\/stremio\/[^\/]+)/) else { return nil }
+        return String(match.1)
+    }
+
+    private static func sccURL(base: String, id: String) -> URL? {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id
+        return URL(string: "\(base)/skip/\(escaped).json")
+    }
+
+    /// Časy tohoto dílu nahlášené z ostatních zařízení (a odhad titulků z ostatních dílů seriálu).
+    static func fromSCC(base: String, id: String, duration: Double) async -> [SkipSegment] {
+        guard var components = sccURL(base: base, id: id).flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) })
+        else { return [] }
+        components.queryItems = [URLQueryItem(name: "duration", value: String(Int(duration)))]
+        struct Raw: Decodable { let kind: String; let start: Double; let end: Double?; let source: String? }
+        struct Response: Decodable { let segments: [Raw] }
+        guard let url = components.url, let data = try? await get(url),
+              let response = try? JSONDecoder().decode(Response.self, from: data) else { return [] }
+        return response.segments.compactMap { raw in
+            guard let kind = SkipSegment.Kind(rawValue: raw.kind) else { return nil }
+            return SkipSegment(kind: kind, start: raw.start, end: raw.end, source: raw.source == "series" ? .sccSeries : .scc)
+        }
+    }
+
+    /// Pošle zjištěný úsek na server (bez čekání na výsledek; chyba nevadí).
+    static func report(_ segment: SkipSegment, base: String, id: String, duration: Double) {
+        guard let url = sccURL(base: base, id: id) else { return }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = ["kind": segment.kind.rawValue, "start": segment.start,
+                                   "duration": duration, "source": segment.source.rawValue]
+        if let end = segment.end { body["end"] = end }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        Task.detached(priority: .background) { _ = try? await URLSession.shared.data(for: request) }
     }
 
     // MARK: Naučené u seriálu

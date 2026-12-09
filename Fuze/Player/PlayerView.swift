@@ -36,6 +36,8 @@ struct PlayerView: View {
     @State private var segments: [SkipSegment] = []
     /// Úseky už jednou přeskočené samy (po přetočení zpět se znovu nepřeskakují).
     @State private var autoSkipped: Set<Double> = []
+    /// Úseky už poslané na server (každý jednou za přehrání).
+    @State private var reported: Set<String> = []
     /// Poslední výsledek rozpoznání ze snímku (diagnostika).
     @State private var visionStatus = ""
     private let showsSkipDiagnostics = PlaybackPreferences.skipDiagnostics
@@ -255,10 +257,10 @@ struct PlayerView: View {
         // Konec dialogů v titulcích (doplní začátek titulků, když ho nic jiného nemá).
         .task(id: externalSubtitleKey) {
             guard player.duration > 0, PlaybackPreferences.skipSegments,
-                  !segments.contains(where: { $0.kind == .credits && $0.source != .learned }) else { return }
+                  !segments.contains(where: { $0.kind == .credits && !$0.isEstimate }) else { return }
             try? await Task.sleep(for: .seconds(1))
             if let credits = SkipSegments.creditsFromSubtitles(player.externalSubtitleCues(), duration: player.duration) {
-                segments = SkipSegments.merge([segments.filter { $0.source != .learned }, [credits]])
+                segments = SkipSegments.merge([segments.filter { !$0.isEstimate }, [credits]])
             }
         }
         // Vložené titulky ke konci: z mezipaměti se čte, kde končí poslední dialog.
@@ -271,8 +273,18 @@ struct PlayerView: View {
             guard visionCreditsWatch else { return }
             await watchVisionCredits()
         }
+        // Vlastní zjištění (kapitoly, titulky, snímky) se pošlou do Stream Cinema pro ostatní zařízení.
+        .onChange(of: segments) { _, list in
+            guard let base = sccBase, player.duration > 0 else { return }
+            for segment in list where segment.isShareable {
+                let key = "\(segment.kind.rawValue)|\(Int(segment.start))"
+                guard !reported.contains(key) else { continue }
+                reported.insert(key)
+                SkipSegments.report(segment, base: base, id: context.videoID, duration: player.duration)
+            }
+        }
         // Rozpoznaný začátek titulků se zapamatuje pro další díly seriálu.
-        .onChange(of: segments.first { $0.kind == .credits && $0.source != .learned }?.start) { _, start in
+        .onChange(of: segments.first { $0.kind == .credits && !$0.isEstimate }?.start) { _, start in
             guard let start, context.season != nil, player.duration > start else { return }
             SkipSegments.Learned.remember(series: context.item.id, beforeEnd: player.duration - start)
         }
@@ -736,7 +748,7 @@ struct PlayerView: View {
               remaining <= 900, !player.hasEnded else { return false }
         guard let track = player.tracks.first(where: { $0.type == "sub" && $0.selected }),
               track.externalFile == nil, track.isTextSubtitle else { return false }
-        return !segments.contains { $0.kind == .credits && $0.source != .learned }
+        return !segments.contains { $0.kind == .credits && !$0.isEstimate }
     }
 
     private var skipDiagnosticsText: String {
@@ -759,7 +771,7 @@ struct PlayerView: View {
     private var visionCreditsWatch: Bool {
         PlaybackPreferences.skipSegments && context.season != nil && player.duration > 600 && remaining <= 720
             && player.isLoaded && !player.hasEnded && !player.isPaused
-            && !segments.contains { $0.kind == .credits && $0.source != .learned }
+            && !segments.contains { $0.kind == .credits && !$0.isEstimate }
     }
 
     /// Každé 4 s snímek obrazu; tři snímky s titulky po sobě = titulky začaly u prvního z nich.
@@ -783,7 +795,7 @@ struct PlayerView: View {
                 run.append(time)
                 if run.count >= 3 {
                     let credits = SkipSegment(kind: .credits, start: max(run[0] - 2, 0), end: nil, source: .vision)
-                    segments = SkipSegments.merge([segments.filter { $0.source != .learned }, [credits]])
+                    segments = SkipSegments.merge([segments.filter { !$0.isEstimate }, [credits]])
                     return
                 }
             } else {
@@ -815,7 +827,7 @@ struct PlayerView: View {
                 credits = SkipSegment(kind: .credits, start: last.end + 2, end: nil, source: .subtitles)
             }
             if let credits {
-                segments = SkipSegments.merge([segments.filter { $0.source != .learned }, [credits]])
+                segments = SkipSegments.merge([segments.filter { !$0.isEstimate }, [credits]])
                 return
             }
         }
@@ -828,11 +840,20 @@ struct PlayerView: View {
         guard item.type != WebDAVFile.type else { return }
         let imdb = TMDBClient.imdbID(in: item.id) ?? TMDBClient.imdbID(in: context.videoID)
         let tmdb = item.id.hasPrefix("tmdb:") ? Int(item.id.dropFirst(5).split(separator: ":").first ?? "") : nil
+        let base = sccBase, videoID = context.videoID, duration = player.duration
+        async let scc: [SkipSegment] = base == nil ? [] : SkipSegments.fromSCC(base: base!, id: videoID, duration: duration)
         let fromDB = await SkipSegments.fromDatabases(imdb: imdb, tmdb: tmdb, season: context.season, episode: context.episode,
                                                       isMovie: context.season == nil, duration: player.duration)
+        let fromSCC = await scc
         if Task.isCancelled { return }
-        segments = SkipSegments.merge([fromChapters, fromDB, segments.filter { $0.source == .subtitles }, learnedCredits])
+        // Přednost: kapitoly, časy tohoto dílu ze Stream Cinema, databáze, titulky, odhady z ostatních dílů.
+        segments = SkipSegments.merge([fromChapters, fromSCC.filter { !$0.isEstimate }, fromDB,
+                                       segments.filter { $0.source == .subtitles || $0.source == .vision },
+                                       fromSCC.filter(\.isEstimate), learnedCredits])
     }
+
+    /// Stream Cinema (`…/stremio/<klíč>`), ze kterého zdroj pochází – tam se časy sdílejí.
+    private var sccBase: String? { SkipSegments.sccBase(from: playback.addonBase) }
 
     /// Začátek titulků podle předchozích dílů seriálu (nejslabší zdroj, jen když nic jiného není).
     private var learnedCredits: [SkipSegment] {
