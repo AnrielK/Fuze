@@ -36,6 +36,10 @@ struct PlayerView: View {
     @State private var segments: [SkipSegment] = []
     /// Úseky už jednou přeskočené samy (po přetočení zpět se znovu nepřeskakují).
     @State private var autoSkipped: Set<Double> = []
+    /// Obraz v obraze spuštěný odchodem na plochu (při návratu se zruší, pokud ještě nenaběhl).
+    @State private var autoPiPStarted = false
+    /// Stav vestavěného torrentového klienta během načítání.
+    @State private var torrentStatus: String?
     /// Úseky už poslané na server (každý jednou za přehrání).
     @State private var reported: Set<String> = []
     /// Druhy úseků, které už Stream Cinema pro tuto verzi videa má (ty se neposílají);
@@ -108,6 +112,16 @@ struct PlayerView: View {
             controls
                 .opacity(visible ? 1 : 0)
                 .allowsHitTesting(visible)
+
+            if let torrentStatus, !player.isLoaded || player.isBuffering {
+                Label(torrentStatus, systemImage: "arrow.down.circle")
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.black.opacity(0.55), in: .capsule)
+                    .padding(.bottom, 120)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .allowsHitTesting(false)
+            }
 
             if showsSkipDiagnostics {
                 Text(skipDiagnosticsText)
@@ -254,6 +268,20 @@ struct PlayerView: View {
             guard player.isLoaded, !player.hasEnded else { return }
             scrobble(playing ? .start : .pause)
         }
+        // Vestavěný torrent: stav připojení, dokud se video nerozběhne.
+        .task {
+            guard playback.url.scheme == TorBox.scheme, TorrentEngine.source == .builtIn,
+                  let hash = playback.url.host() else { return }
+            while !Task.isCancelled {
+                if let status = TorrentEngine.status(hash: hash) {
+                    let mb = Double(status.bytes ?? 0) / 1_048_576
+                    torrentStatus = status.state == "metadata"
+                        ? "Torrent: hledám peery (\(status.peers ?? 0))…"
+                        : "Torrent: peerů \(status.peers ?? 0), staženo \(String(format: "%.0f", mb)) MB"
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
         // Úvod a titulky: kapitoly + databáze, jakmile je známá délka videa.
         .task(id: player.duration > 0) {
             guard player.duration > 0, PlaybackPreferences.skipSegments else { return }
@@ -315,6 +343,13 @@ struct PlayerView: View {
         }
         .onChange(of: scenePhase) {
             switch scenePhase {
+            case .inactive:
+                // Odchod na plochu: video pokračuje v obrazu v obraze (a torrent se dál stahuje).
+                if PlaybackPreferences.autoPiP, PiPController.isSupported, player.isLoaded, !player.isPaused,
+                   !player.hasEnded, !player.pip.isActive {
+                    autoPiPStarted = true
+                    player.startPiP()
+                }
             case .background:
                 saveProgress()
                 if let translationKey { TranslationCache.save(translationKey, translated) }
@@ -325,6 +360,11 @@ struct PlayerView: View {
                 // Po chvíli zavře soubor, aby hosting nepočítal visící stahování.
                 player.enterBackground()
             case .active:
+                // Jen otevřené ovládací centrum apod.: rozjeté PiP se zruší.
+                if autoPiPStarted {
+                    autoPiPStarted = false
+                    if player.pip.isStarting { player.stopPiP() }
+                }
                 player.enterForeground()
                 if !player.pip.isActive { player.setVideoEnabled(true) }
             default:
@@ -332,6 +372,7 @@ struct PlayerView: View {
             }
         }
         .onDisappear {
+            if playback.url.scheme == TorBox.scheme { TorrentEngine.stopAll() }
             if let translationKey { TranslationCache.save(translationKey, translated) }
             saveProgress()
             if player.isLoaded && !player.hasEnded {

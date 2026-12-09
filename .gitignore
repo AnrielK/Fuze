@@ -4,3 +4,4 @@ build/
 Config/Local.xcconfig
 DerivedData/
 xcuserdata/
+TorrentEngine/build/

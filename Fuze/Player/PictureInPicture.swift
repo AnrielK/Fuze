@@ -267,6 +267,8 @@ final class PiPController: NSObject {
         let controller = AVPictureInPictureController(contentSource: source)
         controller.delegate = self
         controller.requiresLinearPlayback = false
+        // Při odchodu na plochu může systém okno otevřít sám (přehrávač ho připraví ve fázi „inactive“).
+        controller.canStartPictureInPictureAutomaticallyFromInline = true
         self.controller = controller
     }
 

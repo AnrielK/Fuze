@@ -28,7 +28,10 @@ enum StreamResolver {
     /// Adresa k přehrání. Jiné adresy než scc-api `/play/` vrací beze změny;
     /// když server o klientské přehrání neví (starší verze), zůstane přesměrování.
     static func resolve(_ url: URL) async throws -> URL {
-        if url.scheme == TorBox.scheme { return try await TorBox.resolve(url) }
+        if url.scheme == TorBox.scheme {
+            // Torrent: přes TorBox, nebo vestavěným klientem v telefonu.
+            return TorrentEngine.source == .torbox ? try await TorBox.resolve(url) : try TorrentEngine.localURL(for: url)
+        }
         guard url.path.contains("/stremio/"), url.path.contains("/play/"),
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "client", value: "1")]

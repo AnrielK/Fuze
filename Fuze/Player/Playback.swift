@@ -28,7 +28,7 @@ struct Playback: Identifiable {
         if let url = stream.url.flatMap(URL.init(string:)),
            ["http", "https", "rtmp", "rtsp"].contains(url.scheme?.lowercased()) {
             self.url = url
-        } else if stream.url == nil, TorBox.isConfigured,
+        } else if stream.url == nil, TorrentEngine.canPlay,
                   let torrent = TorBox.url(for: stream, season: context.season, episode: context.episode) {
             // Torrent: odkaz vydá TorBox až při přehrání (StreamResolver).
             self.url = torrent

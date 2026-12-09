@@ -10,6 +10,7 @@
 		8E2F767C370205CD4BF09CA4 /* StreamResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCFFF807F72B40793BA6FEC5 /* StreamResolver.swift */; };
 		8FA1BC4AA1CD976C6D2251E8 /* AddonConfigView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A132224D55E8DE9E7C0B1A02 /* AddonConfigView.swift */; };
 		87D89DBF60694C519419CE00 /* TorBoxSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB9E9AC3D26A40EEBE935D41 /* TorBoxSettingsView.swift */; };
+		99BE58BABD274881A886E572 /* TorrentSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9849979E9E73430994BFF637 /* TorrentSettingsView.swift */; };
 		2F4A54B4551DE9498EFCBF81 /* OpenSubtitlesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05EAA1105D6029E933696796 /* OpenSubtitlesSettingsView.swift */; };
 		38FDB8AE78BBF622A5DB0338 /* OpenSubtitles.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFB6BD58CBBAE8426AFB9F16 /* OpenSubtitles.swift */; };
 		0088AB1093C96F4A1396B9A5 /* TMDB.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A824AEA269CD25A237B07B2 /* TMDB.swift */; };
@@ -36,6 +37,7 @@
 		AD55238F1BBA56014E29D619 /* WebDAVViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C6534AE1D59F452F9778BD1 /* WebDAVViews.swift */; };
 		C033DDD857F8434A958BB570 /* SkipSegments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2457AD7A8189400684633AF7 /* SkipSegments.swift */; };
 		1BF804303AE04B4BB9A6E3AE /* TorBox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AAC5C946CCF4D8C88B43B4C /* TorBox.swift */; };
+		10A1ED56829F4B77B2C410A0 /* TorrentEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11680837E61941E58C0B3912 /* TorrentEngine.swift */; };
 		AE2A33198C8919279E9E61FC /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCFB7B4DB04E613DE9015174 /* Keychain.swift */; };
 		B0D7A448D31FF6145F4DBECC /* MPVPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79ED77B181A93899D55ACF4A /* MPVPlayer.swift */; };
 		CA6D787D8E594D83B98903CF /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D39BB1148448648402BFA0E /* SettingsView.swift */; };
@@ -71,6 +73,7 @@
 		FCFFF807F72B40793BA6FEC5 /* StreamResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamResolver.swift; sourceTree = "<group>"; };
 		A132224D55E8DE9E7C0B1A02 /* AddonConfigView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddonConfigView.swift; sourceTree = "<group>"; };
 		05EAA1105D6029E933696796 /* OpenSubtitlesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenSubtitlesSettingsView.swift; sourceTree = "<group>"; };
+		9849979E9E73430994BFF637 /* TorrentSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorrentSettingsView.swift; sourceTree = "<group>"; };
 		AB9E9AC3D26A40EEBE935D41 /* TorBoxSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorBoxSettingsView.swift; sourceTree = "<group>"; };
 		EFB6BD58CBBAE8426AFB9F16 /* OpenSubtitles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenSubtitles.swift; sourceTree = "<group>"; };
 		14761D47C827BC434CC57A5C /* AddonStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddonStore.swift; sourceTree = "<group>"; };
@@ -113,6 +116,7 @@
 		D2C8D36079E3402C86323E79 /* FrameGrabber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameGrabber.swift; sourceTree = "<group>"; };
 		B46A6EE51B4B4B57B7D0D7AD /* CreditsDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreditsDetector.swift; sourceTree = "<group>"; };
 		FCFB7B4DB04E613DE9015174 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
+		11680837E61941E58C0B3912 /* TorrentEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorrentEngine.swift; sourceTree = "<group>"; };
 		4AAC5C946CCF4D8C88B43B4C /* TorBox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorBox.swift; sourceTree = "<group>"; };
 		2457AD7A8189400684633AF7 /* SkipSegments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkipSegments.swift; sourceTree = "<group>"; };
 		3E5C21E3113B3AFF1D3F2D00 /* SubtitleText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleText.swift; sourceTree = "<group>"; };
@@ -216,6 +220,7 @@
 				53E98BC20F4EEA7E5AEDFD29 /* SearchView.swift */,
 				9D39BB1148448648402BFA0E /* SettingsView.swift */,
 				05EAA1105D6029E933696796 /* OpenSubtitlesSettingsView.swift */,
+				9849979E9E73430994BFF637 /* TorrentSettingsView.swift */,
 				AB9E9AC3D26A40EEBE935D41 /* TorBoxSettingsView.swift */,
 				16321FA3A0FE72B6C23B8E0F /* Showcase.swift */,
 				AE2D4A5F53DE48ECE26CC476 /* StreamsView.swift */,
@@ -249,6 +254,7 @@
 				C4A59DFF7102FF60FC34475E /* AddonClient.swift */,
 				14761D47C827BC434CC57A5C /* AddonStore.swift */,
 				FCFB7B4DB04E613DE9015174 /* Keychain.swift */,
+				11680837E61941E58C0B3912 /* TorrentEngine.swift */,
 				4AAC5C946CCF4D8C88B43B4C /* TorBox.swift */,
 				2457AD7A8189400684633AF7 /* SkipSegments.swift */,
 				FCFFF807F72B40793BA6FEC5 /* StreamResolver.swift */,
@@ -342,6 +348,7 @@
 				DD04BE96ED2E9A32C48B50DF /* FuzeApp.swift in Sources */,
 				6EE162C679D78B74F8E454AC /* HomeView.swift in Sources */,
 				AE2A33198C8919279E9E61FC /* Keychain.swift in Sources */,
+				10A1ED56829F4B77B2C410A0 /* TorrentEngine.swift in Sources */,
 				1BF804303AE04B4BB9A6E3AE /* TorBox.swift in Sources */,
 				C033DDD857F8434A958BB570 /* SkipSegments.swift in Sources */,
 				8E2F767C370205CD4BF09CA4 /* StreamResolver.swift in Sources */,
@@ -363,6 +370,7 @@
 				DC2961B109BA87B974D1BCC6 /* SearchView.swift in Sources */,
 				CA6D787D8E594D83B98903CF /* SettingsView.swift in Sources */,
 				2F4A54B4551DE9498EFCBF81 /* OpenSubtitlesSettingsView.swift in Sources */,
+				99BE58BABD274881A886E572 /* TorrentSettingsView.swift in Sources */,
 				87D89DBF60694C519419CE00 /* TorBoxSettingsView.swift in Sources */,
 				47D3CB64B58EE93B82574BBE /* Showcase.swift in Sources */,
 				894BDF77E55745F6839C10DE /* StreamsView.swift in Sources */,

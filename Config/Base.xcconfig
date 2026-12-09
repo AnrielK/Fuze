@@ -5,4 +5,8 @@ PRODUCT_BUNDLE_IDENTIFIER = com.anrielk.fuze
 TRAKT_CLIENT_ID =
 TRAKT_CLIENT_SECRET =
 
+// Vestavěný torrentový engine (TorrentEngine/build-ios.sh) – jen pro zařízení.
+OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) -L$(PROJECT_DIR)/TorrentEngine/build -ltorrentengine -lresolv -framework Security
+SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos*] = $(inherited) TORRENT_ENGINE
+
 #include? "Local.xcconfig"

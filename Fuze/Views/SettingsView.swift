@@ -146,8 +146,9 @@ struct AccountsView: View {
                 NavigationLink { OpenSubtitlesSettingsView() } label: {
                     LabeledContent("OpenSubtitles", value: OpenSubtitlesSettings.isConfigured ? "Připojeno" : "Nepřipojeno")
                 }
-                NavigationLink { TorBoxSettingsView() } label: {
-                    LabeledContent("TorBox (torrenty)", value: TorBox.isConfigured ? "Připojeno" : "Nepřipojeno")
+                NavigationLink { TorrentSettingsView() } label: {
+                    LabeledContent("Torrenty", value: TorrentEngine.source == .torbox ? "TorBox"
+                                   : TorrentEngine.source == .builtIn ? "V telefonu" : "Vypnuto")
                 }
                 ForEach(LLMTranslator.Provider.allCases, id: \.self) { provider in
                     NavigationLink { LLMSettingsView(provider: provider) } label: {

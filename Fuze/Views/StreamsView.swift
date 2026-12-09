@@ -30,7 +30,8 @@ struct StreamsView: View {
     @State private var selectedGroup: String?
     /// Torrenty, které TorBox má v mezipaměti (hrají hned).
     @State private var cachedTorrents: Set<String> = []
-    private let torbox = TorBox.isConfigured
+    private let torbox = TorrentEngine.source == .torbox
+    private let torrents = TorrentEngine.canPlay
 
     var body: some View {
         ScrollView {
@@ -46,7 +47,8 @@ struct StreamsView: View {
                     }
                     ForEach(sources.filter { $0.group == group }) { source in
                         Button { open(source) } label: { StreamCard(stream: source.stream,
-                                                                             cached: source.stream.infoHash.map { cachedTorrents.contains($0.lowercased()) }) }
+                                                                             cached: torbox ? source.stream.infoHash.map { cachedTorrents.contains($0.lowercased()) } : nil,
+                                                                             torrent: source.stream.infoHash != nil) }
                             .buttonStyle(.plain)
                             .contextMenu { externalPlayers(source.stream) }
                     }
@@ -181,8 +183,8 @@ struct StreamsView: View {
             for await (order, addon, result) in group {
                 switch result {
                 case .success(let streams):
-                    // Torrenty (jen infoHash) jen s TorBoxem (Nastavení → TorBox).
-                    sources += streams.filter { $0.url != nil || $0.externalUrl != nil || ($0.infoHash != nil && torbox) }
+                    // Torrenty (jen infoHash): TorBox nebo vestavěný klient (Nastavení → Torrenty).
+                    sources += streams.filter { $0.url != nil || $0.externalUrl != nil || ($0.infoHash != nil && torrents) }
                         .map { Source(addonName: addon.manifest.name, addonBase: addon.base,
                                       group: $0.serviceName ?? addon.manifest.name, order: order, stream: $0) }
                     // Stabilní řazení zachová pořadí addonů i pořadí uvnitř addonu.
@@ -207,6 +209,8 @@ private struct StreamCard: View {
     let stream: StreamItem
     /// Jen u torrentů: má ho TorBox v mezipaměti?
     var cached: Bool? = nil
+    /// Torrent (přehraje vestavěný klient nebo TorBox).
+    var torrent = false
 
     private var text: String { [stream.name, stream.title, stream.description].compactMap { $0 }.joined(separator: " ") }
 
@@ -251,6 +255,12 @@ private struct StreamCard: View {
                 Text(title).font(.headline).lineLimit(2)
                 ForEach(Array(details.prefix(4).enumerated()), id: \.offset) { _, line in
                     Text(line).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if torrent, cached == nil {
+                    Label("Torrent · stahuje se v telefonu", systemImage: "arrow.down.circle")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
                 }
                 if let cached {
                     Label(cached ? "TorBox · hraje hned" : "TorBox · nejdřív se stáhne",
