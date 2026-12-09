@@ -134,6 +134,7 @@ final class MPVPlayer {
         case .loaded:
             isLoaded = true
             restoreTracksIfNeeded()
+            pip.playbackChanged(paused: isPaused)
             // Nastavení → Přehrávač → Obraz v obraze z paměti.
             if PlaybackPreferences.pipFromMemory, core?.supportsSoftwareOutput == true { pip.enterInlineMode() }
         case .ended: hasEnded = true

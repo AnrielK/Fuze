@@ -911,9 +911,13 @@ struct PlayerView: View {
                 // Kreslení do paměti smí na pozadí běžet dál; Metal ne.
                 if !player.pip.inlineMode && !player.pip.preSwitched { player.setVideoEnabled(false) }
                 backgroundFallback?.cancel()
+                let state = player.pip.debugState
                 backgroundFallback = Task {
                     try? await Task.sleep(for: .seconds(3))
                     guard !Task.isCancelled, !player.pip.isActive, scenePhase == .background else { return }
+                    if PlaybackPreferences.skipDiagnostics {
+                        player.pip.message = "Okno PiP se samo neotevřelo (\(state))."
+                    }
                     player.pause()
                     player.setVideoEnabled(false)
                     player.enterBackground()

@@ -334,6 +334,14 @@ final class PiPController: NSObject {
         renderer.enqueueStill(buffer)
     }
 
+    /// Stav pro diagnostiku (proč se okno samo neotevřelo).
+    var debugState: String {
+        guard let controller else { return "bez ovladače PiP" }
+        return "možné \(controller.isPictureInPicturePossible ? "ano" : "ne"), samo \(controller.canStartPictureInPictureAutomaticallyFromInline ? "ano" : "ne"), "
+            + "snímků \(renderer.frameCount), vrstva \(layer.sampleBufferRenderer.status == .failed ? "chyba" : "ok"), "
+            + "pauza \(player?.isPaused == true ? "ano" : "ne")"
+    }
+
     /// Kreslení do paměti zapnuté předem, už při začátku odchodu na plochu.
     @ObservationIgnored private(set) var preSwitched = false
 
@@ -451,9 +459,11 @@ final class PiPController: NSObject {
     }
 
     /// Hlavní přehrávač změnil pauzu, pozici nebo délku.
+    /// Stav se hlásí i mimo PiP: systém okno při odchodu na plochu otevře sám jen u videa,
+    /// o kterém ví, že hraje (jinak si pamatuje stav z doby před spuštěním = pauza).
     func playbackChanged(paused: Bool? = nil) {
-        guard isActive else { return }
         if let paused, let timebase { CMTimebaseSetRate(timebase, rate: paused ? 0 : 1) }
+        guard isActive || paused != nil else { return }
         controller?.invalidatePlaybackState()
     }
 
