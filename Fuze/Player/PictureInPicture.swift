@@ -251,7 +251,8 @@ final class PiPController: NSObject {
             try? await Task.sleep(for: .milliseconds(150))
             guard !isActive else { return }
             layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
-            layer.isHidden = true
+            // Vrstva zůstává v okně se snímkem, aby PiP šlo zase otevřít samo.
+            if let preparedFrame { renderer.enqueueStill(preparedFrame) } else { primePlaceholder() }
             hideCover?()
         }
     }
@@ -283,7 +284,7 @@ final class PiPController: NSObject {
         renderer = SampleBufferRenderer(layer: layer)
         super.init()
         layer.videoGravity = .resizeAspect
-        layer.isHidden = true
+        layer.isHidden = false
         var created: CMTimebase?
         CMTimebaseCreateWithSourceClock(allocator: nil, sourceClock: CMClockGetHostTimeClock(), timebaseOut: &created)
         if let created {
@@ -304,10 +305,48 @@ final class PiPController: NSObject {
         // Při odchodu na plochu může systém okno otevřít sám (přehrávač ho připraví ve fázi „inactive“).
         controller.canStartPictureInPictureAutomaticallyFromInline = PlaybackPreferences.autoPiP
         self.controller = controller
+        if let preparedFrame { renderer.enqueueStill(preparedFrame) } else { primePlaceholder() }
     }
 
-    /// Snímek z mezipaměti připravený pro okamžité otevření okna (obnovuje ho přehrávač).
-    @ObservationIgnored var preparedFrame: CVPixelBuffer?
+    /// Snímek z mezipaměti (obnovuje ho přehrávač). Hned se vloží do vrstvy, takže okno PiP,
+    /// které při odchodu na plochu otevře systém, začne aktuálním obrazem místo černé.
+    @ObservationIgnored var preparedFrame: CVPixelBuffer? {
+        didSet {
+            if let preparedFrame, !isActive, !inlineMode { renderer.enqueueStill(preparedFrame) }
+        }
+    }
+
+    /// Černý snímek, dokud není z mezipaměti žádný (vrstva bez snímku PiP neotevře).
+    private func primePlaceholder() {
+        var created: CVPixelBuffer?
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()] as CFDictionary
+        CVPixelBufferCreate(nil, 640, 360, kCVPixelFormatType_32BGRA, attributes, &created)
+        guard let buffer = created else { return }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        if let base = CVPixelBufferGetBaseAddress(buffer) {
+            let stride = CVPixelBufferGetBytesPerRow(buffer)
+            for row in 0..<360 {
+                let line = base.advanced(by: row * stride).assumingMemoryBound(to: UInt32.self)
+                for column in 0..<640 { line[column] = 0xFF00_0000 }   // BGRA: černá, neprůhledná
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        renderer.enqueueStill(buffer)
+    }
+
+    /// Okno otevřel systém sám: teprve teď se přepne kreslení do paměti (na pozadí smí).
+    private func beginSystemStart() {
+        isActive = true
+        isStarting = false
+        restoring = false
+        starting?.cancel()
+        starting = nil
+        renderer.setEnabled(true)
+        setInlineHidden?(true)
+        guard let player else { return }
+        player.setVideoEnabled(true)
+        if !inlineMode { player.setOutput(software: true) }
+    }
 
     /// Spuštěno odchodem na plochu: neúspěch se nehlásí (video jen hraje dál zvukem).
     @ObservationIgnored private var silent = false
@@ -436,11 +475,8 @@ extension PiPController: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         MainActor.assumeIsolated {
             setInlineHidden?(true)
-            // Okno otevřel systém sám (režim z paměti): přehrávač nesmí na pozadí zastavit.
-            if !isActive {
-                isActive = true
-                restoring = false
-            }
+            // Okno otevřel systém sám při odchodu na plochu.
+            if !isActive { beginSystemStart() }
         }
     }
 

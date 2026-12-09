@@ -37,8 +37,8 @@ struct PlayerView: View {
     @State private var segments: [SkipSegment] = []
     /// Úseky už jednou přeskočené samy (po přetočení zpět se znovu nepřeskakují).
     @State private var autoSkipped: Set<Double> = []
-    /// Obraz v obraze spuštěný odchodem na plochu (při návratu se zruší, pokud ještě nenaběhl).
-    @State private var autoPiPStarted = false
+    /// Zastavení přehrávání na pozadí, když okno PiP nenaskočí.
+    @State private var backgroundFallback: Task<Void, Never>?
     /// Stav vestavěného torrentového klienta během načítání.
     @State private var torrentStatus: String?
     /// Úseky už poslané na server (každý jednou za přehrání).
@@ -894,31 +894,33 @@ struct PlayerView: View {
     /// Přechody aplikace (plocha, návrat, ovládací centrum).
     private func handleScenePhase() {
         switch scenePhase {
-        case .inactive:
-            // Odchod na plochu: video pokračuje v obrazu v obraze (a torrent se dál stahuje).
-            // (Při kreslení z paměti okno otevře systém sám.)
-            if PlaybackPreferences.autoPiP, PiPController.isSupported, player.isLoaded, !player.isPaused,
-               !player.hasEnded, !player.pip.isActive, !player.pip.inlineMode {
-                autoPiPStarted = true
-                player.startPiP(automatic: true)
-            }
         case .background:
             saveProgress()
             if let translationKey { TranslationCache.save(translationKey, translated) }
             // Během obrazu v obraze hraje druhý přehrávač, hlavní už stojí.
             guard !player.pip.isActive else { break }
-            // Z paměti: systém právě otevírá okno PiP, přehrávání nezastavovat.
-            if player.pip.inlineMode && PlaybackPreferences.autoPiP && !player.isPaused { break }
+            // Okno PiP při odchodu na plochu otevírá systém sám (jako v iOS-SCC): zatím jen
+            // vypnout obraz (Metal na pozadí kreslit nesmí) a hrát dál. Když okno do pár
+            // sekund nenaskočí, přehrávání se zastaví jako dřív.
+            if PlaybackPreferences.autoPiP, PiPController.isSupported, player.isLoaded, !player.isPaused, !player.hasEnded {
+                if !player.pip.inlineMode { player.setVideoEnabled(false) }
+                backgroundFallback?.cancel()
+                backgroundFallback = Task {
+                    try? await Task.sleep(for: .seconds(3))
+                    guard !Task.isCancelled, !player.pip.isActive, scenePhase == .background else { return }
+                    player.pause()
+                    player.setVideoEnabled(false)
+                    player.enterBackground()
+                }
+                break
+            }
             player.pause()
             player.setVideoEnabled(false)
             // Po chvíli zavře soubor, aby hosting nepočítal visící stahování.
             player.enterBackground()
         case .active:
-            // Jen otevřené ovládací centrum apod.: rozjeté PiP se zruší.
-            if autoPiPStarted {
-                autoPiPStarted = false
-                if player.pip.isStarting { player.stopPiP() }
-            }
+            backgroundFallback?.cancel()
+            backgroundFallback = nil
             player.enterForeground()
             if !player.pip.isActive { player.setVideoEnabled(true) }
         default:

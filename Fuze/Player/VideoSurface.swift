@@ -94,7 +94,8 @@ final class MetalView: UIView {
     }
 }
 
-/// Pod Metal vrstvou je schovaná vrstva pro obraz v obraze, systém ji potřebuje mít v okně.
+/// Pod Metal vrstvou je vrstva pro obraz v obraze: pořád v okně a se snímkem, aby okno PiP
+/// mohl při odchodu na plochu otevřít sám systém (jako v iOS-SCC). Metal ji zakrývá.
 final class PlayerContainerView: UIView {
     let metal = MetalView()
     let cover = UIImageView()
@@ -107,9 +108,9 @@ final class PlayerContainerView: UIView {
         super.init(frame: .zero)
         backgroundColor = .black
         metal.backgroundColor = .black
-        addSubview(metal)
-        // Nad obrazem mpv: bez snímků je průhledná, při spouštění PiP v ní běží náhled.
+        // Pod obrazem mpv; vidět je, jen když je Metal schovaný (PiP, obraz z paměti).
         layer.addSublayer(pipLayer)
+        addSubview(metal)
         cover.backgroundColor = .black
         cover.contentMode = .scaleAspectFit
         cover.isHidden = true
