@@ -50,6 +50,9 @@ final class MPVPlayer {
         }
 
         func cacheEnd() -> Double? { core?.cacheEnd() }
+
+        /// Čas, od kterého `dump-cache` z daného místa skutečně začne (začátek skupiny snímků).
+        func dumpStart(at time: Double) -> Double? { core?.cacheDumpStart(at: time) }
     }
     @ObservationIgnored private var isStopped = false
     @ObservationIgnored private var pending: (url: URL, headers: [String: String], start: Double)?

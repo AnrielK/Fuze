@@ -13,6 +13,7 @@ import Libavutil
 final class PiPCacheDecoder: @unchecked Sendable {
     private let dump: AudioSnippetReader.Dump
     private let cacheEnd: () -> Double?
+    private let probe: (Double) -> Double?
     private let layer: AVSampleBufferDisplayLayer
     private let timebase: CMTimebase?
     private let queue = DispatchQueue(label: "fuze.pip-cache-feed", qos: .userInitiated)
@@ -59,11 +60,18 @@ final class PiPCacheDecoder: @unchecked Sendable {
     private static let refillBelow = 3.0
     /// Nejvyšší čas snímku poslaného do vrstvy.
     private var fedUntil = -Double.infinity
+    /// Skutečné časy posledních poslaných klíčových snímků. mpv vypisuje jen od klíčového snímku
+    /// uvnitř poslední *celé* skupiny snímků (`seek_end`), proto se další výpis začíná u nich.
+    private var keys: [Double] = []
+    /// Poslední výpis měl data.
+    private var chunkOK = false
 
     init(dump: @escaping AudioSnippetReader.Dump, cacheEnd: @escaping () -> Double?,
+         probe: @escaping (Double) -> Double?,
          layer: AVSampleBufferDisplayLayer, timebase: CMTimebase?) {
         self.dump = dump
         self.cacheEnd = cacheEnd
+        self.probe = probe
         self.layer = layer
         self.timebase = timebase
     }
@@ -144,7 +152,9 @@ final class PiPCacheDecoder: @unchecked Sendable {
         sent.removeAll()
         known.removeAll()
         fedUntil = -.infinity
-        readUntil = max(time - 7, 0)
+        keys.removeAll()
+        // mpv začne výpis sám u klíčového snímku před tímto časem.
+        readUntil = max(time, 0)
         showFrom = time - 0.05
         expectedTime = time
     }
@@ -172,12 +182,17 @@ final class PiPCacheDecoder: @unchecked Sendable {
             if needKeyframe || fedUntil - now < Self.refillBelow {
                 // První kus krátký (rychlý první snímek), další do zásoby.
                 let end = min(now + (needKeyframe ? 1.5 : Self.lead), available - 0.1)
-                if end > readUntil + 0.3 {
-                    feedChunk(from: readUntil, to: end)
-                    // Další kus se překrývá s posledními poslanými pakety, aby šel přesně navázat.
-                    readUntil = fedUntil.isFinite ? min(end, fedUntil - 0.5) : end
-                } else if needKeyframe {
-                    note("mezipaměť končí v \(String(format: "%.1f", available))")
+                if end > max(fedUntil, readUntil) + 0.3 || needKeyframe {
+                    // Začátky k vyzkoušení: od posledních klíčových snímků (překryv = přesné navázání),
+                    // na začátku od aktuálního času a o kus dřív (dlouhé skupiny snímků).
+                    let starts: [Double] = keys.isEmpty
+                        ? [readUntil, readUntil - 5, readUntil - 12]
+                        : keys.suffix(3).reversed().map { $0 + 0.001 }
+                    for start in starts where start >= 0 {
+                        chunkOK = false
+                        feedChunk(from: start, to: max(end, start + 0.5))
+                        if chunkOK { break }
+                    }
                 }
             }
         } else {
@@ -250,6 +265,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
             }
         }
         guard !packets.isEmpty else { return note("prázdný výpis") }
+        chunkOK = true
         // Výpis začíná klíčovým snímkem před `start` a končí, kde mají data konec (ne přesně v `end`).
         // Časy ve výpisu jsou obvykle původní: pak se nic neposouvá. Jen když zjevně začínají jinde
         // (od nuly), dopočítá se posun z konce úseku. Dřív se posun počítal pokaždé z konce a kus
@@ -268,9 +284,25 @@ final class PiPCacheDecoder: @unchecked Sendable {
         }
         if !anchored {
             if !known.isEmpty { note("úsek nenavazuje") }
-            // Původní časy → bez posunu; časy od nuly → odhad z konce úseku (jen u prvního kusu).
-            if !(firstStart >= start - 20 && firstStart <= start + 1), lastEnd.isFinite {
-                offset = end - lastEnd
+            if let keyStart = probe(start) {
+                // Přesně: mpv řekne čas začátku skupiny snímků, od které výpis začíná
+                // (nejmenší čas zobrazení v ní); ve výpisu je to nejmenší čas té skupiny.
+                var groupMin = Double.infinity
+                var seenKey = false
+                for packet in packets {
+                    let isKey = packet.pointee.flags & AV_PKT_FLAG_KEY != 0
+                    if isKey && seenKey { break }
+                    if isKey { seenKey = true }
+                    guard seenKey else { continue }
+                    let raw = packet.pointee.pts != Int64.min ? packet.pointee.pts : packet.pointee.dts
+                    if raw != Int64.min { groupMin = min(groupMin, Self.seconds(raw, base)) }
+                }
+                if groupMin.isFinite { offset = keyStart - groupMin }
+            } else if firstStart >= start - 30 && firstStart <= start + 1 {
+                offset = 0   // původní časy
+            } else if lastEnd.isFinite {
+                offset = end - lastEnd   // nouzový odhad
+                note("posun odhadem")
             }
         }
         lock.withLock { lastOffset = offset }
@@ -307,6 +339,10 @@ final class PiPCacheDecoder: @unchecked Sendable {
                 needKeyframe = false
             }
             sent.insert(millis)
+            if key {
+                keys.append(pts)
+                if keys.count > 4 { keys.removeFirst() }
+            }
             newFrames += 1
             known[Self.fingerprint(packet)] = pts
             fedUntil = max(fedUntil, pts)

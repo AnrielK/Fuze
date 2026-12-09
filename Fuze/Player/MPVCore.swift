@@ -171,6 +171,32 @@ final class MPVCore {
         }
     }
 
+    /// Kde začne výpis mezipaměti od daného času: mpv to umí říct jen přes `ab-loop-align-cache`
+    /// (zarovná bod A smyčky na začátek skupiny snímků). Bod A se hned zase smaže; smyčka bez
+    /// bodu B nic nedělá a trvá to milisekundy. Volá se z pozadí.
+    func cacheDumpStart(at time: Double) -> Double? {
+        lifetime.lock.withLock {
+            guard let mpv = lifetime.mpv else { return nil }
+            func run(_ args: [String]) {
+                var pointers: [UnsafePointer<CChar>?] = args.map { UnsafePointer(strdup($0)) }
+                pointers.append(nil)
+                defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
+                mpv_command(mpv, &pointers)
+            }
+            run(["set", "ab-loop-a", String(format: "%.3f", time)])
+            run(["set", "ab-loop-b", "no"])
+            run(["ab-loop-align-cache"])
+            var result: Double?
+            if let value = mpv_get_property_string(mpv, "ab-loop-a") {
+                result = Double(String(cString: value))
+                mpv_free(value)
+            }
+            run(["set", "ab-loop-a", "no"])
+            run(["set", "ab-loop-b", "no"])
+            return result
+        }
+    }
+
     /// Kam až (čas videa) sahá načtená vyrovnávací paměť. Volá se z pozadí.
     func cacheEnd() -> Double? {
         lifetime.lock.withLock {
