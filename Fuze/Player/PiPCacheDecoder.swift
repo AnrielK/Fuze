@@ -45,6 +45,13 @@ final class PiPCacheDecoder: @unchecked Sendable {
     private var problem: String?
     private var lastPTS = 0.0
     private var lastOffset = 0.0
+    private var chunks = 0
+    private var dumpMillis = 0.0
+    private var parseMillis = 0.0
+    private var lastNew = 0
+    private var lastRange = ""
+    private var stock = 0.0
+    private var ahead = 0.0
 
     /// Kolik videa (s) se drží ve vrstvě dopředu a pod kolik se doplňuje. Výpis z mezipaměti
     /// začíná vždy klíčovým snímkem, proto se dělá zřídka a po větších kusech.
@@ -79,6 +86,8 @@ final class PiPCacheDecoder: @unchecked Sendable {
             if let failed { text += ", vrstva: \(failed)" }
             if flush { text += ", čeká na flush" }
             if lastOffset != 0 { text += ", posun \(String(format: "%.2f", lastOffset))" }
+            text += "\nkusů \(chunks), výpis \(Int(dumpMillis)) ms, čtení \(Int(parseMillis)) ms, nových \(lastNew), "
+                + "zásoba \(String(format: "%.1f", stock)) s, paměť +\(String(format: "%.1f", ahead)) s, úsek \(lastRange)"
             if let problem { text += ", \(problem)" }
             return text
         }
@@ -143,6 +152,11 @@ final class PiPCacheDecoder: @unchecked Sendable {
     private func tick(_ token: Int) {
         guard running, token == generation else { return }
         let (now, paused, speed) = lock.withLock { (clockTime, clockPaused, clockSpeed) }
+        let available0 = cacheEnd()
+        lock.withLock {
+            stock = fedUntil.isFinite ? fedUntil - now : 0
+            ahead = (available0 ?? now) - now
+        }
         // Skok v čase (přetočení v okně nebo v aplikaci).
         if abs(now - expectedTime) > 3 {
             reset(at: now)
@@ -180,14 +194,28 @@ final class PiPCacheDecoder: @unchecked Sendable {
     private func feedChunk(from start: Double, to end: Double) {
         let file = FileManager.default.temporaryDirectory.appending(path: "fuze-pip-\(UUID().uuidString).mkv")
         defer { try? FileManager.default.removeItem(at: file) }
+        let began = Date.now
         if let error = dump(start, end, file.path) { return note("výpis: \(error)") }
+        let dumped = Date.now
+        defer {
+            let finished = Date.now
+            lock.withLock {
+                chunks += 1
+                dumpMillis = dumped.timeIntervalSince(began) * 1000
+                parseMillis = finished.timeIntervalSince(dumped) * 1000
+                lastRange = String(format: "%.1f–%.1f", start, end)
+            }
+        }
+        var newFrames = 0
+        defer { lock.withLock { lastNew = newFrames } }
 
         var context: UnsafeMutablePointer<AVFormatContext>?
         guard avformat_open_input(&context, file.path, nil, nil) >= 0, let format = context else {
             return note("výpis nejde otevřít")
         }
         defer { avformat_close_input(&context) }
-        guard avformat_find_stream_info(format, nil) >= 0 else { return note("výpis bez údajů") }
+        // `avformat_find_stream_info` vynechán: zkušebně dekóduje snímky (4K HEVC v procesoru);
+        // MKV má parametry kodeku přímo v hlavičce.
         let index = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nil, 0)
         guard index >= 0, let stream = format.pointee.streams[Int(index)], let parameters = stream.pointee.codecpar else {
             return note("ve výpisu není video")
@@ -279,6 +307,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
                 needKeyframe = false
             }
             sent.insert(millis)
+            newFrames += 1
             known[Self.fingerprint(packet)] = pts
             fedUntil = max(fedUntil, pts)
             let duration = packet.pointee.duration > 0 ? Self.seconds(packet.pointee.duration, base) : 0
