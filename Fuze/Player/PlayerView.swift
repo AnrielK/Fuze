@@ -270,17 +270,7 @@ struct PlayerView: View {
         }
         // Vestavěný torrent: stav připojení, dokud se video nerozběhne.
         .task {
-            guard playback.url.scheme == TorBox.scheme, TorrentEngine.source == .builtIn,
-                  let hash = playback.url.host() else { return }
-            while !Task.isCancelled {
-                if let status = TorrentEngine.status(hash: hash) {
-                    let mb = Double(status.bytes ?? 0) / 1_048_576
-                    torrentStatus = status.state == "metadata"
-                        ? "Torrent: hledám peery (\(status.peers ?? 0))…"
-                        : "Torrent: peerů \(status.peers ?? 0), staženo \(String(format: "%.0f", mb)) MB"
-                }
-                try? await Task.sleep(for: .seconds(1))
-            }
+            await watchTorrentStatus()
         }
         // Úvod a titulky: kapitoly + databáze, jakmile je známá délka videa.
         .task(id: player.duration > 0) {
@@ -341,38 +331,9 @@ struct PlayerView: View {
             guard finished else { return }
             if let next, PlaybackPreferences.autoplayNext { onNext(next) } else { dismiss() }
         }
-        .onChange(of: scenePhase) {
-            switch scenePhase {
-            case .inactive:
-                // Odchod na plochu: video pokračuje v obrazu v obraze (a torrent se dál stahuje).
-                if PlaybackPreferences.autoPiP, PiPController.isSupported, player.isLoaded, !player.isPaused,
-                   !player.hasEnded, !player.pip.isActive {
-                    autoPiPStarted = true
-                    player.startPiP()
-                }
-            case .background:
-                saveProgress()
-                if let translationKey { TranslationCache.save(translationKey, translated) }
-                // Během obrazu v obraze hraje druhý přehrávač, hlavní už stojí.
-                guard !player.pip.isActive else { break }
-                player.pause()
-                player.setVideoEnabled(false)
-                // Po chvíli zavře soubor, aby hosting nepočítal visící stahování.
-                player.enterBackground()
-            case .active:
-                // Jen otevřené ovládací centrum apod.: rozjeté PiP se zruší.
-                if autoPiPStarted {
-                    autoPiPStarted = false
-                    if player.pip.isStarting { player.stopPiP() }
-                }
-                player.enterForeground()
-                if !player.pip.isActive { player.setVideoEnabled(true) }
-            default:
-                break
-            }
-        }
+        .onChange(of: scenePhase) { handleScenePhase() }
         .onDisappear {
-            if playback.url.scheme == TorBox.scheme { TorrentEngine.stopAll() }
+            if isTorrent { TorrentEngine.stopAll() }
             if let translationKey { TranslationCache.save(translationKey, translated) }
             saveProgress()
             if player.isLoaded && !player.hasEnded {
@@ -891,6 +852,55 @@ struct PlayerView: View {
         segments = SkipSegments.merge([fromChapters, fromSCC.filter { !$0.isEstimate }, fromDB,
                                        segments.filter { $0.source == .subtitles || $0.source == .vision },
                                        fromSCC.filter(\.isEstimate), learnedCredits])
+    }
+
+    private var isTorrent: Bool { playback.url.scheme == TorBox.scheme }
+
+    /// Přechody aplikace (plocha, návrat, ovládací centrum).
+    private func handleScenePhase() {
+        switch scenePhase {
+        case .inactive:
+            // Odchod na plochu: video pokračuje v obrazu v obraze (a torrent se dál stahuje).
+            if PlaybackPreferences.autoPiP, PiPController.isSupported, player.isLoaded, !player.isPaused,
+               !player.hasEnded, !player.pip.isActive {
+                autoPiPStarted = true
+                player.startPiP()
+            }
+        case .background:
+            saveProgress()
+            if let translationKey { TranslationCache.save(translationKey, translated) }
+            // Během obrazu v obraze hraje druhý přehrávač, hlavní už stojí.
+            guard !player.pip.isActive else { break }
+            player.pause()
+            player.setVideoEnabled(false)
+            // Po chvíli zavře soubor, aby hosting nepočítal visící stahování.
+            player.enterBackground()
+        case .active:
+            // Jen otevřené ovládací centrum apod.: rozjeté PiP se zruší.
+            if autoPiPStarted {
+                autoPiPStarted = false
+                if player.pip.isStarting { player.stopPiP() }
+            }
+            player.enterForeground()
+            if !player.pip.isActive { player.setVideoEnabled(true) }
+        default:
+            break
+        }
+    }
+
+    /// Stav vestavěného torrentového klienta během načítání.
+    private func watchTorrentStatus() async {
+        guard isTorrent, TorrentEngine.source == .builtIn, let hash = playback.url.host() else { return }
+        while !Task.isCancelled {
+            if let status = TorrentEngine.status(hash: hash) {
+                let peers = status.peers ?? 0
+                let mb = Int(Double(status.bytes ?? 0) / 1_048_576)
+                torrentStatus = status.state == "metadata"
+                    ? "Torrent: hledám peery (\(peers))…"
+                    : "Torrent: peerů \(peers), staženo \(mb) MB"
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
     }
 
     /// Pošle do Stream Cinema jen to, co tam pro tuto verzi videa ještě není
