@@ -188,7 +188,8 @@ final class MPVPlayer {
             // a přetočení na klíčový snímek, a to bylo při přechodu do PiP a zpět nejpomalejší.
             // mpv pak malé snímky samo stáhne do paměti. Když scale_vt nejde, postaru: dekodér
             // kopíruje do paměti a zmenšuje procesor.
-            if scaleVTWorks != false, let filter = vtScaleFilter(maxWidth: maxWidth), core.setNow("vf", filter) {
+            if scaleVTWorks != false, let filter = vtScaleFilter(maxWidth: maxWidth),
+               (isHDR && core.setNow("vf", filter + Self.sdrColors)) || core.setNow("vf", filter) {
                 setHwdec("videotoolbox")
                 watchVTScale(generation: outputGeneration, maxWidth: maxWidth)
             } else {
@@ -219,6 +220,10 @@ final class MPVPlayer {
         hwdecMode = mode
         core?.set("hwdec", mode)
     }
+
+    /// HDR → SDR převodem ve VideoToolboxu (s mapováním tónů od Applu): okno PiP dostává 8bitové
+    /// snímky a bez převodu by HDR vypadalo vybledle a jinak než na celé obrazovce.
+    private static let sdrColors = ":color_matrix=bt709:color_primaries=bt709:color_transfer=bt709"
 
     private func vtScaleFilter(maxWidth: Int) -> String? {
         guard videoSize.width > 0, videoSize.height > 0 else { return nil }
