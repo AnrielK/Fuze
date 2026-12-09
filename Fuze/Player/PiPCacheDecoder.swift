@@ -31,6 +31,9 @@ final class PiPCacheDecoder: @unchecked Sendable {
     private var readUntil = 0.0
     /// Časy (ms) snímků už poslaných do vrstvy: úseky výpisu se překrývají.
     private var sent = Set<Int64>()
+    /// Otisk paketu → jeho skutečný čas. Výpis má časy od nuly (od klíčového snímku), takže se další
+    /// úseky srovnávají podle paketů, které už vrstva dostala, ne odhadem z konce úseku.
+    private var known: [UInt64: Double] = [:]
     private var needKeyframe = true
     private var showFrom = 0.0
     private var expectedTime = 0.0
@@ -130,6 +133,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
         if flush { layer.sampleBufferRenderer.flush() } else { flushPending = true }
         needKeyframe = true
         sent.removeAll()
+        known.removeAll()
         fedUntil = -.infinity
         readUntil = max(time - 7, 0)
         showFrom = time - 0.05
@@ -156,7 +160,8 @@ final class PiPCacheDecoder: @unchecked Sendable {
                 let end = min(now + (needKeyframe ? 1.5 : Self.lead), available - 0.1)
                 if end > readUntil + 0.3 {
                     feedChunk(from: readUntil, to: end)
-                    readUntil = end
+                    // Další kus se překrývá s posledními poslanými pakety, aby šel přesně navázat.
+                    readUntil = fedUntil.isFinite ? min(end, fedUntil - 0.5) : end
                 } else if needKeyframe {
                     note("mezipaměť končí v \(String(format: "%.1f", available))")
                 }
@@ -222,8 +227,23 @@ final class PiPCacheDecoder: @unchecked Sendable {
         // (od nuly), dopočítá se posun z konce úseku. Dřív se posun počítal pokaždé z konce a kus
         // končící klíčovým snímkem posunul obraz o celou skupinu snímků → zásek, skok, zásek.
         var offset = 0.0
-        if !(firstStart >= start - 20 && firstStart <= start + 1), lastEnd.isFinite {
-            offset = end - lastEnd
+        var anchored = false
+        // Navázání na už poslané pakety (přesné).
+        if !known.isEmpty {
+            for packet in packets {
+                let raw = packet.pointee.pts != Int64.min ? packet.pointee.pts : packet.pointee.dts
+                guard raw != Int64.min, let absolute = known[Self.fingerprint(packet)] else { continue }
+                offset = absolute - Self.seconds(raw, base)
+                anchored = true
+                break
+            }
+        }
+        if !anchored {
+            if !known.isEmpty { note("úsek nenavazuje") }
+            // Původní časy → bez posunu; časy od nuly → odhad z konce úseku (jen u prvního kusu).
+            if !(firstStart >= start - 20 && firstStart <= start + 1), lastEnd.isFinite {
+                offset = end - lastEnd
+            }
         }
         lock.withLock { lastOffset = offset }
 
@@ -259,6 +279,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
                 needKeyframe = false
             }
             sent.insert(millis)
+            known[Self.fingerprint(packet)] = pts
             fedUntil = max(fedUntil, pts)
             let duration = packet.pointee.duration > 0 ? Self.seconds(packet.pointee.duration, base) : 0
             enqueue(packet, format: description, pts: pts, duration: duration, key: key)
@@ -267,7 +288,24 @@ final class PiPCacheDecoder: @unchecked Sendable {
         if sent.count > 3000 {
             let limit = Int64((showFrom - 30) * 1000)
             sent = sent.filter { $0 > limit }
+            known = known.filter { $0.value * 1000 > Double(limit) }
         }
+    }
+
+    /// Otisk paketu (velikost + FNV-1a ze začátku a konce dat).
+    private static func fingerprint(_ packet: UnsafeMutablePointer<AVPacket>) -> UInt64 {
+        let size = Int(packet.pointee.size)
+        var hash: UInt64 = 0xcbf29ce484222325 ^ UInt64(size)
+        guard let data = packet.pointee.data, size > 0 else { return hash }
+        func mix(_ range: Range<Int>) {
+            for i in range {
+                hash ^= UInt64(data[i])
+                hash = hash &* 0x100000001b3
+            }
+        }
+        mix(0..<min(size, 64))
+        if size > 64 { mix(max(64, size - 64)..<size) }
+        return hash
     }
 
     private static func seconds(_ value: Int64, _ base: AVRational) -> Double {
@@ -378,6 +416,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
             renderer.flush()
             needKeyframe = true
             sent.removeAll()
+            known.removeAll()
             return
         }
         renderer.enqueue(sample)
