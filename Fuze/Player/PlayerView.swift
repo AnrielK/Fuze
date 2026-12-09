@@ -894,6 +894,11 @@ struct PlayerView: View {
     /// Přechody aplikace (plocha, návrat, ovládací centrum).
     private func handleScenePhase() {
         switch scenePhase {
+        case .inactive:
+            // Začátek odchodu na plochu: kreslení do paměti hned, okno PiP pak začne živým videem.
+            if PlaybackPreferences.autoPiP, PiPController.isSupported, player.isLoaded, !player.hasEnded {
+                player.pip.preSwitch()
+            }
         case .background:
             saveProgress()
             if let translationKey { TranslationCache.save(translationKey, translated) }
@@ -903,7 +908,8 @@ struct PlayerView: View {
             // vypnout obraz (Metal na pozadí kreslit nesmí) a hrát dál. Když okno do pár
             // sekund nenaskočí, přehrávání se zastaví jako dřív.
             if PlaybackPreferences.autoPiP, PiPController.isSupported, player.isLoaded, !player.isPaused, !player.hasEnded {
-                if !player.pip.inlineMode { player.setVideoEnabled(false) }
+                // Kreslení do paměti smí na pozadí běžet dál; Metal ne.
+                if !player.pip.inlineMode && !player.pip.preSwitched { player.setVideoEnabled(false) }
                 backgroundFallback?.cancel()
                 backgroundFallback = Task {
                     try? await Task.sleep(for: .seconds(3))
@@ -921,6 +927,8 @@ struct PlayerView: View {
         case .active:
             backgroundFallback?.cancel()
             backgroundFallback = nil
+            // Okno se neotevřelo (ovládací centrum, přepínač aplikací…): zpátky na Metal.
+            player.pip.cancelPreSwitch()
             player.enterForeground()
             if !player.pip.isActive { player.setVideoEnabled(true) }
         default:

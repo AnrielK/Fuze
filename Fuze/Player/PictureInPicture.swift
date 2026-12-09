@@ -334,6 +334,25 @@ final class PiPController: NSObject {
         renderer.enqueueStill(buffer)
     }
 
+    /// Kreslení do paměti zapnuté předem, už při začátku odchodu na plochu.
+    @ObservationIgnored private(set) var preSwitched = false
+
+    /// Začátek odchodu na plochu (fáze „inactive“): přepnout kreslení do paměti hned, aby okno,
+    /// které systém otevře, mělo živé video. Obraz na celé ploše jede do té doby přes Metal naplno.
+    func preSwitch() {
+        guard !isActive, !inlineMode, !preSwitched, let player, player.isLoaded, !player.isPaused else { return }
+        preSwitched = true
+        renderer.setEnabled(true)
+        player.setOutput(software: true)
+    }
+
+    /// Návrat bez otevřeného okna (jen ovládací centrum apod.): zpátky na Metal.
+    func cancelPreSwitch() {
+        guard preSwitched, !isActive else { return }
+        preSwitched = false
+        restoreOutput()
+    }
+
     /// Okno otevřel systém sám: teprve teď se přepne kreslení do paměti (na pozadí smí).
     private func beginSystemStart() {
         isActive = true
@@ -345,7 +364,8 @@ final class PiPController: NSObject {
         setInlineHidden?(true)
         guard let player else { return }
         player.setVideoEnabled(true)
-        if !inlineMode { player.setOutput(software: true) }
+        if !inlineMode && !preSwitched { player.setOutput(software: true) }
+        preSwitched = false
     }
 
     /// Spuštěno odchodem na plochu: neúspěch se nehlásí (video jen hraje dál zvukem).
@@ -441,6 +461,7 @@ final class PiPController: NSObject {
         guard isActive else { return }
         isActive = false
         isStarting = false
+        preSwitched = false
         if !resume { player?.pause() }
         message = text
         // Z paměti se kreslí dál i v přehrávači, Metal se neobnovuje.
