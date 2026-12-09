@@ -150,8 +150,13 @@ struct VideoSurface: UIViewRepresentable {
             view.cover.isHidden = false
         }
         player.pip.hideCover = { [weak view] in
-            view?.cover.isHidden = true
-            view?.cover.image = nil
+            guard let cover = view?.cover, !cover.isHidden else { return }
+            // Plynulé prolnutí krytu do živého obrazu.
+            UIView.animate(withDuration: 0.2, animations: { cover.alpha = 0 }) { _ in
+                cover.isHidden = true
+                cover.image = nil
+                cover.alpha = 1
+            }
         }
         return view
     }

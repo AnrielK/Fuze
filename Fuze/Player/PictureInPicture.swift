@@ -246,9 +246,12 @@ final class PiPController: NSObject {
     func outputRestored() {
         guard waitingForMetal, !isActive else { return }
         waitingForMetal = false
+        // První snímky z nového Metal výstupu mívá mpv ještě v rozměrech z doby před PiP
+        // (obraz se na okamžik zvětší a zase zmenší). Hned se proto přepočítá velikost
+        // a kryt s posledním snímkem zůstane, dokud se obraz neusadí.
+        player?.reconfigureVideo()
         Task {
-            // Krátká rezerva, než se první snímek opravdu objeví na displeji.
-            try? await Task.sleep(for: .milliseconds(150))
+            try? await Task.sleep(for: .milliseconds(450))
             guard !isActive else { return }
             layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
             // Vrstva zůstává v okně se snímkem, aby PiP šlo zase otevřít samo.
