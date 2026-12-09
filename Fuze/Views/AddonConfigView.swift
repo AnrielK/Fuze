@@ -451,9 +451,25 @@ private struct ConfigWebView: UIViewRepresentable {
     hr { border: none; height: 1px; background: rgba(255,255,255,.12); }
     """
 
+    /// Stránky s vlastním vzhledem (Torrentio…) dostanou jen průhledné pozadí a tmavý režim;
+    /// celý styl iOS jen jednoduché formuláře (Stream Cinema, fieldset + legend).
+    private static let lightCSS = """
+    :root { color-scheme: dark; }
+    html, body { background: transparent !important; -webkit-text-size-adjust: 100%; }
+    """
+
     private static var styleScript: String {
-        let escaped = css.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "`", with: "\\`")
-        return "(function(){var s=document.createElement('style');s.textContent=`\(escaped)`;document.head.appendChild(s);})();"
+        func escape(_ text: String) -> String {
+            text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "`", with: "\\`")
+        }
+        return """
+        (function(){
+          var full = location.pathname.indexOf('/stremio/') >= 0 || !!document.querySelector('fieldset legend');
+          var s = document.createElement('style');
+          s.textContent = full ? `\(escape(css))` : `\(escape(lightCSS))`;
+          document.head.appendChild(s);
+        })();
+        """
     }
 
     @MainActor
