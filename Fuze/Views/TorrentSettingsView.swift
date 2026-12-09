@@ -5,6 +5,8 @@ struct TorrentSettingsView: View {
     @AppStorage(TorrentEngine.enabledKey) private var builtIn = true
     @AppStorage(TorrentEngine.sourceKey) private var source = TorrentEngine.Source.torbox.rawValue
     @AppStorage(PlaybackPreferences.autoPiPKey) private var autoPiP = true
+    @AppStorage(TorrentEngine.vpnOnlyKey) private var vpnOnly = false
+    @State private var vpnActive = TorrentEngine.isVPNActive
     @State private var cacheSize: Int64 = 0
     @State private var torbox = TorBox.isConfigured
 
@@ -20,6 +22,19 @@ struct TorrentSettingsView: View {
                      ? "Torrentové zdroje z doplňků (např. Torrentio) se stahují přímo v telefonu, jen ta část, kterou právě přehráváš. Stahuje se jen s otevřenou aplikací nebo v obrazu v obraze, bere baterii a data (na mobilních datech opatrně). Málo sdílené torrenty se můžou načítat dlouho. Nic se dál nesdílí a stažená data se po zavření přehrávače smažou."
                      : "Vestavěný klient v této verzi aplikace není (simulátor).")
             }
+
+            Section {
+                Toggle("Torrenty jen přes VPN", isOn: $vpnOnly)
+                LabeledContent("VPN") {
+                    Label(vpnActive ? "Zapnutá" : "Vypnutá", systemImage: vpnActive ? "lock.shield.fill" : "lock.open")
+                        .foregroundStyle(vpnActive ? .green : .secondary)
+                }
+            } header: {
+                Text("Pojistka")
+            } footer: {
+                Text("Bez zapnuté VPN se torrent v telefonu nespustí, a když VPN během přehrávání spadne, stahování se hned zastaví. Platí pro vestavěný klient (TorBox stahuje na svém serveru).")
+            }
+            .disabled(!TorrentEngine.isAvailable || !builtIn)
 
             Section {
                 NavigationLink { TorBoxSettingsView() } label: {
@@ -52,6 +67,12 @@ struct TorrentSettingsView: View {
             }
         }
         .navigationTitle("Torrenty")
+        .task {
+            while !Task.isCancelled {
+                vpnActive = TorrentEngine.isVPNActive
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
         .onAppear {
             torbox = TorBox.isConfigured
             cacheSize = Self.size(of: TorrentEngine.dataDirectory)

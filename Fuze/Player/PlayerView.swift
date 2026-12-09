@@ -892,6 +892,13 @@ struct PlayerView: View {
     private func watchTorrentStatus() async {
         guard isTorrent, TorrentEngine.source == .builtIn, let hash = playback.url.host() else { return }
         while !Task.isCancelled {
+            // Pojistka: VPN spadla → stahování se hned zastaví.
+            if TorrentEngine.vpnOnly && !TorrentEngine.isVPNActive {
+                player.pause()
+                TorrentEngine.stopAll()
+                player.error = TorrentEngine.vpnMessage
+                return
+            }
             if let status = TorrentEngine.status(hash: hash) {
                 let peers = status.peers ?? 0
                 let mb = Int(Double(status.bytes ?? 0) / 1_048_576)

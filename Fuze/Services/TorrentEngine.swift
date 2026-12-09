@@ -1,3 +1,4 @@
+import CFNetwork
 import Foundation
 
 #if TORRENT_ENGINE
@@ -19,6 +20,27 @@ enum TorrentEngine {
 
     static let sourceKey = "torrentSource"
     static let enabledKey = "torrentBuiltInEnabled"
+    static let vpnOnlyKey = "torrentVPNOnly"
+
+    /// Pojistka: vestavěný klient stahuje jen se zapnutou VPN.
+    static var vpnOnly: Bool { UserDefaults.standard.bool(forKey: vpnOnlyKey) }
+
+    /// Běží VPN? (Systémová nastavení sítě mají rozhraní VPN: utun/ipsec/ppp/tap/tun.)
+    static var isVPNActive: Bool {
+        guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any],
+              let scoped = settings["__SCOPED__"] as? [String: Any] else { return false }
+        return scoped.keys.contains { key in
+            ["utun", "ipsec", "ppp", "tap", "tun"].contains { key.lowercased().hasPrefix($0) }
+        }
+    }
+
+    struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    static let vpnMessage = "Torrenty jen přes VPN: VPN není zapnutá. Zapni ji a spusť torrent znovu "
+        + "(pojistku vypneš v Nastavení → Torrenty)."
 
     /// Je engine přeložený do aplikace (jen pro zařízení, ne simulátor)?
     static var isAvailable: Bool {
@@ -70,6 +92,7 @@ enum TorrentEngine {
 
     /// `fuze-torrent://<hash>?…` → `http://127.0.0.1:<port>/stream/<hash>?…`
     static func localURL(for url: URL) throws -> URL {
+        if vpnOnly && !isVPNActive { throw Failure(message: vpnMessage) }
         let port = try start()
         guard let hash = url.host(), var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             throw TorBox.Failure.message("neplatný torrent")
