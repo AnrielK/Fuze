@@ -272,8 +272,12 @@ final class PiPController: NSObject {
         self.controller = controller
     }
 
+    /// Spuštěno odchodem na plochu: neúspěch se nehlásí (video jen hraje dál zvukem).
+    @ObservationIgnored private var silent = false
+
     /// Přepne výstup do paměti a PiP okno otevře, jakmile je první snímek a systém PiP dovolí.
-    func start() {
+    func start(automatic: Bool = false) {
+        silent = automatic
         guard !isActive, let player else { return }
         message = nil
         guard let controller else {
@@ -293,6 +297,11 @@ final class PiPController: NSObject {
         starting = Task { [weak self] in
             let deadline = Date.now.addingTimeInterval(20)
             while Date.now < deadline, !Task.isCancelled {
+                // Systém už okno otevřel sám (automaticky při odchodu na plochu).
+                if controller.isPictureInPictureActive {
+                    self?.starting = nil
+                    return
+                }
                 if renderer.frameCount > 0 && controller.isPictureInPicturePossible {
                     self?.starting = nil
                     controller.invalidatePlaybackState()
@@ -305,7 +314,7 @@ final class PiPController: NSObject {
             let frames = renderer.frameCount
             let reason = frames == 0 ? "žádný obraz"
                 : "systém PiP nepovolil, snímků \(frames), vrstva \(Int(self.layer.frame.width))×\(Int(self.layer.frame.height))"
-            self.finish(resume: true, message: "Obraz v obraze se nespustil (\(reason)).")
+            self.finish(resume: true, message: self.silent ? nil : "Obraz v obraze se nespustil (\(reason)).")
         }
     }
 
@@ -366,7 +375,11 @@ extension PiPController: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         // Během PiP zůstane vidět systémový zástupný obrázek; kryt s posledním snímkem
         // přijde až při návratu, aby nepoblikával.
-        MainActor.assumeIsolated { isStarting = false }
+        MainActor.assumeIsolated {
+            starting?.cancel()
+            starting = nil
+            isStarting = false
+        }
     }
 
     nonisolated func pictureInPictureController(
@@ -383,8 +396,10 @@ extension PiPController: AVPictureInPictureControllerDelegate {
 
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         MainActor.assumeIsolated {
-            // Zavření křížkem video zastaví, návrat do aplikace ho nechá hrát.
-            finish(resume: restoring, message: nil)
+            // Zavření křížkem video zastaví; návrat do aplikace (tlačítkem v PiP i otevřením
+            // aplikace) ho nechá hrát.
+            let returned = restoring || UIApplication.shared.applicationState != .background
+            finish(resume: returned, message: nil)
         }
     }
 
@@ -393,7 +408,7 @@ extension PiPController: AVPictureInPictureControllerDelegate {
         MainActor.assumeIsolated {
             starting?.cancel()
             starting = nil
-            finish(resume: true, message: "Obraz v obraze se nespustil: \(error.localizedDescription)")
+            finish(resume: true, message: silent ? nil : "Obraz v obraze se nespustil: \(error.localizedDescription)")
         }
     }
 }

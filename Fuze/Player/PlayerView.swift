@@ -883,7 +883,7 @@ struct PlayerView: View {
             if PlaybackPreferences.autoPiP, PiPController.isSupported, player.isLoaded, !player.isPaused,
                !player.hasEnded, !player.pip.isActive {
                 autoPiPStarted = true
-                player.startPiP()
+                player.startPiP(automatic: true)
             }
         case .background:
             saveProgress()

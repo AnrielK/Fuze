@@ -159,13 +159,13 @@ final class MPVPlayer {
 
     // MARK: Obraz v obraze
 
-    func startPiP() {
+    func startPiP(automatic: Bool = false) {
         guard isLoaded, !pip.isActive else { return }
         guard core?.supportsSoftwareOutput == true else {
             pip.message = "Obraz v obraze: kreslení do paměti se nepodařilo připravit."
             return
         }
-        pip.start()
+        pip.start(automatic: automatic)
     }
 
     func stopPiP() { pip.stop() }
