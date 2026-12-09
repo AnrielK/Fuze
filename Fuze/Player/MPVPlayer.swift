@@ -189,6 +189,7 @@ final class MPVPlayer {
         if software {
             // Dekodér kopíruje snímky z VideoToolboxu do paměti a mpv je hned zmenší (960 px pro PiP,
             // 1920 px pro kreslení z paměti i v přehrávači), aby je procesor nepřepočítával ve 4K.
+            core.set("vd-lavc-skipframe", "default")
             core.set("hwdec", "videotoolbox-copy")
             core.set("vf", "scale=w=\(maxWidth):h=-2")
             core.set("sw-fast", "yes")
@@ -199,6 +200,7 @@ final class MPVPlayer {
                 core.setLayer(fresh)
             }
             core.set("vf", "")
+            core.set("vd-lavc-skipframe", "default")
             core.set("hwdec", "videotoolbox")
             core.set("vo", "gpu-next")
             verifyMetalOutput(generation: outputGeneration)
@@ -259,6 +261,11 @@ final class MPVPlayer {
     /// Obraz se nekreslí, ale video se dál dekóduje a čte do mezipaměti (okno PiP plní druhý dekodér).
     func setNullOutput() {
         outputGeneration += 1
+        // Okno si video rozbaluje samo; mpv ať dekóduje jen klíčové snímky, ne celé 4K podruhé
+        // (dva dekodéry naráz na pozadí se přetahovaly o hardware a obraz v okně sekal).
+        // Volba platí pro nově založený dekodér, proto i změna hwdec (ta ho založí znovu).
+        core?.set("vd-lavc-skipframe", "nonkey")
+        core?.set("hwdec", "videotoolbox-copy")
         core?.set("vo", "null")
     }
 

@@ -469,7 +469,8 @@ final class PiPCacheDecoder: @unchecked Sendable {
         var timing = CMSampleTimingInfo(
             duration: duration > 0 ? CMTime(seconds: duration, preferredTimescale: 90_000) : .invalid,
             presentationTimeStamp: CMTime(seconds: pts, preferredTimescale: 90_000),
-            decodeTimeStamp: CMTime(seconds: dts, preferredTimescale: 90_000))
+            // Dopočítané časy dekódování obraz zhoršily; vrstva si pořadí srovná sama.
+            decodeTimeStamp: .invalid)
         var sampleSize = size
         var sample: CMSampleBuffer?
         guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format,
