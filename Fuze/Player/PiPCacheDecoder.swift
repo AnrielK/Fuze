@@ -29,7 +29,8 @@ final class PiPCacheDecoder: @unchecked Sendable {
     private var format: CMVideoFormatDescription?
     private var formatKey: Data?
     private var readUntil = 0.0
-    private var lastDTS = -Double.infinity
+    /// Časy (ms) snímků už poslaných do vrstvy: úseky výpisu se překrývají.
+    private var sent = Set<Int64>()
     private var needKeyframe = true
     private var showFrom = 0.0
     private var expectedTime = 0.0
@@ -63,9 +64,12 @@ final class PiPCacheDecoder: @unchecked Sendable {
         let renderer = layer.sampleBufferRenderer
         let clock = timebase.map { CMTimebaseGetTime($0).seconds } ?? .nan
         let failed = renderer.status == .failed ? (renderer.error?.localizedDescription ?? "chyba") : nil
+        let flush = renderer.requiresFlushToResumeDecoding
+        let shown = renderer.displayedPixelBuffer() != nil
         return lock.withLock {
-            var text = "\(codecName), snímků \(frames), čas \(String(format: "%.1f", clock)) / \(String(format: "%.1f", lastPTS))"
+            var text = "\(codecName), snímků \(frames), obraz \(shown ? "ano" : "ne"), čas \(String(format: "%.1f", clock)) / \(String(format: "%.1f", lastPTS))"
             if let failed { text += ", vrstva: \(failed)" }
+            if flush { text += ", čeká na flush" }
             if let problem { text += ", \(problem)" }
             return text
         }
@@ -118,7 +122,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
     private func reset(at time: Double, flush: Bool = true) {
         if flush { layer.sampleBufferRenderer.flush() } else { flushPending = true }
         needKeyframe = true
-        lastDTS = -.infinity
+        sent.removeAll()
         readUntil = max(time - 7, 0)
         showFrom = time - 0.05
         expectedTime = time
@@ -133,6 +137,11 @@ final class PiPCacheDecoder: @unchecked Sendable {
             syncTimebase(time: now, paused: paused, speed: speed, force: true)
         }
         expectedTime = now
+        // Systém vrstvě dekodér zrušil (třeba při odchodu na plochu): znovu od klíčového snímku.
+        if layer.sampleBufferRenderer.requiresFlushToResumeDecoding {
+            note("dekodér vrstvy obnoven")
+            reset(at: now)
+        }
         let target = now + Self.lead
         if let available = cacheEnd() {
             if readUntil < target {
@@ -216,22 +225,27 @@ final class PiPCacheDecoder: @unchecked Sendable {
             guard found else { return note("bez klíčového snímku") }
         }
 
+        // Pakety jdou v pořadí souboru (= pořadí dekódování). MKV nemá DTS a časy snímků s B-snímky
+        // nejdou popořadě, proto se překryv hlídá podle času zobrazení, ne podle „posledního času“.
         for packet in packets[first...] {
-            let rawDTS = packet.pointee.dts != Int64.min ? packet.pointee.dts : packet.pointee.pts
-            let rawPTS = packet.pointee.pts != Int64.min ? packet.pointee.pts : rawDTS
-            guard rawDTS != Int64.min else { continue }
-            let dts = Self.seconds(rawDTS, base) + offset
-            let pts = Self.seconds(rawPTS, base) + offset
-            // Překryv úseků: pakety už poslané se přeskočí.
-            guard dts > lastDTS + 0.0005 else { continue }
+            let raw = packet.pointee.pts != Int64.min ? packet.pointee.pts : packet.pointee.dts
+            guard raw != Int64.min else { continue }
+            let pts = Self.seconds(raw, base) + offset
+            let millis = Int64((pts * 1000).rounded())
+            guard !sent.contains(millis) else { continue }
             let key = packet.pointee.flags & AV_PKT_FLAG_KEY != 0
             if needKeyframe {
                 guard key else { continue }
                 needKeyframe = false
             }
-            lastDTS = dts
+            sent.insert(millis)
             let duration = packet.pointee.duration > 0 ? Self.seconds(packet.pointee.duration, base) : 0
-            enqueue(packet, format: description, pts: pts, dts: dts, duration: duration, key: key)
+            enqueue(packet, format: description, pts: pts, duration: duration, key: key)
+        }
+        // Staré časy pryč, ať množina neroste.
+        if sent.count > 3000 {
+            let limit = Int64((showFrom - 30) * 1000)
+            sent = sent.filter { $0 > limit }
         }
     }
 
@@ -299,7 +313,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
     // MARK: Vrstva
 
     private func enqueue(_ packet: UnsafeMutablePointer<AVPacket>, format: CMVideoFormatDescription,
-                         pts: Double, dts: Double, duration: Double, key: Bool) {
+                         pts: Double, duration: Double, key: Bool) {
         let size = Int(packet.pointee.size)
         guard size > 0, let source = packet.pointee.data else { return }
         var block: CMBlockBuffer?
@@ -312,7 +326,7 @@ final class PiPCacheDecoder: @unchecked Sendable {
         var timing = CMSampleTimingInfo(
             duration: duration > 0 ? CMTime(seconds: duration, preferredTimescale: 90_000) : .invalid,
             presentationTimeStamp: CMTime(seconds: pts, preferredTimescale: 90_000),
-            decodeTimeStamp: CMTime(seconds: dts, preferredTimescale: 90_000))
+            decodeTimeStamp: .invalid)
         var sampleSize = size
         var sample: CMSampleBuffer?
         guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format,
@@ -338,10 +352,11 @@ final class PiPCacheDecoder: @unchecked Sendable {
             renderer.flush()
             flushPending = false
         }
-        if renderer.status == .failed {
-            note("vrstva: \(renderer.error?.localizedDescription ?? "chyba")")
+        if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
+            note(renderer.status == .failed ? "vrstva: \(renderer.error?.localizedDescription ?? "chyba")" : "vrstva chce znovu začít")
             renderer.flush()
             needKeyframe = true
+            sent.removeAll()
             return
         }
         renderer.enqueue(sample)

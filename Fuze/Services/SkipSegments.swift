@@ -245,7 +245,10 @@ enum SkipSegments {
         var result: [SkipSegment] = []
         for list in lists {
             let known = Set(result.map(\.kind))
-            result += list.filter { !known.contains($0.kind) }
+            // Prázdné úseky (třeba „recap 0:00–0:00“ z databáze) nemají smysl ukazovat ani sdílet.
+            result += list.filter { segment in
+                !known.contains(segment.kind) && (segment.end.map { $0 - segment.start } ?? 1) >= 1
+            }
         }
         return result.sorted { $0.start < $1.start }
     }
