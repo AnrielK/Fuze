@@ -307,6 +307,8 @@ struct PlayerSettingsView: View {
     @AppStorage(P.skipSegmentsKey) private var skipSegments = true
     @AppStorage(P.autoSkipKey) private var autoSkip = false
     @AppStorage(P.skipDiagnosticsKey) private var skipDiagnostics = false
+    @AppStorage(P.autoPiPKey) private var autoPiP = true
+    @AppStorage(P.pipFromMemoryKey) private var pipFromMemory = false
     @AppStorage(P.defaultPlayerKey) private var defaultPlayer = P.Player.fuze.rawValue
     @AppStorage(P.audioKey) private var audio = ""
     @AppStorage(P.audioFallbackKey) private var audioFallback = ""
@@ -325,6 +327,15 @@ struct PlayerSettingsView: View {
                 Text("Další díl")
             } footer: {
                 Text("Další díl se přehraje ze stejného zdroje a ve stejné kvalitě, pokud to jde. Nastavíš, jak dlouho před koncem se ukáže tlačítko Další díl.")
+            }
+
+            Section {
+                Toggle("Při odchodu na plochu", isOn: $autoPiP)
+                Toggle("Obraz z paměti (vždy připravené)", isOn: $pipFromMemory)
+            } header: {
+                Text("Obraz v obraze")
+            } footer: {
+                Text("Při odchodu na plochu video pokračuje v malém okně (i stahování torrentu). Obraz z paměti: video se i v přehrávači kreslí do paměti, takže okno se otevře vždy a hned. Obraz je ale v nejvýš 1080p bez HDR a víc to bere baterii. Platí od dalšího spuštění videa.")
             }
 
             Section {

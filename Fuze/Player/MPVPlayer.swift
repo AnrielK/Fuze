@@ -134,6 +134,8 @@ final class MPVPlayer {
         case .loaded:
             isLoaded = true
             restoreTracksIfNeeded()
+            // Nastavení → Přehrávač → Obraz v obraze z paměti.
+            if PlaybackPreferences.pipFromMemory, core?.supportsSoftwareOutput == true { pip.enterInlineMode() }
         case .ended: hasEnded = true
         case .failed(let message): error = message
         case .subtitle(let raw, let start, let end):
@@ -176,14 +178,14 @@ final class MPVPlayer {
     @ObservationIgnored private var outputGeneration = 0
 
     /// Stejně jako v iOS-SCC: výstup se mění za chodu, soubor zůstane otevřený a data v paměti.
-    func setOutput(software: Bool) {
+    func setOutput(software: Bool, maxWidth: Int = 960) {
         guard let core else { return }
         outputGeneration += 1
         if software {
-            // Dekodér kopíruje snímky z VideoToolboxu do paměti a mpv je hned zmenší na 960 px,
-            // aby je procesor nepřepočítával ve 4K.
+            // Dekodér kopíruje snímky z VideoToolboxu do paměti a mpv je hned zmenší (960 px pro PiP,
+            // 1920 px pro kreslení z paměti i v přehrávači), aby je procesor nepřepočítával ve 4K.
             core.set("hwdec", "videotoolbox-copy")
-            core.set("vf", "scale=w=960:h=-2")
+            core.set("vf", "scale=w=\(maxWidth):h=-2")
             core.set("sw-fast", "yes")
             core.set("vo", "libmpv")
         } else {
@@ -202,7 +204,8 @@ final class MPVPlayer {
     private func verifyMetalOutput(generation: Int) {
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(2500))
-            guard let self, let core = self.core, self.outputGeneration == generation, !self.pip.isActive else { return }
+            guard let self, let core = self.core, self.outputGeneration == generation, !self.pip.isActive,
+                  !self.pip.inlineMode else { return }
             let running = core.string("current-vo") == "gpu-next" && core.string("vo-configured") == "yes"
             if running || self.isPaused { return }
             self.setVideoEnabled(false)

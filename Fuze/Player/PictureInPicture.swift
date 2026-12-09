@@ -34,6 +34,14 @@ final class SampleBufferRenderer: @unchecked Sendable {
         return UIImage(cgImage: image)
     }
     private var enabled = false
+    /// Největší velikost snímku: 960×540 pro samotné PiP, větší, když se z paměti kreslí i obraz v přehrávači.
+    private var maxSize = CGSize(width: 960, height: 540)
+
+    func setMaxSize(_ size: CGSize) {
+        lock.lock()
+        maxSize = size
+        lock.unlock()
+    }
 
     /// Mimo PiP se do vrstvy nic neposílá, aby nad obrazem nezůstal starý snímek.
     func setEnabled(_ value: Bool) {
@@ -100,8 +108,9 @@ final class SampleBufferRenderer: @unchecked Sendable {
     private func targetSize() -> (width: Int, height: Int) {
         lock.lock()
         let size = videoSize
+        let limit = maxSize
         lock.unlock()
-        let scale = min(960 / size.width, 540 / size.height, 1)
+        let scale = min(limit.width / size.width, limit.height / size.height, 1)
         let width = max(Int(size.width * scale) & ~1, 16)
         let height = max(Int(size.height * scale) & ~1, 16)
         return (width, height)
@@ -268,16 +277,40 @@ final class PiPController: NSObject {
         controller.delegate = self
         controller.requiresLinearPlayback = false
         // Při odchodu na plochu může systém okno otevřít sám (přehrávač ho připraví ve fázi „inactive“).
-        controller.canStartPictureInPictureAutomaticallyFromInline = true
+        controller.canStartPictureInPictureAutomaticallyFromInline = PlaybackPreferences.autoPiP
         self.controller = controller
     }
 
     /// Spuštěno odchodem na plochu: neúspěch se nehlásí (video jen hraje dál zvukem).
     @ObservationIgnored private var silent = false
 
+    /// Režim „z paměti“: obraz se i v přehrávači kreslí do vrstvy PiP, takže okno je pořád
+    /// připravené a při odchodu na plochu ho systém otevře sám, hned.
+    private(set) var inlineMode = false
+
+    /// Zapne kreslení z paměti (po načtení videa). Metal se nepoužívá.
+    func enterInlineMode() {
+        guard !inlineMode, !isActive, let player else { return }
+        inlineMode = true
+        renderer.setMaxSize(CGSize(width: 1920, height: 1080))
+        layoutLayer()
+        renderer.resetFrameCount()
+        renderer.setEnabled(true)
+        layer.isHidden = false
+        setInlineHidden?(true)
+        player.setOutput(software: true, maxWidth: 1920)
+    }
+
     /// Přepne výstup do paměti a PiP okno otevře, jakmile je první snímek a systém PiP dovolí.
     func start(automatic: Bool = false) {
         silent = automatic
+        // Z paměti už se kreslí: okno se otevře rovnou.
+        if inlineMode {
+            guard !isActive, let controller, controller.isPictureInPicturePossible else { return }
+            controller.invalidatePlaybackState()
+            controller.startPictureInPicture()
+            return
+        }
         guard !isActive, let player else { return }
         message = nil
         guard let controller else {
@@ -341,6 +374,8 @@ final class PiPController: NSObject {
         isStarting = false
         if !resume { player?.pause() }
         message = text
+        // Z paměti se kreslí dál i v přehrávači, Metal se neobnovuje.
+        if inlineMode { return }
         restoreOutput()
     }
 
@@ -369,7 +404,14 @@ final class PiPController: NSObject {
 
 extension PiPController: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        MainActor.assumeIsolated { setInlineHidden?(true) }
+        MainActor.assumeIsolated {
+            setInlineHidden?(true)
+            // Okno otevřel systém sám (režim z paměti): přehrávač nesmí na pozadí zastavit.
+            if !isActive {
+                isActive = true
+                restoring = false
+            }
+        }
     }
 
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
@@ -389,7 +431,7 @@ extension PiPController: AVPictureInPictureControllerDelegate {
         MainActor.assumeIsolated {
             restoring = true
             // Ještě před animací zpět: místo nápisu systému bude vidět aktuální snímek.
-            showCover?(renderer.lastFrameImage())
+            if !inlineMode { showCover?(renderer.lastFrameImage()) }
         }
         completionHandler(true)
     }

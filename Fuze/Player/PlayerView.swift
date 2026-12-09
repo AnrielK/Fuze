@@ -880,8 +880,9 @@ struct PlayerView: View {
         switch scenePhase {
         case .inactive:
             // Odchod na plochu: video pokračuje v obrazu v obraze (a torrent se dál stahuje).
+            // (Při kreslení z paměti okno otevře systém sám.)
             if PlaybackPreferences.autoPiP, PiPController.isSupported, player.isLoaded, !player.isPaused,
-               !player.hasEnded, !player.pip.isActive {
+               !player.hasEnded, !player.pip.isActive, !player.pip.inlineMode {
                 autoPiPStarted = true
                 player.startPiP(automatic: true)
             }
@@ -890,6 +891,8 @@ struct PlayerView: View {
             if let translationKey { TranslationCache.save(translationKey, translated) }
             // Během obrazu v obraze hraje druhý přehrávač, hlavní už stojí.
             guard !player.pip.isActive else { break }
+            // Z paměti: systém právě otevírá okno PiP, přehrávání nezastavovat.
+            if player.pip.inlineMode && PlaybackPreferences.autoPiP && !player.isPaused { break }
             player.pause()
             player.setVideoEnabled(false)
             // Po chvíli zavře soubor, aby hosting nepočítal visící stahování.

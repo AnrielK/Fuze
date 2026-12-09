@@ -4,7 +4,6 @@ import SwiftUI
 struct TorrentSettingsView: View {
     @AppStorage(TorrentEngine.enabledKey) private var builtIn = true
     @AppStorage(TorrentEngine.sourceKey) private var source = TorrentEngine.Source.torbox.rawValue
-    @AppStorage(PlaybackPreferences.autoPiPKey) private var autoPiP = true
     @AppStorage(TorrentEngine.vpnOnlyKey) private var vpnOnly = false
     @State private var vpnActive = TorrentEngine.isVPNActive
     @State private var cacheSize: Int64 = 0
@@ -49,12 +48,6 @@ struct TorrentSettingsView: View {
                 Text("Debrid služba")
             } footer: {
                 Text("S placeným TorBoxem (API) se torrent stáhne na jejich server a telefon dostane rychlý odkaz.")
-            }
-
-            Section {
-                Toggle("Obraz v obraze při odchodu na plochu", isOn: $autoPiP)
-            } footer: {
-                Text("Když během přehrávání odejdeš na plochu, video pokračuje v malém okně (a torrent se dál stahuje).")
             }
 
             Section {

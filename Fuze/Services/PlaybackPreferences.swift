@@ -43,6 +43,9 @@ enum PlaybackPreferences {
     static var skipSegments: Bool { defaults.object(forKey: skipSegmentsKey) as? Bool ?? true }
     /// Při odchodu na plochu přejít do obrazu v obraze.
     static let autoPiPKey = "autoPiP"
+    /// Obraz se kreslí z paměti i v přehrávači, okno PiP je tak pořád připravené.
+    static let pipFromMemoryKey = "pipFromMemory"
+    static var pipFromMemory: Bool { defaults.bool(forKey: pipFromMemoryKey) }
     static var autoPiP: Bool { defaults.object(forKey: autoPiPKey) as? Bool ?? true }
     /// V přehrávači ukázat, co se o úvodu a titulcích zjistilo.
     static let skipDiagnosticsKey = "skipDiagnostics"
