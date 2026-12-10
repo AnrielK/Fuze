@@ -111,10 +111,13 @@ final class MPVCore {
             var wid = Int64(Int(bitPattern: Unmanaged.passUnretained(layer).toOpaque()))
             mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &wid)
             options["vo"] = "avfoundation"
-            // Titulky (libass) se skládají přímo do snímku, takže jsou vidět i v okně PiP.
-            // Ve forku Streamyfin musí jít hned po vo, ještě před hwdec.
             mpv_set_option_string(mpv, "vo", "avfoundation")
-            mpv_set_option_string(mpv, "avfoundation-composite-osd", "yes")
+            // Skládání titulků do snímku (vidět i v okně PiP) převádí každý snímek přes Core Image
+            // do 16bit float v lineárním P3: okno PiP pak má jiné barvy a jas než přehrávač.
+            // Výchozí je proto vypnuté: snímky jdou z VideoToolboxu beze změny a titulky kreslí
+            // vlastní vrstva nad videem (v okně PiP nejsou). Ve forku musí jít hned po vo.
+            mpv_set_option_string(mpv, "avfoundation-composite-osd",
+                                  PlaybackPreferences.pipSubtitles ? "yes" : "no")
             options["hwdec"] = "videotoolbox"
             options["hwdec-codecs"] = "all"
             options["hwdec-software-fallback"] = "yes"

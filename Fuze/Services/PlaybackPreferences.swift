@@ -51,6 +51,11 @@ enum PlaybackPreferences {
     /// Projeví se při dalším spuštění přehrávače.
     static let avfoundationOutputKey = "mpvAVFoundationOutput"
     static var avfoundationOutput: Bool { defaults.object(forKey: avfoundationOutputKey) as? Bool ?? true }
+    /// Titulky skládané přímo do snímku (vidět i v okně PiP). Každý snímek se pak ale převádí
+    /// přes Core Image (16bit float, jiný barevný prostor), takže okno PiP má jiné barvy a jas.
+    /// Vypnuté: snímky jdou z dekodéru beze změny, titulky jsou jen v přehrávači.
+    static let pipSubtitlesKey = "mpvAVFoundationCompositeSubtitles"
+    static var pipSubtitles: Bool { defaults.object(forKey: pipSubtitlesKey) as? Bool ?? false }
     /// V přehrávači ukázat, co se o úvodu a titulcích zjistilo.
     static let skipDiagnosticsKey = "skipDiagnostics"
     static var skipDiagnostics: Bool { defaults.bool(forKey: skipDiagnosticsKey) }
