@@ -192,6 +192,46 @@ final class MPVCore {
         }
     }
 
+    /// Aktuální snímek videa (bez titulků) přes `screenshot-raw`. Synchronní, volá se z pozadí.
+    /// U výstupu AVFoundation jinak obraz z vrstvy přečíst nejde.
+    func screenshot() -> CGImage? {
+        lifetime.lock.withLock {
+            guard let mpv = lifetime.mpv else { return nil }
+            let args = ["screenshot-raw", "video", "bgr0"]
+            var pointers: [UnsafePointer<CChar>?] = args.map { UnsafePointer(strdup($0)) }
+            pointers.append(nil)
+            defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
+            var result = mpv_node()
+            guard mpv_command_ret(mpv, &pointers, &result) >= 0 else { return nil }
+            defer { mpv_free_node_contents(&result) }
+            guard result.format == MPV_FORMAT_NODE_MAP, let list = result.u.list?.pointee else { return nil }
+            var width = 0, height = 0, stride = 0
+            var bytes: Data?
+            for i in 0..<Int(list.num) {
+                guard let key = list.keys?[i] else { continue }
+                let value = list.values[i]
+                switch String(cString: key) {
+                case "w": width = Int(value.u.int64)
+                case "h": height = Int(value.u.int64)
+                case "stride": stride = Int(value.u.int64)
+                case "data":
+                    if value.format == MPV_FORMAT_BYTE_ARRAY, let array = value.u.ba?.pointee, let data = array.data {
+                        bytes = Data(bytes: data, count: array.size)
+                    }
+                default: break
+                }
+            }
+            guard width > 0, height > 0, stride >= width * 4, let bytes, bytes.count >= stride * height,
+                  let provider = CGDataProvider(data: bytes as CFData) else { return nil }
+            // bgr0 = bajty B,G,R,x → 32bitové little-endian XRGB.
+            return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: stride,
+                           space: CGColorSpaceCreateDeviceRGB(),
+                           bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue
+                                                    | CGBitmapInfo.byteOrder32Little.rawValue),
+                           provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        }
+    }
+
     /// Kam až (čas videa) sahá načtená vyrovnávací paměť. Volá se z pozadí.
     func cacheEnd() -> Double? {
         lifetime.lock.withLock {

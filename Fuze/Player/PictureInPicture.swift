@@ -502,8 +502,16 @@ final class PiPController: NSObject {
         preSwitched = false
         if !resume { player?.pause() }
         message = text
-        // Z paměti se kreslí dál i v přehrávači, Metal se neobnovuje.
-        if inlineMode { return }
+        // Z paměti se kreslí dál i v přehrávači, Metal se neobnovuje. Jen kryt přes doznívající
+        // nápis systému („This video is playing in picture in picture“) se po chvíli sundá.
+        if inlineMode {
+            Task {
+                try? await Task.sleep(for: .milliseconds(650))
+                guard !self.isActive else { return }
+                self.hideCover?()
+            }
+            return
+        }
         restoreOutput()
     }
 
@@ -565,9 +573,28 @@ extension PiPController: AVPictureInPictureControllerDelegate {
         MainActor.assumeIsolated {
             restoring = true
             // Ještě před animací zpět: místo nápisu systému bude vidět aktuální snímek.
-            if !inlineMode { showCover?(renderer.lastFrameImage()) }
+            // Nápis systému po návratu chvíli doznívá i v režimu z paměti / AVFoundation,
+            // kryt ho schová (finish ho pak sundá).
+            guard direct else {
+                showCover?(renderer.lastFrameImage())
+                completionHandler(true)
+                return
+            }
+            // AVFoundation: snímek z vrstvy přečíst nejde, dá ho mpv (jen krátce, nejvýš 0,3 s).
+            let handler = UncheckedSendable(completionHandler)
+            let player = self.player
+            Task {
+                let image = await withTaskGroup(of: UIImage?.self) { group in
+                    group.addTask { await player?.snapshot() }
+                    group.addTask { try? await Task.sleep(for: .milliseconds(300)); return nil }
+                    let first = await group.next() ?? nil
+                    group.cancelAll()
+                    return first
+                }
+                self.showCover?(image)
+                handler.value(true)
+            }
         }
-        completionHandler(true)
     }
 
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
@@ -621,4 +648,10 @@ extension PiPController: AVPictureInPictureSampleBufferPlaybackDelegate {
         MainActor.assumeIsolated { player?.skip(skipInterval.seconds) }
         completionHandler()
     }
+}
+
+/// Obal pro completion handler z AVKitu (volá se jednou, na hlavním vlákně).
+private struct UncheckedSendable<T>: @unchecked Sendable {
+    let value: T
+    init(_ value: T) { self.value = value }
 }

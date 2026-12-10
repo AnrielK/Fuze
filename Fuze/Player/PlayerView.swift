@@ -1124,7 +1124,10 @@ struct PlayerView: View {
                                                                       languages: languages, hash: hash)
                     .sorted { OpenSubtitles.score($0, name: releaseName) > OpenSubtitles.score($1, name: releaseName) }
                 openVerdicts = await OpenSubtitles.shared.verdicts(openSubtitles, for: context.videoID, duration: player.duration)
-                if openSubtitles.isEmpty { player.subtitleError = "OpenSubtitles k tomuto videu nic nenašel." }
+                if openSubtitles.isEmpty {
+                    player.subtitleError = "OpenSubtitles k tomuto videu nic nenašel"
+                        + OpenSubtitles.describe(id: context.videoID, season: context.season, episode: context.episode) + "."
+                }
             } catch {
                 player.subtitleError = error.localizedDescription
             }

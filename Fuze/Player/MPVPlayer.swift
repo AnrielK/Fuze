@@ -50,6 +50,16 @@ final class MPVPlayer {
         }
 
         func cacheEnd() -> Double? { core?.cacheEnd() }
+
+        /// Aktuální snímek videa (kryt při návratu z PiP u výstupu AVFoundation).
+        func screenshot() -> CGImage? { core?.screenshot() }
+    }
+
+    /// Aktuální snímek videa; mpv ho připraví mimo hlavní vlákno.
+    func snapshot() async -> UIImage? {
+        let access = cacheAccess
+        let image = await Task.detached(priority: .userInitiated) { access.screenshot() }.value
+        return image.map { UIImage(cgImage: $0) }
     }
     @ObservationIgnored private var isStopped = false
     @ObservationIgnored private var pending: (url: URL, headers: [String: String], start: Double)?
