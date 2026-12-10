@@ -185,10 +185,15 @@ final class PlayerContainerView: UIView {
     /// Vrací, co se našlo (diagnostika).
     func removeFadeAnimations() -> [String] {
         var found: [String] = []
+        // Jen animace průhlednosti (naběhnutí z černé); ostatní systémové animace zůstanou.
         for sub in Self.descendants(of: pipLayer) where !sub.isHidden {
-            if let keys = sub.animationKeys(), !keys.isEmpty {
-                found.append("\(type(of: sub)):" + keys.joined(separator: "+"))
-                sub.removeAllAnimations()
+            for key in sub.animationKeys() ?? [] {
+                guard let animation = sub.animation(forKey: key) else { continue }
+                let path = (animation as? CAPropertyAnimation)?.keyPath ?? key
+                guard path.contains("opacity") || key.contains("opacity") || key.lowercased().contains("fade") else { continue }
+                found.append("\(type(of: sub)):" + key)
+                sub.removeAnimation(forKey: key)
+                if sub.opacity < 1 { sub.opacity = 1 }
             }
         }
         if pipLayer.opacity < 1 {

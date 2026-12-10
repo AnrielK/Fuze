@@ -255,18 +255,17 @@ final class PiPController: NSObject {
     @ObservationIgnored var removeFade: (() -> [String])?
     @ObservationIgnored private var fadeFound: [String] = []
 
-    /// Hlídá prvních ~0,6 s po návratu z PiP každý snímek: systém přidává animaci průhlednosti
+    /// Hlídá prvních ~0,3 s po návratu z PiP každý snímek: systém přidává animaci průhlednosti
     /// až během dokončování přechodu.
     private func suppressFadeIn() {
         fadeFound = removeFade?() ?? []
         Task {
-            for _ in 0..<36 {
+            // Jen krátce po předání obrazu; později už by zásah mohl obraz naopak shodit.
+            let deadline = Date.now.addingTimeInterval(0.3)
+            while Date.now < deadline {
                 try? await Task.sleep(for: .milliseconds(16))
                 guard !isActive else { return }
                 for item in removeFade?() ?? [] where !fadeFound.contains(item) { fadeFound.append(item) }
-            }
-            if PlaybackPreferences.skipDiagnostics {
-                message = (message.map { $0 + " · " } ?? "") + "Animace: " + (fadeFound.isEmpty ? "žádná" : fadeFound.prefix(6).joined(separator: ", "))
             }
         }
     }
@@ -612,8 +611,9 @@ extension PiPController: AVPictureInPictureControllerDelegate {
             starting?.cancel()
             starting = nil
             isStarting = false
+            // Zástupný obrázek systému zůstává během PiP vidět; schová se až při návratu,
+            // aby nedoznível přes obraz.
             placeholderFound = []
-            suppressPlaceholder()
         }
     }
 
