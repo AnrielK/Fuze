@@ -454,10 +454,10 @@ final class PiPController: NSObject {
         // Zástupné snímky by se pletly se snímky z mpv.
         layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
         layer.isHidden = false
-        // HDR passthrough (Nastavení): na celé obrazovce rozšířený jas displeje (EDR). Okno PiP ho
-        // od systému nedostane, tam je HDR vždy převedené do SDR, a proto tmavší. Vypnuté
-        // = i v přehrávači SDR, oba obrazy pak vypadají stejně.
-        layer.wantsExtendedDynamicRangeContent = hdr
+        // EDR vždy zapnuté: s vypnutým (pokus o SDR podle přepínače HDR passthrough) bylo okno
+        // PiP tmavší i u SDR videa. Přepínač HDR passthrough proto u výstupu AVFoundation neplatí.
+        _ = hdr
+        layer.wantsExtendedDynamicRangeContent = true
         layoutLayer()
         setInlineHidden?(true)
     }
