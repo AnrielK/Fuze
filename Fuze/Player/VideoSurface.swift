@@ -171,6 +171,24 @@ final class PlayerContainerView: UIView {
         return found
     }
 
+    /// Po návratu z PiP systém nechá obraz v přehrávači „naběhnout“ z černé (animace průhlednosti
+    /// na vrstvě PiP / jejích podvrstvách): obraz pak problikne tmou. Animace se zruší, obraz je hned vidět.
+    /// Vrací, co se našlo (diagnostika).
+    func removeFadeAnimations() -> [String] {
+        var found: [String] = []
+        for sub in Self.descendants(of: pipLayer) where !sub.isHidden {
+            if let keys = sub.animationKeys(), !keys.isEmpty {
+                found.append("\(type(of: sub)):" + keys.joined(separator: "+"))
+                sub.removeAllAnimations()
+            }
+        }
+        if pipLayer.opacity < 1 {
+            found.append("opacity \(pipLayer.opacity)")
+            pipLayer.opacity = 1
+        }
+        return found
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil { onWindow?() }
@@ -197,6 +215,7 @@ struct VideoSurface: UIViewRepresentable {
         }
         player.pip.hidePlaceholder = { [weak view] in view?.hideForeignLayers() ?? [] }
         player.pip.markLayers = { [weak view] in view?.markBaseline() }
+        player.pip.removeFade = { [weak view] in view?.removeFadeAnimations() ?? [] }
         player.pip.hideCover = { [weak view] in
             guard let view, !view.cover.isHidden else { return }
             // Krátké prolnutí: kryt nezmizí skokem (žádné probliknutí snímku).

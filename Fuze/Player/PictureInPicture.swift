@@ -249,6 +249,25 @@ final class PiPController: NSObject {
     @ObservationIgnored var hidePlaceholder: (() -> [String])?
     /// Zapamatuje si vrstvy obrazu před startem PiP (co přibude potom, je od systému).
     @ObservationIgnored var markLayers: (() -> Void)?
+    /// Zruší animaci „naběhnutí z černé“ na obrazu po návratu z PiP; vrací, co našla.
+    @ObservationIgnored var removeFade: (() -> [String])?
+    @ObservationIgnored private var fadeFound: [String] = []
+
+    /// Hlídá prvních ~0,6 s po návratu z PiP každý snímek: systém přidává animaci průhlednosti
+    /// až během dokončování přechodu.
+    private func suppressFadeIn() {
+        fadeFound = removeFade?() ?? []
+        Task {
+            for _ in 0..<36 {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard !isActive else { return }
+                for item in removeFade?() ?? [] where !fadeFound.contains(item) { fadeFound.append(item) }
+            }
+            if PlaybackPreferences.skipDiagnostics {
+                message = (message.map { $0 + " · " } ?? "") + "Animace: " + (fadeFound.isEmpty ? "žádná" : fadeFound.prefix(6).joined(separator: ", "))
+            }
+        }
+    }
     /// Co se našlo za zástupce při posledním PiP (diagnostika).
     @ObservationIgnored private var placeholderFound: [String] = []
 
@@ -634,7 +653,12 @@ extension PiPController: AVPictureInPictureControllerDelegate {
             // Zavření křížkem video zastaví; návrat do aplikace (tlačítkem v PiP i otevřením
             // aplikace) ho nechá hrát.
             let returned = restoring || UIApplication.shared.applicationState != .background
+            let diagnostics = message
             finish(resume: returned, message: nil)
+            if returned, direct || inlineMode {
+                if PlaybackPreferences.skipDiagnostics { message = diagnostics }
+                suppressFadeIn()
+            }
         }
     }
 
