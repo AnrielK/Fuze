@@ -30,8 +30,9 @@ enum OrientationLock {
                     controller = current.presentedViewController
                 }
             }
-            if mask == .portrait {
-                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+            // Jen na výšku / jen na šířku: otočit hned, nečekat na pohyb telefonu.
+            if mask == .portrait || mask == .landscape {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
             }
         }
     }

@@ -67,7 +67,7 @@ struct PlayerScreen: View {
             .onAppear {
                 try? AVAudioSession.sharedInstance().setActive(true)
                 UIApplication.shared.isIdleTimerDisabled = true
-                OrientationLock.set(.allButUpsideDown)
+                OrientationLock.set(PlaybackPreferences.landscapeOnly ? .landscape : .allButUpsideDown)
             }
             .onDisappear {
                 OrientationLock.set(.portrait)

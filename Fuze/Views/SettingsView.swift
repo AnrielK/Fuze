@@ -307,6 +307,7 @@ struct PlayerSettingsView: View {
     @AppStorage(P.skipSegmentsKey) private var skipSegments = true
     @AppStorage(P.autoSkipKey) private var autoSkip = false
     @AppStorage(P.skipDiagnosticsKey) private var skipDiagnostics = false
+    @AppStorage(P.landscapeOnlyKey) private var landscapeOnly = false
     @AppStorage(P.autoPiPKey) private var autoPiP = true
     @AppStorage(P.pipFromMemoryKey) private var pipFromMemory = false
     @AppStorage(P.avfoundationOutputKey) private var avfoundationOutput = true
@@ -354,6 +355,12 @@ struct PlayerSettingsView: View {
                 Text("Úvod a titulky")
             } footer: {
                 Text("Úvod, shrnutí a začátek závěrečných titulků se hledají v kapitolách souboru, v komunitních databázích TheIntroDB a IntroDB a podle konce dialogů v titulcích. Během úvodu se ukáže Přeskočit úvod, od začátku titulků Další díl. Když se nic nenajde, platí čas nastavený výše.")
+            }
+
+            Section {
+                Toggle("Přehrávat jen na šířku", isOn: $landscapeOnly)
+            } footer: {
+                Text("Přehrávač se otevře rovnou na šířku a na výšku se neotočí. Platí od dalšího spuštění videa.")
             }
 
             Section {
