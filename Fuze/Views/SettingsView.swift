@@ -309,8 +309,6 @@ struct PlayerSettingsView: View {
     @AppStorage(P.skipDiagnosticsKey) private var skipDiagnostics = false
     @AppStorage(P.landscapeOnlyKey) private var landscapeOnly = false
     @AppStorage(P.autoPiPKey) private var autoPiP = true
-    @AppStorage(P.pipFromMemoryKey) private var pipFromMemory = false
-    @AppStorage(P.avfoundationOutputKey) private var avfoundationOutput = true
     @AppStorage(P.pipSubtitlesKey) private var pipSubtitles = false
     @AppStorage(P.defaultPlayerKey) private var defaultPlayer = P.Player.fuze.rawValue
     @AppStorage(P.audioKey) private var audio = ""
@@ -334,22 +332,16 @@ struct PlayerSettingsView: View {
 
             Section {
                 Toggle("Při odchodu na plochu", isOn: $autoPiP)
-                Toggle("Výstup AVFoundation (PiP bez přepínání)", isOn: $avfoundationOutput)
-                Toggle("Titulky i v okně PiP (mění barvy)", isOn: $pipSubtitles)
-                    .disabled(!avfoundationOutput)
-                Toggle("Obraz z paměti (vždy připravené)", isOn: $pipFromMemory)
-                    .disabled(avfoundationOutput)
+                Toggle("Titulky i v okně PiP", isOn: $pipSubtitles)
             } header: {
                 Text("Obraz v obraze")
             } footer: {
-                Text("Při odchodu na plochu video pokračuje v malém okně (i stahování torrentu). Výstup AVFoundation: mpv posílá obraz rovnou do systémové vrstvy (vo=avfoundation), okno se otevírá hned a v plné kvalitě; místo Metalu (gpu-next) ale HDR převádí systém. Titulky v okně PiP: skládají se do každého snímku, ten se ale převádí přes Core Image a okno má pak tmavší a jiné barvy než přehrávač. Obraz z paměti: video se i v přehrávači kreslí do paměti, takže okno se otevře vždy a hned. Obraz je ale v nejvýš 1080p bez HDR a víc to bere baterii. Platí od dalšího spuštění videa.")
+                Text("Při odchodu na plochu video pokračuje v malém okně, i stahování torrentu. Titulky v okně PiP se skládají přímo do obrazu; okno pak může mít trochu tmavší a jiné barvy než přehrávač. Platí od dalšího spuštění videa.")
             }
 
             Section {
                 Toggle("Rozpoznat úvod a titulky", isOn: $skipSegments)
                 Toggle("Automaticky přeskočit úvod a shrnutí", isOn: $autoSkip)
-                    .disabled(!skipSegments)
-                Toggle("Ukázat rozpoznávání v přehrávači", isOn: $skipDiagnostics)
                     .disabled(!skipSegments)
             } header: {
                 Text("Úvod a titulky")
@@ -410,6 +402,14 @@ struct PlayerSettingsView: View {
                       ? "HDR10 a HLG se pošlou na displej v plném rozsahu jasu, po vypnutí se převedou do SDR. "
                       : "Tento displej HDR neumí, HDR video se převede do SDR. ")
                      + "Vyrovnávací paměť se plní dopředu i během pauzy, třetina zůstává pro skok zpátky a obraz v obraze.")
+            }
+
+            Section {
+                Toggle("Ukázat diagnostiku v přehrávači", isOn: $skipDiagnostics)
+            } header: {
+                Text("Diagnostika")
+            } footer: {
+                Text("Přehrávač ukáže, co našlo rozpoznávání úvodu a titulků, a hlášky obrazu v obraze. Slouží k hledání chyb.")
             }
         }
         .navigationTitle("Přehrávač")

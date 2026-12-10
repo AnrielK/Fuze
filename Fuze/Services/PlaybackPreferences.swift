@@ -45,12 +45,12 @@ enum PlaybackPreferences {
     static let autoPiPKey = "autoPiP"
     /// Obraz se kreslí z paměti i v přehrávači, okno PiP je tak pořád připravené.
     static let pipFromMemoryKey = "pipFromMemory"
-    static var pipFromMemory: Bool { defaults.bool(forKey: pipFromMemoryKey) }
+    static var pipFromMemory: Bool { false }
     static var autoPiP: Bool { defaults.object(forKey: autoPiPKey) as? Bool ?? true }
     /// mpv kreslí přes `vo=avfoundation` přímo do vrstvy PiP (místo Metalu a přepínání výstupu).
     /// Projeví se při dalším spuštění přehrávače.
     static let avfoundationOutputKey = "mpvAVFoundationOutput"
-    static var avfoundationOutput: Bool { defaults.object(forKey: avfoundationOutputKey) as? Bool ?? true }
+    static var avfoundationOutput: Bool { true }
     /// Titulky skládané přímo do snímku (vidět i v okně PiP). Každý snímek se pak ale převádí
     /// přes Core Image (16bit float, jiný barevný prostor), takže okno PiP má jiné barvy a jas.
     /// Vypnuté: snímky jdou z dekodéru beze změny, titulky jsou jen v přehrávači.
@@ -173,7 +173,7 @@ enum PlaybackPreferences {
     // MARK: Výchozí přehrávač
 
     enum Player: String, CaseIterable, Identifiable {
-        case fuze, vlcKit, aether, infuse, vlc, outplayer, senplayer, vidhub
+        case fuze, vlcKit, aether, infuse, vlc
         var id: String { rawValue }
 
         /// Přehrává se přímo ve Fuze (vlastní přehrávač nebo VLC v aplikaci).
@@ -206,11 +206,8 @@ enum PlaybackPreferences {
             case .fuze: "Fuze (v aplikaci)"
             case .vlcKit: "VLC (v aplikaci)"
             case .aether: "AetherEngine (v aplikaci, zkušebně)"
-            case .infuse: "Infuse"
+            case .infuse: "Infuse (aplikace)"
             case .vlc: "VLC (aplikace)"
-            case .outplayer: "Outplayer"
-            case .senplayer: "SenPlayer"
-            case .vidhub: "VidHub"
             }
         }
 
@@ -222,9 +219,6 @@ enum PlaybackPreferences {
             case .fuze, .vlcKit, .aether: return nil
             case .infuse: return URL(string: "infuse://x-callback-url/play?url=\(encoded)")
             case .vlc: return URL(string: "vlc-x-callback://x-callback-url/stream?url=\(encoded)")
-            case .outplayer: return URL(string: "outplayer://\(stream)")
-            case .senplayer: return URL(string: "senplayer://x-callback-url/play?url=\(encoded)")
-            case .vidhub: return URL(string: "open-vidhub://x-callback-url/open?url=\(encoded)")
             }
         }
     }
