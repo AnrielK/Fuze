@@ -200,23 +200,23 @@ public final class AetherHost: NSObject {
 }
 
 extension AetherHost: AVPictureInPictureControllerDelegate {
-    nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+    public nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
         MainActor.assumeIsolated { engine?.pictureInPictureActive = true }
     }
 
-    nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+    public nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         MainActor.assumeIsolated {
             engine?.pictureInPictureActive = false
             rebuildPiP()
         }
     }
 
-    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
+    public nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
                                                 failedToStartPictureInPictureWithError error: any Error) {
         MainActor.assumeIsolated { engine?.pictureInPictureActive = false }
     }
 
-    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
+    public nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
                                                 restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
         completionHandler(true)
     }
