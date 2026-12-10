@@ -120,11 +120,36 @@ public final class AetherHost: NSObject {
         if image !== cueImage { cueImage = image }
     }
 
-    public func load(url: URL, headers: [String: String], start: Double?) async {
+    /// Soubor titulků pro přehrávač (doplněk, OpenSubtitles); místní i http(s).
+    public struct SubtitleFile: Sendable {
+        public let url: URL
+        public let name: String
+        public let language: String
+        public init(url: URL, name: String, language: String) {
+            self.url = url
+            self.name = name
+            self.language = language
+        }
+    }
+
+    /// - `subtitles`: titulky známé před spuštěním; jen ty (a vložené ve videu) se dostanou
+    ///   i do okna PiP (WebVTT rendice v HLS pro AVPlayer).
+    /// - `select`: index v `subtitles`, který se rovnou zapne; jinak podle `languages`.
+    public func load(url: URL, headers: [String: String], start: Double?,
+                     subtitles: [SubtitleFile] = [], select: Int? = nil, languages: [String] = []) async {
         guard let engine else { return }
+        var options = LoadOptions(httpHeaders: headers)
+        options.prepareNativeSubtitles = true
+        options.externalSubtitles = subtitles.map(Self.track)
+        options.nativeSubtitlePreferredLanguages = languages
+        if let select, subtitles.indices.contains(select) {
+            options.initialSubtitleTrackID = AetherEngine.externalSubtitleTrackIDBase + select
+        } else {
+            options.preferredSubtitleLanguages = languages
+        }
+        for file in subtitles { addedSubtitles.insert(file.url.absoluteString) }
         do {
-            try await engine.load(url: url, startPosition: (start ?? 0) > 5 ? start : nil,
-                                  options: LoadOptions(httpHeaders: headers))
+            try await engine.load(url: url, startPosition: (start ?? 0) > 5 ? start : nil, options: options)
             engine.play()
         } catch is CancellationError {
         } catch {
@@ -132,12 +157,29 @@ public final class AetherHost: NSObject {
         }
     }
 
-    /// Titulky od doplňků; hlavičky streamu se jim neposílají (jiný server).
-    public func addSubtitle(url: URL, name: String, language: String) {
-        guard let engine, !addedSubtitles.contains(url.absoluteString),
-              ["http", "https"].contains(url.scheme?.lowercased()) else { return }
-        addedSubtitles.insert(url.absoluteString)
-        _ = engine.addExternalSubtitleTrack(ExternalSubtitleTrack(url: url, name: name, language: language, httpHeaders: [:]))
+    /// Titulky přidané za běhu. Aby byly vidět i v okně PiP, přehrávač se na místě znovu sestaví
+    /// (krátké přerušení); na softwarové cestě to není potřeba, titulky do okna skládá engine.
+    public func addSubtitle(_ file: SubtitleFile, select: Bool) async {
+        guard let engine, !addedSubtitles.contains(file.url.absoluteString) else { return }
+        addedSubtitles.insert(file.url.absoluteString)
+        let info = engine.addExternalSubtitleTrack(Self.track(file))
+        guard select else { return }
+        engine.selectSubtitleTrack(index: info.id)
+        if engine.videoRoute == .loopback {
+            try? await engine.reloadAtCurrentPosition()
+        }
+    }
+
+    private static func track(_ file: SubtitleFile) -> ExternalSubtitleTrack {
+        // Hlavičky streamu cizímu serveru titulků neposílat.
+        ExternalSubtitleTrack(url: file.url, name: file.name, language: file.language,
+                              httpHeaders: file.url.isFileURL ? nil : [:])
+    }
+
+    public private(set) var rate: Float = 1
+    public func setRate(_ value: Float) {
+        rate = value
+        engine?.setRate(value)
     }
 
     public func togglePause() {
@@ -201,19 +243,27 @@ public final class AetherHost: NSObject {
 
 extension AetherHost: AVPictureInPictureControllerDelegate {
     public nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
-        MainActor.assumeIsolated { engine?.pictureInPictureActive = true }
+        MainActor.assumeIsolated {
+            engine?.pictureInPictureActive = true
+            // Titulky v okně PiP kreslí AVKit z WebVTT rendic (overlay aplikace tam vidět není).
+            engine?.setNativeSubtitleRendering(true)
+        }
     }
 
     public nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         MainActor.assumeIsolated {
             engine?.pictureInPictureActive = false
+            engine?.setNativeSubtitleRendering(false)
             rebuildPiP()
         }
     }
 
     public nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
                                                 failedToStartPictureInPictureWithError error: any Error) {
-        MainActor.assumeIsolated { engine?.pictureInPictureActive = false }
+        MainActor.assumeIsolated {
+            engine?.pictureInPictureActive = false
+            engine?.setNativeSubtitleRendering(false)
+        }
     }
 
     public nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,

@@ -16,6 +16,11 @@ enum StreamResolver {
         }
     }
 
+    private struct Direct: Decodable {
+        let provider: String?
+        let url: String
+    }
+
     private struct Info: Decodable {
         let provider: String
         let ident: String
@@ -45,6 +50,13 @@ enum StreamResolver {
         }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
+        // Fastshare / Hellspy: server vrátí přímý odkaz (bez přesměrování). Přehrávač pak posílá
+        // hlavičky doplňku (u Fastshare cookie s přihlášením) rovnou na cíl – AVPlayer/URLSession
+        // vlastní Cookie hlavičku přes přesměrování spolehlivě nepřenese.
+        if let direct = try? decoder.decode(Direct.self, from: data), direct.provider != "webshare",
+           let target = URL(string: direct.url), ["http", "https"].contains(target.scheme?.lowercased()) {
+            return target
+        }
         guard let info = try? decoder.decode(Info.self, from: data), info.provider == "webshare" else { return url }
 
         if info.tokenAlive == false {
