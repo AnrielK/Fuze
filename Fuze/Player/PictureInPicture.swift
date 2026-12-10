@@ -286,6 +286,7 @@ final class PiPController: NSObject {
         let player = self.player
         let direct = self.direct
         coverFrames = 0
+        restoredFromBackground = UIApplication.shared.applicationState != .active
         liveCover = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
@@ -304,28 +305,41 @@ final class PiPController: NSObject {
 
     @ObservationIgnored private var coverFrames = 0
     @ObservationIgnored private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
+    /// Na pozadí GPU používat nesmí: převod snímku pak jde přes procesor.
+    @ObservationIgnored private lazy var cpuContext = CIContext(options: [.cacheIntermediates: false, .useSoftwareRenderer: true])
+    /// Návrat z PiP začal s aplikací na pozadí (návrat z plochy).
+    @ObservationIgnored private var restoredFromBackground = false
 
     /// Snímek, který vrstva s videem právě ukazuje (iOS 17+), převedený na obrázek.
     private func displayedFrame() -> UIImage? {
         guard let buffer = layer.sampleBufferRenderer.displayedPixelBuffer() else { return nil }
         let image = CIImage(cvPixelBuffer: buffer)
-        guard let cgImage = ciContext.createCGImage(image, from: image.extent) else { return nil }
+        let context = UIApplication.shared.applicationState == .active ? ciContext : cpuContext
+        guard let cgImage = context.createCGImage(image, from: image.extent) else { return nil }
         return UIImage(cgImage: cgImage)
     }
 
     private func stopLiveCover() {
         let running = liveCover
         liveCover = nil
+        let fromBackground = restoredFromBackground
         Task {
+            // Z plochy: obraz aplikace se ukáže, až je zase aktivní; do té doby se jen čeká
+            // (snímky se dál obnovují) a výdrž je delší, systém tam předává obraz pomaleji.
+            if UIApplication.shared.applicationState != .active {
+                for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification) {
+                    break
+                }
+            }
             // Snímky se obnovují dál (vrstva už ukazuje živé video), takže kryt nezamrzne;
             // přes „naběhnutí z tmy“ a pak prolnutí (0,15 s) do živého obrazu.
-            try? await Task.sleep(for: .milliseconds(150))
+            try? await Task.sleep(for: .milliseconds(fromBackground ? 350 : 150))
             guard !self.isActive else { running?.cancel(); return }
             self.hideCover?()
             try? await Task.sleep(for: .milliseconds(160))
             running?.cancel()
-            if PlaybackPreferences.skipDiagnostics, self.coverFrames == 0 {
-                self.message = "Kryt při návratu: žádný snímek."
+            if PlaybackPreferences.skipDiagnostics, self.coverFrames == 0 || fromBackground {
+                self.message = "Kryt při návratu: \(self.coverFrames) snímků" + (fromBackground ? ", z plochy" : "") + "."
             }
         }
     }
