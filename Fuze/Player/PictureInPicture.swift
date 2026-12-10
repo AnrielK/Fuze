@@ -259,18 +259,21 @@ final class PiPController: NSObject {
 
     /// Hlídá prvních ~0,3 s po návratu z PiP každý snímek: systém přidává animaci průhlednosti
     /// až během dokončování přechodu.
-    private func suppressFadeIn() {
-        fadeFound = removeFade?() ?? []
+    private func suppressFadeIn(seconds: Double = 0.5) {
+        for item in removeFade?() ?? [] where !fadeFound.contains(item) { fadeFound.append(item) }
+        fadeGeneration += 1
+        let generation = fadeGeneration
         Task {
-            // Jen krátce po předání obrazu; později už by zásah mohl obraz naopak shodit.
-            let deadline = Date.now.addingTimeInterval(0.3)
-            while Date.now < deadline {
-                try? await Task.sleep(for: .milliseconds(16))
-                guard !isActive else { return }
+            // Jen kolem předání obrazu z okna PiP; později už by zásah mohl obraz naopak shodit.
+            let deadline = Date.now.addingTimeInterval(seconds)
+            while Date.now < deadline, generation == fadeGeneration {
+                try? await Task.sleep(for: .milliseconds(8))
+                guard !isActive || restoring else { return }
                 for item in removeFade?() ?? [] where !fadeFound.contains(item) { fadeFound.append(item) }
             }
         }
     }
+    @ObservationIgnored private var fadeGeneration = 0
     /// Co se našlo za zástupce při posledním PiP (diagnostika).
     @ObservationIgnored private var placeholderFound: [String] = []
 
@@ -398,6 +401,7 @@ final class PiPController: NSObject {
             + "snímků \(renderer.frameCount), vrstva \(layer.sampleBufferRenderer.status == .failed ? "chyba" : "ok"), "
             + "pauza \(player?.isPaused == true ? "ano" : "ne")"
             + (direct ? ", výstup avfoundation" : "")
+            + (fadeFound.isEmpty ? "" : ", návrat: " + fadeFound.prefix(4).joined(separator: " "))
     }
 
     /// Kreslení do paměti zapnuté předem, už při začátku odchodu na plochu.
@@ -630,6 +634,9 @@ extension PiPController: AVPictureInPictureControllerDelegate {
         MainActor.assumeIsolated {
             restoring = true
             placeholderFound += hidePlaceholder?() ?? []
+            fadeFound = []
+            // Hlídá celou animaci návratu (předání obrazu přijde až na jejím konci).
+            if inlineMode { suppressFadeIn(seconds: 2) }
             var unique: [String] = []
             for name in placeholderFound where !unique.contains(name) { unique.append(name) }
             let hidden = unique.contains { $0.hasPrefix("uvnitř:") }
@@ -669,7 +676,7 @@ extension PiPController: AVPictureInPictureControllerDelegate {
             finish(resume: returned, message: nil)
             if returned, direct || inlineMode {
                 if PlaybackPreferences.skipDiagnostics { message = diagnostics }
-                suppressFadeIn()
+                suppressFadeIn(seconds: 0.5)
             }
         }
     }

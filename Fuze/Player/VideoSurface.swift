@@ -198,21 +198,37 @@ final class PlayerContainerView: UIView {
     /// Vrací, co se našlo (diagnostika).
     func removeFadeAnimations() -> [String] {
         var found: [String] = []
-        // Jen animace průhlednosti (naběhnutí z černé); ostatní systémové animace zůstanou.
-        for sub in Self.descendants(of: pipLayer) where !sub.isHidden {
-            for key in sub.animationKeys() ?? [] {
-                guard let animation = sub.animation(forKey: key) else { continue }
-                let path = (animation as? CAPropertyAnimation)?.keyPath ?? key
-                guard path.contains("opacity") || key.contains("opacity") || key.lowercased().contains("fade") else { continue }
+        func isFade(_ layer: CALayer, _ key: String) -> Bool {
+            let path = (layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath ?? key
+            return path.contains("opacity") || key.contains("opacity") || key.lowercased().contains("fade")
+                || path == "hidden" || path == "backgroundColor"
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // Zástupce systému (černé pozadí s nápisem) musí zůstat schovaný: AVKit ho při předání
+        // obrazu zase ukazuje a nechává pomalu mizet přes video – to je to „naběhnutí z tmy“.
+        for item in hiddenByUs {
+            guard let placeholder = item.value else { continue }
+            if !placeholder.isHidden { found.append("zástupce znovu vidět:\(type(of: placeholder))") }
+            placeholder.removeAllAnimations()
+            placeholder.isHidden = true
+        }
+        let placeholders = Set(hiddenByUs.compactMap { $0.value }.map(ObjectIdentifier.init))
+        // Obraz videa (vrstva PiP a její vnitřní vrstvy) a cesta k oknu: jen animace průhlednosti.
+        var chain: [CALayer] = Self.descendants(of: pipLayer).filter { !placeholders.contains(ObjectIdentifier($0)) }
+        var ancestor: CALayer? = layer
+        while let current = ancestor { chain.append(current); ancestor = current.superlayer }
+        for sub in chain where !sub.isHidden {
+            for key in sub.animationKeys() ?? [] where isFade(sub, key) {
                 found.append("\(type(of: sub)):" + key)
                 sub.removeAnimation(forKey: key)
-                if sub.opacity < 1 { sub.opacity = 1 }
             }
         }
         if pipLayer.opacity < 1 {
             found.append("opacity \(pipLayer.opacity)")
             pipLayer.opacity = 1
         }
+        CATransaction.commit()
         return found
     }
 
