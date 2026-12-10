@@ -307,7 +307,7 @@ final class PiPController: NSObject {
 
     /// Snímek, který vrstva s videem právě ukazuje (iOS 17+), převedený na obrázek.
     private func displayedFrame() -> UIImage? {
-        guard let buffer = layer.sampleBufferRenderer.copyDisplayedPixelBuffer() else { return nil }
+        guard let buffer = layer.sampleBufferRenderer.displayedPixelBuffer() else { return nil }
         let image = CIImage(cvPixelBuffer: buffer)
         guard let cgImage = ciContext.createCGImage(image, from: image.extent) else { return nil }
         return UIImage(cgImage: cgImage)
