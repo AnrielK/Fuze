@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 import AVKit
 import Combine
-#if canImport(AetherEngine)
-import AetherEngine
+#if canImport(AetherBridge)
+import AetherBridge
 #endif
 
 /// Třetí přehrávač v aplikaci (zkušební): AetherEngine. FFmpeg demux + VideoToolbox; MKV se za běhu
@@ -19,7 +19,7 @@ struct AetherPlayerScreen: View {
     @Environment(AddonStore.self) private var addons
     @Environment(WatchStore.self) private var watch
 
-    #if canImport(AetherEngine)
+    #if canImport(AetherBridge)
     @State private var host = AetherHost()
     #endif
     @State private var showControls = true
@@ -31,10 +31,8 @@ struct AetherPlayerScreen: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            #if canImport(AetherEngine)
-            if let engine = host.engine {
-                AetherVideoContainer(engine: engine, host: host).ignoresSafeArea()
-            }
+            #if canImport(AetherBridge)
+            AetherVideoContainer(host: host).ignoresSafeArea()
             subtitleOverlay
             if host.isBuffering && host.error == nil {
                 ProgressView().controlSize(.large).tint(.white)
@@ -57,19 +55,22 @@ struct AetherPlayerScreen: View {
         }
         .statusBarHidden(!showControls)
         .persistentSystemOverlays(.hidden)
-        #if canImport(AetherEngine)
+        #if canImport(AetherBridge)
         .task {
             let url: URL
             do { url = try await StreamResolver.resolve(playback.url) } catch {
                 host.error = error.localizedDescription
                 return
             }
+            host.autoPiP = PlaybackPreferences.autoPiP
             await host.load(url: url, headers: playback.headers, start: watch.position(for: context))
             var subtitles = playback.subtitles
             if context.item.type != WebDAVFile.type {
                 subtitles += await addons.subtitles(type: context.item.type, id: context.videoID)
             }
-            host.addSubtitles(subtitles)
+            for item in subtitles {
+                if let url = URL(string: item.url) { host.addSubtitle(url: url, name: item.languageName, language: item.lang) }
+            }
         }
         .task(id: interaction) {
             try? await Task.sleep(for: .seconds(5))
@@ -91,7 +92,7 @@ struct AetherPlayerScreen: View {
         #endif
     }
 
-    #if canImport(AetherEngine)
+    #if canImport(AetherBridge)
     /// Titulky kreslí aplikace (engine dává jen texty a obrázky s časy).
     @ViewBuilder
     private var subtitleOverlay: some View {
@@ -236,234 +237,11 @@ struct AetherPlayerScreen: View {
     }
 }
 
-#if canImport(AetherEngine)
-
-/// Obal AetherEngine pro SwiftUI: stav z jeho Combine publisherů, ovládání a obraz v obraze.
-@MainActor @Observable
-final class AetherHost: NSObject {
-    struct Track: Identifiable {
-        let id: Int
-        let name: String
-    }
-
-    var time = 0.0
-    var duration = 0.0
-    var isPlaying = false
-    var isBuffering = true
-    var hasEnded = false
-    var error: String?
-    var audioTracks: [Track] = []
-    var subtitleTracks: [Track] = []
-    var activeAudio: Int?
-    var activeSubtitle: Int?
-    var cueText = ""
-    var cueImage: CGImage?
-    var pipAvailable = false
-    var routeName = "…"
-
-    @ObservationIgnored let engine: AetherEngine?
-    @ObservationIgnored private var cancellables: Set<AnyCancellable> = []
-    @ObservationIgnored private var cues: [SubtitleCue] = []
-    @ObservationIgnored private var pip: AVPictureInPictureController?
-    @ObservationIgnored private var pipLayer: AnyObject?
-    @ObservationIgnored private var addedSubtitles = Set<String>()
-
-    override init() {
-        let engine = try? AetherEngine()
-        self.engine = engine
-        super.init()
-        guard let engine else {
-            error = "AetherEngine se nepodařilo spustit."
-            return
-        }
-        engine.nativeAudioSessionActivationEnabled = true
-        engine.$state.sink { [weak self] state in self?.apply(state) }.store(in: &cancellables)
-        engine.$isBuffering.sink { [weak self] in self?.isBuffering = $0 }.store(in: &cancellables)
-        engine.$duration.sink { [weak self] in self?.duration = $0 }.store(in: &cancellables)
-        engine.clock.$currentTime.sink { [weak self] in self?.time = $0 }.store(in: &cancellables)
-        engine.clock.$sourceTime.sink { [weak self] in self?.updateCue(at: $0) }.store(in: &cancellables)
-        engine.$subtitleCues.sink { [weak self] in
-            self?.cues = $0
-            self?.updateCue(at: engine.clock.sourceTime)
-        }.store(in: &cancellables)
-        engine.$audioTracks.sink { [weak self] in self?.audioTracks = $0.map(Self.track) }.store(in: &cancellables)
-        engine.$subtitleTracks.sink { [weak self] in self?.subtitleTracks = $0.map(Self.track) }.store(in: &cancellables)
-        engine.$activeAudioTrackIndex.sink { [weak self] in self?.activeAudio = $0 }.store(in: &cancellables)
-        engine.$activeSubtitleTrackIndex.sink { [weak self] in self?.activeSubtitle = $0 }.store(in: &cancellables)
-        engine.$videoRoute.sink { [weak self] route in
-            let name: String
-            switch route {
-            case .loopback: name = "AVPlayer (HLS)"
-            case .remoteBypass: name = "AVPlayer"
-            case .software: name = "software"
-            case .audio: name = "zvuk"
-            default: name = "…"
-            }
-            self?.routeName = name
-            self?.rebuildPiP()
-        }.store(in: &cancellables)
-        engine.$softwarePiPSource.sink { [weak self] _ in
-            Task { @MainActor in self?.rebuildPiP() }
-        }.store(in: &cancellables)
-        engine.$hasFirstFrameReadyForDisplay.sink { [weak self] ready in
-            if ready { Task { @MainActor in self?.rebuildPiP() } }
-        }.store(in: &cancellables)
-    }
-
-    private static func track(_ info: TrackInfo) -> Track {
-        var name = info.name.isEmpty ? (info.language ?? "Stopa \(info.id)") : info.name
-        if let language = info.language, !info.name.isEmpty, !name.localizedCaseInsensitiveContains(language) {
-            name += " (\(language))"
-        }
-        if info.channels > 0 { name += " · \(info.channels) ch" }
-        if info.isAtmos { name += " · Atmos" }
-        return Track(id: info.id, name: name)
-    }
-
-    private func apply(_ state: PlaybackState) {
-        isPlaying = state == .playing
-        if state == .ended { hasEnded = true }
-        if case .error(let message) = state { error = message }
-        if state == .playing || state == .paused { isBuffering = engine?.isBuffering ?? false }
-        pip?.invalidatePlaybackState()
-    }
-
-    private func updateCue(at time: Double) {
-        let active = cues.filter { $0.startTime <= time && time < $0.endTime }
-        var lines: [String] = []
-        var image: CGImage?
-        for cue in active {
-            switch cue.body {
-            case .text(let text): lines.append(text)
-            case .richText(let runs): lines.append(runs.map(\.text).joined())
-            case .image(let picture): image = picture.cgImage
-            }
-        }
-        let text = lines.joined(separator: "\n")
-        if text != cueText { cueText = text }
-        if image !== cueImage { cueImage = image }
-    }
-
-    func load(url: URL, headers: [String: String], start: Double?) async {
-        guard let engine else { return }
-        do {
-            try await engine.load(url: url, startPosition: (start ?? 0) > 5 ? start : nil,
-                                  options: LoadOptions(httpHeaders: headers))
-            engine.play()
-        } catch is CancellationError {
-        } catch {
-            self.error = "Video nejde přehrát: \(error.localizedDescription)"
-        }
-    }
-
-    /// Titulky od doplňků; hlavičky streamu se jim neposílají (jiný server).
-    func addSubtitles(_ items: [SubtitleItem]) {
-        guard let engine else { return }
-        for item in items where !addedSubtitles.contains(item.url) {
-            guard let url = URL(string: item.url), ["http", "https"].contains(url.scheme?.lowercased()) else { continue }
-            addedSubtitles.insert(item.url)
-            _ = engine.addExternalSubtitleTrack(ExternalSubtitleTrack(url: url, name: item.languageName, language: item.lang,
-                                                                       httpHeaders: [:]))
-        }
-    }
-
-    func togglePause() {
-        guard let engine else { return }
-        engine.state == .playing ? engine.pause() : engine.play()
-    }
-
-    func skip(_ seconds: Double) { seek(to: max(time + seconds, 0)) }
-
-    func seek(to seconds: Double) {
-        guard let engine else { return }
-        time = seconds
-        Task { await engine.seek(to: seconds) }
-    }
-
-    func selectAudio(_ index: Int?) {
-        guard let index else { return }
-        engine?.selectAudioTrack(index: index)
-    }
-
-    func selectSubtitle(_ index: Int?) {
-        if let index { engine?.selectSubtitleTrack(index: index) } else { engine?.clearSubtitle() }
-    }
-
-    func stop() {
-        pip?.stopPictureInPicture()
-        engine?.stop()
-    }
-
-    // MARK: Obraz v obraze
-
-    func startPiP() {
-        guard let pip, pip.isPictureInPicturePossible else { return }
-        pip.startPictureInPicture()
-    }
-
-    /// Softwarová cesta: vrstva se vzorky od enginu; nativní: AVPlayerLayer. Po každém přenačtení nový ovladač.
-    fileprivate func rebuildPiP() {
-        guard let engine, !(engine.pictureInPictureActive) else { return }
-        let controller: AVPictureInPictureController?
-        let layer: AnyObject?
-        if let source = engine.softwarePiPSource {
-            layer = source.layer
-            controller = layer === pipLayer ? pip : source.makePictureInPictureController()
-        } else if let playerLayer = engine.nativePlayerLayer {
-            layer = playerLayer
-            controller = layer === pipLayer ? pip : AVPictureInPictureController(playerLayer: playerLayer)
-        } else {
-            layer = nil
-            controller = nil
-        }
-        if controller !== pip {
-            pip = controller
-            controller?.delegate = self
-            controller?.canStartPictureInPictureAutomaticallyFromInline = PlaybackPreferences.autoPiP
-        }
-        pipLayer = layer
-        pipAvailable = controller != nil
-    }
-}
-
-extension AetherHost: AVPictureInPictureControllerDelegate {
-    nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
-        MainActor.assumeIsolated { engine?.pictureInPictureActive = true }
-    }
-
-    nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
-        MainActor.assumeIsolated {
-            engine?.pictureInPictureActive = false
-            rebuildPiP()
-        }
-    }
-
-    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
-                                                failedToStartPictureInPictureWithError error: any Error) {
-        MainActor.assumeIsolated { engine?.pictureInPictureActive = false }
-    }
-
-    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
-                                                restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
-        completionHandler(true)
-    }
-}
-
-/// Plocha pro obraz enginu (AetherPlayerView z balíčku); engine sám přepíná vrstvu podle cesty.
+#if canImport(AetherBridge)
 private struct AetherVideoContainer: UIViewRepresentable {
-    let engine: AetherEngine
     let host: AetherHost
 
-    func makeUIView(context: Context) -> AetherPlayerView {
-        let view = AetherPlayerView(frame: .zero)
-        view.backgroundColor = .black
-        engine.bind(view: view)
-        return view
-    }
-
-    func updateUIView(_ uiView: AetherPlayerView, context: Context) {
-        host.rebuildPiP()
-    }
+    func makeUIView(context: Context) -> UIView { host.makeVideoView() }
+    func updateUIView(_ uiView: UIView, context: Context) { host.viewUpdated() }
 }
-
 #endif
