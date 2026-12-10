@@ -107,6 +107,7 @@ struct StreamsView: View {
             // Torrent: odkaz vydá TorBox až v přehrávači.
             playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
             if PlaybackPreferences.defaultPlayer == .vlcKit { playing?.engine = .vlc }
+            if PlaybackPreferences.defaultPlayer == .aether { playing?.engine = .aether }
         } else if let url = source.stream.externalUrl.flatMap(URL.init(string:)) {
             openURL(url)
         }
@@ -120,6 +121,14 @@ struct StreamsView: View {
                 Button("Přehrát ve Fuze") {
                     if let source = sources.first(where: { $0.stream.url == raw }) {
                         playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
+                    }
+                }
+            }
+            if PlaybackPreferences.defaultPlayer != .aether {
+                Button("Přehrát v AetherEngine (zkušebně)") {
+                    if let source = sources.first(where: { $0.stream.url == raw }) {
+                        playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
+                        playing?.engine = .aether
                     }
                 }
             }

@@ -45,6 +45,7 @@
 		CA6D787D8E594D83B98903CF /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D39BB1148448648402BFA0E /* SettingsView.swift */; };
 		D4247E9A67A05E51A3CA42CC /* AddonModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A61B7B33BF068AD10F9D815 /* AddonModels.swift */; };
 		D649DE70F9CA4EA721C5FA09 /* MPVKit-GPL in Frameworks */ = {isa = PBXBuildFile; productRef = 8A20BFAC57BC19B8AE340E4E /* MPVKit-GPL */; };
+		AE7000000000000000000001 /* AetherEngine in Frameworks */ = {isa = PBXBuildFile; productRef = AE7000000000000000000003 /* AetherEngine */; };
 		D8150DCF94D91FD3F844CC14 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22A57D3496E5F15F6BAED2E1 /* RootView.swift */; };
 		D8A09C0C92FA269055EB3950 /* AddonStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14761D47C827BC434CC57A5C /* AddonStore.swift */; };
 		D9EC7107F0970D5D27AD6F76 /* AddonClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4A59DFF7102FF60FC34475E /* AddonClient.swift */; };
@@ -161,6 +162,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				D649DE70F9CA4EA721C5FA09 /* MPVKit-GPL in Frameworks */,
+				AE7000000000000000000001 /* AetherEngine in Frameworks */,
 				BD3DABBE13CFDA5D4D6ED412 /* VLCKit.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -321,6 +323,7 @@
 			name = Fuze;
 			packageProductDependencies = (
 				8A20BFAC57BC19B8AE340E4E /* MPVKit-GPL */,
+				AE7000000000000000000003 /* AetherEngine */,
 			);
 			productName = Fuze;
 			productReference = D63DA83372F55BB8EB999EF8 /* Fuze.app */;
@@ -348,6 +351,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				8D81263BA81AC2E337F9364F /* XCRemoteSwiftPackageReference "MPVKit" */,
+				AE7000000000000000000002 /* XCRemoteSwiftPackageReference "AetherEngine" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = E259C00F2DB8E89785BD7A0E /* Products */;
@@ -618,6 +622,14 @@
 				version = "0.41.0-av5";
 			};
 		};
+		AE7000000000000000000002 /* XCRemoteSwiftPackageReference "AetherEngine" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/superuser404notfound/AetherEngine";
+			requirement = {
+				kind = exactVersion;
+				version = 7.81.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -625,6 +637,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 8D81263BA81AC2E337F9364F /* XCRemoteSwiftPackageReference "MPVKit" */;
 			productName = "MPVKit-GPL";
+		};
+		AE7000000000000000000003 /* AetherEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AE7000000000000000000002 /* XCRemoteSwiftPackageReference "AetherEngine" */;
+			productName = AetherEngine;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

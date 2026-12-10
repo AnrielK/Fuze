@@ -13,10 +13,10 @@ struct Playback: Identifiable {
     var releaseName = ""
     /// Titulky dodané přímo se zdrojem.
     var subtitles: [SubtitleItem] = []
-    /// Který přehrávač v aplikaci: Fuze (mpv), nebo VLC.
+    /// Který přehrávač v aplikaci: Fuze (mpv), VLC, nebo AetherEngine (zkušebně).
     var engine: Engine = .mpv
 
-    enum Engine { case mpv, vlc }
+    enum Engine { case mpv, vlc, aether }
 
     init(file url: URL, headers: [String: String], context: PlaybackContext, subtitles: [SubtitleItem]) {
         self.url = url
@@ -57,6 +57,8 @@ struct PlayerScreen: View {
         Group {
             if current.engine == .vlc {
                 VLCPlayerView(playback: current)
+            } else if current.engine == .aether {
+                AetherPlayerScreen(playback: current)
             } else {
                 PlayerView(playback: current) { current = $0 }
             }

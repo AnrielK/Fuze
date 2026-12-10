@@ -169,16 +169,17 @@ enum PlaybackPreferences {
     // MARK: Výchozí přehrávač
 
     enum Player: String, CaseIterable, Identifiable {
-        case fuze, vlcKit, infuse, vlc, outplayer, senplayer, vidhub
+        case fuze, vlcKit, aether, infuse, vlc, outplayer, senplayer, vidhub
         var id: String { rawValue }
 
         /// Přehrává se přímo ve Fuze (vlastní přehrávač nebo VLC v aplikaci).
-        var isInternal: Bool { self == .fuze || self == .vlcKit }
+        var isInternal: Bool { self == .fuze || self == .vlcKit || self == .aether }
 
         var name: String {
             switch self {
             case .fuze: "Fuze (v aplikaci)"
             case .vlcKit: "VLC (v aplikaci)"
+            case .aether: "AetherEngine (v aplikaci, zkušebně)"
             case .infuse: "Infuse"
             case .vlc: "VLC (aplikace)"
             case .outplayer: "Outplayer"
@@ -192,7 +193,7 @@ enum PlaybackPreferences {
             guard !isInternal,
                   let encoded = stream.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
             switch self {
-            case .fuze, .vlcKit: return nil
+            case .fuze, .vlcKit, .aether: return nil
             case .infuse: return URL(string: "infuse://x-callback-url/play?url=\(encoded)")
             case .vlc: return URL(string: "vlc-x-callback://x-callback-url/stream?url=\(encoded)")
             case .outplayer: return URL(string: "outplayer://\(stream)")
