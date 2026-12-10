@@ -251,6 +251,8 @@ struct VideoSurface: UIViewRepresentable {
         player.pip.setInlineHidden = { [weak view] hidden in view?.metal.isHidden = hidden }
         player.pip.showCover = { [weak view] image in
             guard let view else { return }
+            // Během prolnutí (hideCover) se jen vymění obrázek, prolnutí se nepřeruší.
+            if view.cover.alpha < 1, !view.cover.isHidden, let image { view.cover.image = image; return }
             view.cover.layer.removeAllAnimations()
             view.cover.alpha = 1
             if let image { view.cover.image = image } else if view.cover.isHidden { view.cover.image = nil }

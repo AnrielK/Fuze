@@ -297,7 +297,7 @@ final class PiPController: NSObject {
                     self.showCover?(image)
                     self.coverFrames += 1
                 }
-                try? await Task.sleep(for: .milliseconds(33))
+                try? await Task.sleep(for: .milliseconds(16))
             }
         }
     }
@@ -314,13 +314,16 @@ final class PiPController: NSObject {
     }
 
     private func stopLiveCover() {
-        liveCover?.cancel()
+        let running = liveCover
         liveCover = nil
         Task {
-            // Přes celé „naběhnutí z tmy“, pak prolnutí (0,15 s) do živého obrazu.
-            try? await Task.sleep(for: .milliseconds(180))
-            guard !self.isActive else { return }
+            // Snímky se obnovují dál (vrstva už ukazuje živé video), takže kryt nezamrzne;
+            // přes „naběhnutí z tmy“ a pak prolnutí (0,15 s) do živého obrazu.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !self.isActive else { running?.cancel(); return }
             self.hideCover?()
+            try? await Task.sleep(for: .milliseconds(160))
+            running?.cancel()
             if PlaybackPreferences.skipDiagnostics, self.coverFrames == 0 {
                 self.message = "Kryt při návratu: žádný snímek."
             }
