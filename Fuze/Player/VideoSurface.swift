@@ -153,6 +153,18 @@ final class PlayerContainerView: UIView {
         return result
     }
 
+    /// Vrstvy systému, které jsme při návratu z PiP schovali. AVKit je může použít znovu
+    /// (další PiP, automatické spuštění), takže se po návratu zase zviditelní.
+    private var hiddenByUs: [Weak<CALayer>] = []
+
+    func restoreHiddenLayers() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for item in hiddenByUs { item.value?.isHidden = false }
+        CATransaction.commit()
+        hiddenByUs = []
+    }
+
     /// Zapamatuje si vrstvy okna těsně před startem PiP.
     func markBaseline() {
         let root = window?.layer ?? layer
@@ -173,6 +185,7 @@ final class PlayerContainerView: UIView {
             if inside.contains(id) {
                 found.append("uvnitř:" + name)
                 sub.isHidden = true
+                hiddenByUs.append(Weak(sub))
             } else if ["PictureInPicture", "Placeholder", "PiP", "AV", "PG"].contains(where: { name.contains($0) }) {
                 found.append("mimo:" + name)
             }
@@ -230,6 +243,7 @@ struct VideoSurface: UIViewRepresentable {
         player.pip.hidePlaceholder = { [weak view] in view?.hideForeignLayers() ?? [] }
         player.pip.markLayers = { [weak view] in view?.markBaseline() }
         player.pip.removeFade = { [weak view] in view?.removeFadeAnimations() ?? [] }
+        player.pip.restoreLayers = { [weak view] in view?.restoreHiddenLayers() }
         player.pip.showUnderlay = { [weak view] image in
             guard let view else { return }
             CATransaction.begin()
@@ -252,4 +266,9 @@ struct VideoSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: PlayerContainerView, context: Context) {}
+}
+
+private final class Weak<T: AnyObject> {
+    weak var value: T?
+    init(_ value: T) { self.value = value }
 }

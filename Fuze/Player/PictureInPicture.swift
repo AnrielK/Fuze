@@ -253,6 +253,8 @@ final class PiPController: NSObject {
     @ObservationIgnored var markLayers: (() -> Void)?
     /// Zruší animaci „naběhnutí z černé“ na obrazu po návratu z PiP; vrací, co našla.
     @ObservationIgnored var removeFade: (() -> [String])?
+    /// Vrátí viditelnost vrstvám systému schovaným při návratu (jinak by AVKitu chyběly příště).
+    @ObservationIgnored var restoreLayers: (() -> Void)?
     @ObservationIgnored private var fadeFound: [String] = []
 
     /// Hlídá prvních ~0,3 s po návratu z PiP každý snímek: systém přidává animaci průhlednosti
@@ -559,6 +561,7 @@ final class PiPController: NSObject {
                 try? await Task.sleep(for: .seconds(1.5))
                 guard !self.isActive else { return }
                 self.showUnderlay?(nil)
+                self.restoreLayers?()
             }
             return
         }
