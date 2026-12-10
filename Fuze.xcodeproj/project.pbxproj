@@ -155,7 +155,7 @@
 		6A1F0C2E9B7D4E5F8A3C1D41 /* SubtitleCacheReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleCacheReader.swift; sourceTree = "<group>"; };
 		868BBA1A370FFBB43376B28E /* NameDeclension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NameDeclension.swift; sourceTree = "<group>"; };
 		85719CBEDDC6FC3C764C4F25 /* GenderAgreement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenderAgreement.swift; sourceTree = "<group>"; };
-		BB63A3AF0282B28380B819A1 /* VLCKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = VLCKit.xcframework; path = Vendor/VLCKit.xcframework; sourceTree = "<group>"; };
+		BB63A3AF0282B28380B819A1 /* VLCKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = VLCKit.xcframework; path = Modules/VLCKit/VLCKit.xcframework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -353,8 +353,8 @@
 			mainGroup = 0203AFC4B8D7558934A21DF5;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				8D81263BA81AC2E337F9364F /* XCRemoteSwiftPackageReference "MPVKit" */,
-				AE7000000000000000000002 /* XCLocalSwiftPackageReference "Packages/AetherBridge" */,
+				8D81263BA81AC2E337F9364F /* XCLocalSwiftPackageReference "Modules/MPVKit" */,
+				AE7000000000000000000002 /* XCLocalSwiftPackageReference "Modules/AetherBridge" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = E259C00F2DB8E89785BD7A0E /* Products */;
@@ -617,33 +617,26 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		8D81263BA81AC2E337F9364F /* XCRemoteSwiftPackageReference "MPVKit" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/Alexk2309/MPVKit.git";
-			requirement = {
-				kind = exactVersion;
-				version = "0.41.0-av5";
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
 /* Begin XCLocalSwiftPackageReference section */
-		AE7000000000000000000002 /* XCLocalSwiftPackageReference "Packages/AetherBridge" */ = {
+		8D81263BA81AC2E337F9364F /* XCLocalSwiftPackageReference "Modules/MPVKit" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = Packages/AetherBridge;
+			relativePath = Modules/MPVKit;
+		};
+		AE7000000000000000000002 /* XCLocalSwiftPackageReference "Modules/AetherBridge" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/AetherBridge;
 		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		8A20BFAC57BC19B8AE340E4E /* MPVKit-GPL */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 8D81263BA81AC2E337F9364F /* XCRemoteSwiftPackageReference "MPVKit" */;
+			package = 8D81263BA81AC2E337F9364F /* XCLocalSwiftPackageReference "Modules/MPVKit" */;
 			productName = "MPVKit-GPL";
 		};
 		AE7000000000000000000003 /* AetherBridge */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = AE7000000000000000000002 /* XCLocalSwiftPackageReference "Packages/AetherBridge" */;
+			package = AE7000000000000000000002 /* XCLocalSwiftPackageReference "Modules/AetherBridge" */;
 			productName = AetherBridge;
 		};
 /* End XCSwiftPackageProductDependency section */

@@ -34,7 +34,7 @@ def main() -> None:
     if not args.vlc:
         text = drop_lines(text, "VLCKit.xcframework")
     if not args.aether:
-        text = drop_blocks(text, 'XCLocalSwiftPackageReference "Packages/AetherBridge"')
+        text = drop_blocks(text, 'XCLocalSwiftPackageReference "Modules/AetherBridge"')
         text = drop_blocks(text, "AetherBridge")
         text = drop_lines(text, "AetherBridge")
     assert text.count("{") == text.count("}"), "nevyvážené závorky v project.pbxproj"

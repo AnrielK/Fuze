@@ -10,7 +10,7 @@ OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) -L$(PROJECT_DIR)/TorrentEngine/build
 SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos*] = $(inherited) TORRENT_ENGINE
 
 // Hlavičky FFmpeg pro VoiceGender/FrameGrabber/SubtitleCacheReader (fork MPVKit je nemá, viz module.modulemap).
-SWIFT_INCLUDE_PATHS = $(inherited) $(PROJECT_DIR)/ThirdParty/FFmpeg/include
-HEADER_SEARCH_PATHS = $(inherited) $(PROJECT_DIR)/ThirdParty/FFmpeg/include
+SWIFT_INCLUDE_PATHS = $(inherited) $(PROJECT_DIR)/Modules/FFmpeg/include
+HEADER_SEARCH_PATHS = $(inherited) $(PROJECT_DIR)/Modules/FFmpeg/include
 
 #include? "Local.xcconfig"

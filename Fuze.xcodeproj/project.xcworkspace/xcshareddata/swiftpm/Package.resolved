@@ -1,14 +1,6 @@
 {
   "pins" : [
-    {
-      "identity" : "mpvkit",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Alexk2309/MPVKit.git",
-      "state" : {
-        "revision" : "09331943dddcd51f75f70cdca535a7bc29be4fcf",
-        "version" : "0.41.0-av5"
-      }
-    }
+
   ],
   "version" : 3
 }

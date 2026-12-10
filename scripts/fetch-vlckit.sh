@@ -1,11 +1,11 @@
 #!/bin/bash
-# Stáhne VLCKit 4 (přehrávač VLC v aplikaci, s obrazem v obraze) do Vendor/VLCKit.xcframework.
+# Stáhne VLCKit 4 (přehrávač VLC v aplikaci, s obrazem v obraze) do Modules/VLCKit/VLCKit.xcframework.
 # Stejný balík jako CocoaPods `VLCKit` 4.0.0a26 (LGPL 2.1). Spouští CI i místní build.
 set -euo pipefail
 
 VERSION_URL="https://download.videolan.org/cocoapods/unstable/VLCKit-4.0-20261109-1916.zip"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEST="$ROOT/Vendor/VLCKit.xcframework"
+DEST="$ROOT/Modules/VLCKit/VLCKit.xcframework"
 
 if [ -d "$DEST" ]; then
   echo "VLCKit už je v $DEST"
@@ -22,6 +22,6 @@ if [ -z "$FOUND" ]; then
   find "$WORK/unpacked" -maxdepth 3 >&2
   exit 1
 fi
-mkdir -p "$ROOT/Vendor"
+mkdir -p "$ROOT/Modules/VLCKit"
 mv "$FOUND" "$DEST"
 ls "$DEST"

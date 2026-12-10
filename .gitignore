@@ -6,3 +6,6 @@ DerivedData/
 xcuserdata/
 TorrentEngine/build/
 Vendor/
+Modules/VLCKit/*.xcframework
+Modules/*/.build/
+Modules/*/.swiftpm/
