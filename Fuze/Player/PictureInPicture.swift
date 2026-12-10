@@ -245,6 +245,22 @@ final class PiPController: NSObject {
     /// `nil` = černý kryt, obrázek = poslední snímek, `hideCover` kryt schová.
     @ObservationIgnored var showCover: ((UIImage?) -> Void)?
     @ObservationIgnored var hideCover: (() -> Void)?
+    /// Schová zástupný nápis systému, pokud ho AVKit přidal jako vlastní vrstvu; vrací, co našel.
+    @ObservationIgnored var hidePlaceholder: (() -> [String])?
+    /// Zapamatuje si vrstvy obrazu před startem PiP (co přibude potom, je od systému).
+    @ObservationIgnored var markLayers: (() -> Void)?
+    /// Co se našlo za zástupce při posledním PiP (diagnostika).
+    @ObservationIgnored private var placeholderFound: [String] = []
+
+    /// Zástupný nápis systému se nemá kreslit přes obraz: najít a schovat ho hned po spuštění PiP
+    /// (a ještě jednou chvíli potom, kdyby ho AVKit přidal se zpožděním).
+    private func suppressPlaceholder() {
+        placeholderFound += hidePlaceholder?() ?? []
+        Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            placeholderFound += hidePlaceholder?() ?? []
+        }
+    }
     @ObservationIgnored private var waitingForMetal = false
 
     /// Metal má zase obraz, náhled z PiP se může schovat.
@@ -551,6 +567,7 @@ extension PiPController: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         MainActor.assumeIsolated {
             setInlineHidden?(true)
+            markLayers?()
             // Okno otevřel systém sám při odchodu na plochu.
             if !isActive { beginSystemStart() }
         }
@@ -563,6 +580,8 @@ extension PiPController: AVPictureInPictureControllerDelegate {
             starting?.cancel()
             starting = nil
             isStarting = false
+            placeholderFound = []
+            suppressPlaceholder()
         }
     }
 
@@ -572,6 +591,15 @@ extension PiPController: AVPictureInPictureControllerDelegate {
     ) {
         MainActor.assumeIsolated {
             restoring = true
+            placeholderFound += hidePlaceholder?() ?? []
+            if PlaybackPreferences.skipDiagnostics {
+                message = "Zástupce PiP: " + (placeholderFound.isEmpty ? "nenalezen (kryje ho snímek)" : placeholderFound.joined(separator: ", "))
+            }
+            // Zástupce systému se našel a schoval: obraz videa zůstane vidět bez krytu.
+            if !placeholderFound.isEmpty {
+                completionHandler(true)
+                return
+            }
             // Ještě před animací zpět: místo nápisu systému bude vidět aktuální snímek.
             // Nápis systému po návratu chvíli doznívá i v režimu z paměti / AVFoundation,
             // kryt ho schová (finish ho pak sundá).

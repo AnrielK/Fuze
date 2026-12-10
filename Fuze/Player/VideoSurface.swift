@@ -127,6 +127,32 @@ final class PlayerContainerView: UIView {
         if let onLayout { onLayout() } else { pipLayer.frame = bounds }
     }
 
+    /// Schová vrstvy, které do obrazu přidal systém (zástupný nápis „This video is playing
+    /// in picture in picture“ během PiP); vrací jejich třídy pro diagnostiku.
+    /// Vlastní jsou jen vrstva PiP, Metal a kryt; titulky AVFoundation jdou do snímku, ne do podvrstvy.
+    /// Schovávají se jen vrstvy přibylé po startu PiP: AVSampleBufferDisplayLayer může mít
+    /// vlastní vnitřní podvrstvy s obrazem, ty zůstanou.
+    private var baseline: Set<ObjectIdentifier> = []
+
+    /// Zapamatuje si podvrstvy těsně před startem PiP.
+    func markBaseline() {
+        baseline = Set(((pipLayer.sublayers ?? []) + (layer.sublayers ?? [])).map(ObjectIdentifier.init))
+    }
+
+    func hideForeignLayers() -> [String] {
+        var found: [String] = []
+        func hide(_ sub: CALayer, in owner: String) {
+            guard !baseline.contains(ObjectIdentifier(sub)), !sub.isHidden else { return }
+            found.append("\(owner)>\(type(of: sub))")
+            sub.isHidden = true
+        }
+        for sub in pipLayer.sublayers ?? [] { hide(sub, in: "pip") }
+        for sub in layer.sublayers ?? [] where sub !== pipLayer && sub !== metal.layer && sub !== cover.layer {
+            hide(sub, in: "view")
+        }
+        return found
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil { onWindow?() }
@@ -151,6 +177,8 @@ struct VideoSurface: UIViewRepresentable {
             if let image { view.cover.image = image } else if view.cover.isHidden { view.cover.image = nil }
             view.cover.isHidden = false
         }
+        player.pip.hidePlaceholder = { [weak view] in view?.hideForeignLayers() ?? [] }
+        player.pip.markLayers = { [weak view] in view?.markBaseline() }
         player.pip.hideCover = { [weak view] in
             guard let view, !view.cover.isHidden else { return }
             // Krátké prolnutí: kryt nezmizí skokem (žádné probliknutí snímku).
