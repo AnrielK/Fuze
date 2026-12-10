@@ -29,6 +29,13 @@ struct AetherPlayerScreen: View {
     @State private var subtitleMessage: String?
     @State private var openSubtitles: [OpenSubtitles.Subtitle] = []
     @State private var searchingOpenSubtitles = false
+    @State private var openVerdicts: [Int: Bool] = [:]
+    @State private var audioPanel = false
+    @State private var subtitlePanel = false
+    @State private var speedPanel = false
+
+    /// Otevřená nabídka drží ovládání vidět.
+    private var panelOpen: Bool { audioPanel || subtitlePanel || speedPanel }
 
     private var context: PlaybackContext { playback.context }
 
@@ -46,10 +53,11 @@ struct AetherPlayerScreen: View {
             }
             Color.clear.contentShape(Rectangle())
                 .onTapGesture {
+                    guard !panelOpen else { return }
                     withAnimation(.easeInOut(duration: 0.2)) { showControls.toggle() }
                     interaction += 1
                 }
-            if showControls { controls.transition(.opacity) }
+            if showControls || panelOpen { controls.transition(.opacity) }
             #else
             VStack(spacing: 16) {
                 Text("Přehrávač AetherEngine není v tomto sestavení k dispozici.").foregroundStyle(.white)
@@ -57,7 +65,7 @@ struct AetherPlayerScreen: View {
             }
             #endif
         }
-        .statusBarHidden(!showControls)
+        .statusBarHidden(!showControls && !panelOpen)
         .persistentSystemOverlays(.hidden)
         #if canImport(AetherBridge)
         .task {
@@ -81,8 +89,9 @@ struct AetherPlayerScreen: View {
         }
         .task(id: interaction) {
             try? await Task.sleep(for: .seconds(5))
-            if !Task.isCancelled && host.isPlaying && scrub == nil { withAnimation { showControls = false } }
+            if !Task.isCancelled && host.isPlaying && scrub == nil && !panelOpen { withAnimation { showControls = false } }
         }
+        .onChange(of: panelOpen) { if !panelOpen { showControls = true; interaction += 1 } }
         .onChange(of: Int(host.time / 5)) { saveProgress() }
         .onChange(of: host.hasEnded) {
             guard host.hasEnded else { return }
@@ -191,79 +200,49 @@ struct AetherPlayerScreen: View {
         .accessibilityLabel(title)
     }
 
-    private func item(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            if selected { Label(title, systemImage: "checkmark") } else { Text(title) }
-        }
-    }
-
     private var audioMenu: some View {
-        Menu {
-            Section("Zvuk") {
-                ForEach(host.audioTracks) { track in
-                    item(track.name, selected: track.id == host.activeAudio) { host.selectAudio(track.id) }
-                }
-            }
-        } label: {
+        Button { audioPanel = true } label: {
             Image(systemName: "waveform").frame(width: 28, height: 28)
         }
         .accessibilityLabel("Zvuk")
-        .disabled(host.audioTracks.isEmpty)
-        .simultaneousGesture(TapGesture().onEnded { interaction += 1 })
+        .popover(isPresented: $audioPanel, arrowEdge: .top) {
+            AetherAudioPanel(host: host) { audioPanel = false }
+                .presentationCompactAdaptation(.popover)
+        }
     }
 
     private var subtitleMenu: some View {
-        Menu {
-            Section("Titulky") {
-                item("Vypnuto", selected: host.activeSubtitle == nil) { host.selectSubtitle(nil) }
-                ForEach(host.subtitleTracks) { track in
-                    item(track.name, selected: track.id == host.activeSubtitle) { host.selectSubtitle(track.id) }
-                }
-            }
-            if OpenSubtitlesSettings.isConfigured && context.item.type != WebDAVFile.type {
-                Section("OpenSubtitles") {
-                    if searchingOpenSubtitles {
-                        Text("Hledám…")
-                    } else if openSubtitles.isEmpty {
-                        Button("Hledat titulky", systemImage: "magnifyingglass") {
-                            Task { await searchOpenSubtitles() }
-                        }
-                    } else {
-                        ForEach(openSubtitles.prefix(15)) { subtitle in
-                            Button {
-                                Task { await pickOpenSubtitle(subtitle) }
-                            } label: {
-                                Label("\(subtitle.languageName) · \(subtitle.release)",
-                                      systemImage: subtitle.hashMatch ? "checkmark.seal" : "captions.bubble")
-                            }
-                        }
-                        Button("Hledat znovu", systemImage: "arrow.clockwise") {
-                            Task { await searchOpenSubtitles() }
-                        }
-                    }
-                }
-            }
-        } label: {
+        Button { subtitlePanel = true } label: {
             Image(systemName: "captions.bubble").frame(width: 28, height: 28)
         }
         .accessibilityLabel("Titulky")
-        .simultaneousGesture(TapGesture().onEnded { interaction += 1 })
+        .popover(isPresented: $subtitlePanel, arrowEdge: .top) {
+            AetherSubtitlePanel(host: host,
+                                openSubtitlesAvailable: OpenSubtitlesSettings.isConfigured && context.item.type != WebDAVFile.type,
+                                openSubtitles: openSubtitles.filter { openVerdicts[$0.fileID] != false },
+                                hiddenOpenSubtitles: openSubtitles.filter { openVerdicts[$0.fileID] == false }.count,
+                                verified: Set(openVerdicts.filter(\.value).keys),
+                                preferredLanguage: OpenSubtitlesSettings.language,
+                                searching: searchingOpenSubtitles,
+                                onSearch: { Task { await searchOpenSubtitles() } },
+                                onPick: { subtitle in
+                                    subtitlePanel = false
+                                    Task { await pickOpenSubtitle(subtitle) }
+                                },
+                                close: { subtitlePanel = false })
+                .presentationCompactAdaptation(.popover)
+        }
     }
 
     private var speedMenu: some View {
-        Menu {
-            Section("Rychlost") {
-                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { value in
-                    item(value == 1 ? "Normální" : String(format: "%g×", value), selected: abs(Double(host.rate) - value) < 0.01) {
-                        host.setRate(Float(value))
-                    }
-                }
-            }
-        } label: {
+        Button { speedPanel = true } label: {
             Image(systemName: "speedometer").frame(width: 28, height: 28)
         }
         .accessibilityLabel("Rychlost")
-        .simultaneousGesture(TapGesture().onEnded { interaction += 1 })
+        .popover(isPresented: $speedPanel, arrowEdge: .top) {
+            AetherSpeedPanel(host: host) { speedPanel = false }
+                .presentationCompactAdaptation(.popover)
+        }
     }
 
     // MARK: Titulky
@@ -331,6 +310,7 @@ struct AetherPlayerScreen: View {
                                                                   season: context.season, episode: context.episode,
                                                                   languages: languages, hash: nil)
                 .sorted { OpenSubtitles.score($0, name: name) > OpenSubtitles.score($1, name: name) }
+            openVerdicts = await OpenSubtitles.shared.verdicts(openSubtitles, for: context.videoID, duration: host.duration)
             if openSubtitles.isEmpty {
                 subtitleMessage = "OpenSubtitles k tomuto videu nic nenašel"
                     + OpenSubtitles.describe(id: context.videoID, season: context.season, episode: context.episode) + "."
@@ -343,7 +323,9 @@ struct AetherPlayerScreen: View {
     private func pickOpenSubtitle(_ subtitle: OpenSubtitles.Subtitle) async {
         do {
             let file = try await OpenSubtitles.shared.download(subtitle, for: context.videoID)
-            guard OpenSubtitles.fits(file, duration: host.duration) else {
+            let fits = OpenSubtitles.fits(file, duration: host.duration)
+            openVerdicts[subtitle.fileID] = fits
+            guard fits else {
                 subtitleMessage = "Titulky „\(subtitle.release)“ nesedí na délku videa (jiný střih nebo verze), vyber jiné."
                 return
             }
@@ -386,5 +368,135 @@ private struct AetherVideoContainer: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIView { host.makeVideoView() }
     func updateUIView(_ uiView: UIView, context: Context) { host.viewUpdated() }
+}
+#endif
+
+#if canImport(AetherBridge)
+/// Panely ve stejném vzhledu jako přehrávač Fuze (panelHeader / panelRow z PlayerView.swift).
+private struct AetherAudioPanel: View {
+    let host: AetherHost
+    let close: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                panelHeader("Zvuk")
+                if host.audioTracks.isEmpty {
+                    Text("Žádné zvukové stopy").font(.body).foregroundStyle(.secondary)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                }
+                ForEach(host.audioTracks) { track in
+                    panelRow(track.name, detail: track.detail, selected: track.id == host.activeAudio) {
+                        host.selectAudio(track.id)
+                        close()
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .scrollIndicators(.visible)
+        .frame(width: 300)
+        .frame(maxHeight: panelMaxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct AetherSubtitlePanel: View {
+    let host: AetherHost
+    let openSubtitlesAvailable: Bool
+    let openSubtitles: [OpenSubtitles.Subtitle]
+    let hiddenOpenSubtitles: Int
+    let verified: Set<Int>
+    let preferredLanguage: String
+    let searching: Bool
+    let onSearch: () -> Void
+    let onPick: (OpenSubtitles.Subtitle) -> Void
+    let close: () -> Void
+
+    private var languages: [String] {
+        var seen = Set<String>()
+        return openSubtitles.map(\.language).filter { seen.insert($0).inserted }
+            .sorted { ($0 == preferredLanguage ? 0 : 1, $0) < ($1 == preferredLanguage ? 0 : 1, $1) }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                panelHeader("Titulky")
+                panelRow("Vypnuto", selected: host.activeSubtitle == nil) {
+                    host.selectSubtitle(nil)
+                    close()
+                }
+                ForEach(host.subtitleTracks) { track in
+                    panelRow(track.name, detail: track.detail, selected: track.id == host.activeSubtitle) {
+                        host.selectSubtitle(track.id)
+                        close()
+                    }
+                }
+                if openSubtitlesAvailable {
+                    panelSeparator
+                    panelHeader("OpenSubtitles")
+                    panelRow(searching ? "Hledám…" : openSubtitles.isEmpty ? "Hledat titulky" : "Hledat znovu",
+                             icon: searching ? nil : "magnifyingglass", progress: searching, action: onSearch)
+                        .disabled(searching)
+                    if hiddenOpenSubtitles > 0 {
+                        Text("Nesedí na délku videa: \(hiddenOpenSubtitles) (skryté)")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .padding(.horizontal, 16).padding(.bottom, 8)
+                    }
+                    ForEach(languages, id: \.self) { language in
+                        panelSeparator
+                        panelHeader(Locale.current.localizedString(forLanguageCode: language)?.capitalized ?? language)
+                        ForEach(openSubtitles.filter { $0.language == language }.prefix(25)) { subtitle in
+                            let good = verified.contains(subtitle.fileID) || subtitle.hashMatch
+                            panelRow(subtitle.release.isEmpty ? "Bez názvu" : subtitle.release, detail: notes(subtitle),
+                                     icon: good ? "checkmark.seal.fill" : subtitle.machineTranslated ? "cpu" : "captions.bubble",
+                                     tint: good ? .green : nil) {
+                                onPick(subtitle)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .scrollIndicators(.visible)
+        .frame(width: 330)
+        .frame(maxHeight: panelMaxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func notes(_ subtitle: OpenSubtitles.Subtitle) -> String {
+        [verified.contains(subtitle.fileID) ? "sedí na délku" : subtitle.hashMatch ? "sedí na soubor" : nil,
+         "\(subtitle.downloads.formatted(.number.notation(.compactName))) stažení",
+         subtitle.hearingImpaired ? "pro neslyšící" : nil,
+         subtitle.machineTranslated ? "strojový překlad" : nil].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+private struct AetherSpeedPanel: View {
+    let host: AetherHost
+    let close: () -> Void
+    private let speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                panelHeader("Rychlost")
+                ForEach(speeds, id: \.self) { speed in
+                    panelRow(speed == 1 ? "Normální" : "\(speed.formatted())×", detail: speed == 1 ? "1×" : "",
+                             selected: abs(Double(host.rate) - speed) < 0.01) {
+                        host.setRate(Float(speed))
+                        close()
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .scrollIndicators(.visible)
+        .frame(width: 240)
+        .frame(maxHeight: panelMaxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+    }
 }
 #endif

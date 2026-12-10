@@ -1409,16 +1409,17 @@ private struct SpeedPanel: View {
 }
 
 // MARK: - Panely přehrávače (titulky, zvuk, rychlost) ve vzhledu systémové nabídky
+// Sdílí je i přehrávač AetherEngine (AetherPlayerView.swift).
 
 /// Panel se musí vejít pod tlačítko celý, jinak iOS ořízne první a poslední položku
 /// (na šířku je displej nízký).
 @MainActor
-private var panelMaxHeight: CGFloat {
+var panelMaxHeight: CGFloat {
     let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }.first ?? 700
     return max(min(520, screen - 150), 200)
 }
 
-private func panelHeader(_ title: String) -> some View {
+func panelHeader(_ title: String) -> some View {
     Text(title)
         .font(.footnote.weight(.semibold))
         .foregroundStyle(.secondary)
@@ -1427,12 +1428,12 @@ private func panelHeader(_ title: String) -> some View {
         .padding(.bottom, 4)
 }
 
-private var panelSeparator: some View {
+var panelSeparator: some View {
     Rectangle().fill(.white.opacity(0.1)).frame(height: 1).padding(.horizontal, 14).padding(.vertical, 6)
 }
 
 @MainActor
-private func panelRow(_ title: String, detail: String = "", selected: Bool = false, icon: String? = nil,
+func panelRow(_ title: String, detail: String = "", selected: Bool = false, icon: String? = nil,
                  tint: Color? = nil, progress: Bool = false, action: @escaping () -> Void) -> some View {
     Button(action: action) {
         HStack(spacing: 10) {

@@ -9,7 +9,10 @@ import Observation
 public final class AetherHost: NSObject {
     public struct Track: Identifiable {
         public let id: Int
+        /// Jazyk / název stopy.
         public let name: String
+        /// Kodek, kanály, příznaky (menším písmem pod názvem).
+        public let detail: String
     }
 
     public internal(set) var time = 0.0
@@ -94,13 +97,17 @@ public final class AetherHost: NSObject {
     }
 
     private static func track(_ info: TrackInfo) -> Track {
-        var name = info.name.isEmpty ? (info.language ?? "Stopa \(info.id)") : info.name
-        if let language = info.language, !info.name.isEmpty, !name.localizedCaseInsensitiveContains(language) {
-            name += " (\(language))"
-        }
-        if info.channels > 0 { name += " · \(info.channels) ch" }
-        if info.isAtmos { name += " · Atmos" }
-        return Track(id: info.id, name: name)
+        let language = info.language.flatMap { Locale.current.localizedString(forLanguageCode: $0)?.capitalized }
+        let name = language ?? (info.name.isEmpty ? "Stopa \(info.id)" : info.name)
+        var detail: [String] = []
+        if !info.name.isEmpty, info.name != name { detail.append(info.name) }
+        if !info.codec.isEmpty { detail.append(info.codec.uppercased()) }
+        if info.channels > 0 { detail.append(info.channels == 6 ? "5.1" : info.channels == 8 ? "7.1" : "\(info.channels) ch") }
+        if info.isAtmos { detail.append("Atmos") }
+        if info.isForced { detail.append("vynucené") }
+        if info.isHearingImpaired { detail.append("pro neslyšící") }
+        if info.isExternal { detail.append("externí") }
+        return Track(id: info.id, name: name, detail: detail.joined(separator: " · "))
     }
 
     private func apply(_ state: PlaybackState) {
