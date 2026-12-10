@@ -4,7 +4,7 @@ build/
 Config/Local.xcconfig
 DerivedData/
 xcuserdata/
-TorrentEngine/build/
+Modules/TorrentEngine/build/
 Vendor/
 Modules/VLCKit/*.xcframework
 Modules/*/.build/

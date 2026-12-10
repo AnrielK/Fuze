@@ -5,8 +5,8 @@ PRODUCT_BUNDLE_IDENTIFIER = com.anrielk.fuze
 TRAKT_CLIENT_ID =
 TRAKT_CLIENT_SECRET =
 
-// Vestavěný torrentový engine (TorrentEngine/build-ios.sh) – jen pro zařízení.
-OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) -L$(PROJECT_DIR)/TorrentEngine/build -ltorrentengine -lresolv -framework Security
+// Vestavěný torrentový engine (Modules/TorrentEngine/build-ios.sh) – jen pro zařízení.
+OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) -L$(PROJECT_DIR)/Modules/TorrentEngine/build -ltorrentengine -lresolv -framework Security
 SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos*] = $(inherited) TORRENT_ENGINE
 
 // Hlavičky FFmpeg pro VoiceGender/FrameGrabber/SubtitleCacheReader (fork MPVKit je nemá, viz module.modulemap).

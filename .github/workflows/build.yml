@@ -45,10 +45,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
-          cache-dependency-path: TorrentEngine/go.mod
+          cache-dependency-path: Modules/TorrentEngine/go.mod
 
       - name: Torrent engine
-        run: TorrentEngine/build-ios.sh
+        run: Modules/TorrentEngine/build-ios.sh
 
       - name: VLCKit
         if: ${{ inputs.vlc }}
