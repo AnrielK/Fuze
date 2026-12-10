@@ -506,7 +506,7 @@ final class PiPController: NSObject {
         // nápis systému („This video is playing in picture in picture“) se po chvíli sundá.
         if inlineMode {
             Task {
-                try? await Task.sleep(for: .milliseconds(650))
+                try? await Task.sleep(for: .milliseconds(200))
                 guard !self.isActive else { return }
                 self.hideCover?()
             }
@@ -580,13 +580,13 @@ extension PiPController: AVPictureInPictureControllerDelegate {
                 completionHandler(true)
                 return
             }
-            // AVFoundation: snímek z vrstvy přečíst nejde, dá ho mpv (jen krátce, nejvýš 0,3 s).
+            // AVFoundation: snímek z vrstvy přečíst nejde, dá ho mpv (jen krátce, nejvýš 0,15 s).
             let handler = UncheckedSendable(completionHandler)
             let player = self.player
             Task {
                 let image = await withTaskGroup(of: UIImage?.self) { group in
                     group.addTask { await player?.snapshot() }
-                    group.addTask { try? await Task.sleep(for: .milliseconds(300)); return nil }
+                    group.addTask { try? await Task.sleep(for: .milliseconds(150)); return nil }
                     let first = await group.next() ?? nil
                     group.cancelAll()
                     return first

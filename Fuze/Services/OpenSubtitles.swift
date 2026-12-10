@@ -449,6 +449,11 @@ actor OpenSubtitles {
                 numbers.append(number)
             }
         }
+        // Stream Cinema má čistá id (scc:<oid>[:řada:díl]); IMDb ID seriálu/filmu poslal doplněk
+        // v metadatech zvlášť (imdb_id) a aplikace si ho zapamatovala.
+        if imdb == nil, tmdb == nil, let known = IMDbRegistry.lookup(id), let number = Int(known.dropFirst(2)) {
+            imdb = String(number)
+        }
         let s = season ?? (numbers.count >= 2 ? numbers[numbers.count - 2] : nil)
         let e = episode ?? (numbers.count >= 2 ? numbers[numbers.count - 1] : nil)
         return (imdb, tmdb, s, e)

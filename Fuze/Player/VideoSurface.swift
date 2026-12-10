@@ -146,12 +146,20 @@ struct VideoSurface: UIViewRepresentable {
         player.pip.setInlineHidden = { [weak view] hidden in view?.metal.isHidden = hidden }
         player.pip.showCover = { [weak view] image in
             guard let view else { return }
+            view.cover.layer.removeAllAnimations()
+            view.cover.alpha = 1
             if let image { view.cover.image = image } else if view.cover.isHidden { view.cover.image = nil }
             view.cover.isHidden = false
         }
         player.pip.hideCover = { [weak view] in
-            view?.cover.isHidden = true
-            view?.cover.image = nil
+            guard let view, !view.cover.isHidden else { return }
+            // Krátké prolnutí: kryt nezmizí skokem (žádné probliknutí snímku).
+            UIView.animate(withDuration: 0.15, animations: { view.cover.alpha = 0 }) { finished in
+                guard finished else { return }
+                view.cover.isHidden = true
+                view.cover.image = nil
+                view.cover.alpha = 1
+            }
         }
         return view
     }
