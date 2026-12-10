@@ -274,6 +274,37 @@ final class PiPController: NSObject {
         }
     }
     @ObservationIgnored private var fadeGeneration = 0
+
+    /// Při předání obrazu z okna PiP zpět do přehrávače systém nechá video v přehrávači naběhnout
+    /// z tmy (~130 ms, mimo dosah aplikace). Po celou animaci návratu se proto pod oknem PiP
+    /// (nad videem v přehrávači) průběžně obnovuje aktuální snímek; po předání ho chvíli drží
+    /// a pak se plynule prolne do živého videa, které už mezitím naběhlo.
+    @ObservationIgnored private var liveCover: Task<Void, Never>?
+
+    private func startLiveCover() {
+        liveCover?.cancel()
+        let player = self.player
+        let direct = self.direct
+        liveCover = Task { [weak self] in
+            while !Task.isCancelled {
+                let image: UIImage? = direct ? await player?.snapshot() : self?.renderer.lastFrameImage()
+                guard !Task.isCancelled, let self else { return }
+                if let image { self.showCover?(image) }
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+        }
+    }
+
+    private func stopLiveCover() {
+        liveCover?.cancel()
+        liveCover = nil
+        Task {
+            // Přes celé „naběhnutí z tmy“, pak prolnutí (0,15 s) do živého obrazu.
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !self.isActive else { return }
+            self.hideCover?()
+        }
+    }
     /// Co se našlo za zástupce při posledním PiP (diagnostika).
     @ObservationIgnored private var placeholderFound: [String] = []
 
@@ -560,7 +591,7 @@ final class PiPController: NSObject {
         // Z paměti se kreslí dál i v přehrávači, Metal se neobnovuje. Jen kryt přes doznívající
         // nápis systému („This video is playing in picture in picture“) se po chvíli sundá.
         if inlineMode {
-            // Podložený snímek je pod živým obrazem, po chvíli se jen uklidí.
+            stopLiveCover()
             Task {
                 try? await Task.sleep(for: .seconds(1.5))
                 guard !self.isActive else { return }
@@ -648,16 +679,7 @@ extension PiPController: AVPictureInPictureControllerDelegate {
             // aktuální snímek, aby v okamžiku předání obrazu z okna PiP nebylo vidět černo.
             if inlineMode {
                 completionHandler(true)
-                guard direct else {
-                    showUnderlay?(renderer.lastFrameImage())
-                    return
-                }
-                let player = self.player
-                Task {
-                    let image = await player?.snapshot()
-                    guard self.restoring || !self.isActive else { return }
-                    self.showUnderlay?(image)
-                }
+                startLiveCover()
                 return
             }
             // Metal: ještě před animací zpět místo nápisu systému aktuální snímek (sundá ho restoreOutput).
