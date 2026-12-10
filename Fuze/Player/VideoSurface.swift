@@ -99,6 +99,8 @@ final class MetalView: UIView {
 final class PlayerContainerView: UIView {
     let metal = MetalView()
     let cover = UIImageView()
+    /// Snímek pod vrstvou PiP: překryje černo, než vrstva po návratu z PiP zase ukáže obraz.
+    let underlay = CALayer()
     private let pipLayer: CALayer
     var onWindow: (() -> Void)?
     var onLayout: (() -> Void)?
@@ -109,6 +111,9 @@ final class PlayerContainerView: UIView {
         backgroundColor = .black
         metal.backgroundColor = .black
         // Pod obrazem mpv; vidět je, jen když je Metal schovaný (PiP, obraz z paměti).
+        underlay.contentsGravity = .resizeAspect
+        underlay.isHidden = true
+        layer.addSublayer(underlay)
         layer.addSublayer(pipLayer)
         addSubview(metal)
         cover.backgroundColor = .black
@@ -123,6 +128,10 @@ final class PlayerContainerView: UIView {
         super.layoutSubviews()
         metal.frame = bounds
         cover.frame = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        underlay.frame = bounds
+        CATransaction.commit()
         // Rám vrstvy pro PiP určuje PiPController podle poměru stran videa.
         if let onLayout { onLayout() } else { pipLayer.frame = bounds }
     }
@@ -216,6 +225,14 @@ struct VideoSurface: UIViewRepresentable {
         player.pip.hidePlaceholder = { [weak view] in view?.hideForeignLayers() ?? [] }
         player.pip.markLayers = { [weak view] in view?.markBaseline() }
         player.pip.removeFade = { [weak view] in view?.removeFadeAnimations() ?? [] }
+        player.pip.showUnderlay = { [weak view] image in
+            guard let view else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            view.underlay.contents = image?.cgImage
+            view.underlay.isHidden = image == nil
+            CATransaction.commit()
+        }
         player.pip.hideCover = { [weak view] in
             guard let view, !view.cover.isHidden else { return }
             // Krátké prolnutí: kryt nezmizí skokem (žádné probliknutí snímku).

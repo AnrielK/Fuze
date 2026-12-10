@@ -245,6 +245,8 @@ final class PiPController: NSObject {
     /// `nil` = černý kryt, obrázek = poslední snímek, `hideCover` kryt schová.
     @ObservationIgnored var showCover: ((UIImage?) -> Void)?
     @ObservationIgnored var hideCover: (() -> Void)?
+    /// Snímek pod vrstvou s videem (nil = schovat); vidět jen tam, kde vrstva zrovna nemá obraz.
+    @ObservationIgnored var showUnderlay: ((UIImage?) -> Void)?
     /// Schová zástupný nápis systému, pokud ho AVKit přidal jako vlastní vrstvu; vrací, co našel.
     @ObservationIgnored var hidePlaceholder: (() -> [String])?
     /// Zapamatuje si vrstvy obrazu před startem PiP (co přibude potom, je od systému).
@@ -309,10 +311,20 @@ final class PiPController: NSObject {
 
     func layoutLayer() {
         guard let bounds = layer.superlayer?.bounds, bounds.width > 0, bounds.height > 0 else { return }
-        let rect = AVMakeRect(aspectRatio: CGSize(width: videoAspect, height: 1), insideRect: bounds)
+        let rect = AVMakeRect(aspectRatio: CGSize(width: videoAspect, height: 1), insideRect: bounds).integral
+        guard layer.frame != rect else { return }
         CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.frame = rect.integral
+        // Při otočení displeje (i návratu z plochy, která je na výšku) UIKit animuje rozměry
+        // přehrávače; samostatná vrstva musí jít stejně, jinak obraz skočí na konečnou velikost
+        // dřív než okolí („zvětší se a pak zmenší“).
+        let duration = UIView.inheritedAnimationDuration
+        if duration > 0 {
+            CATransaction.setAnimationDuration(duration)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        layer.frame = rect
         CATransaction.commit()
     }
 
@@ -540,10 +552,11 @@ final class PiPController: NSObject {
         // Z paměti se kreslí dál i v přehrávači, Metal se neobnovuje. Jen kryt přes doznívající
         // nápis systému („This video is playing in picture in picture“) se po chvíli sundá.
         if inlineMode {
+            // Podložený snímek je pod živým obrazem, po chvíli se jen uklidí.
             Task {
-                try? await Task.sleep(for: .milliseconds(200))
+                try? await Task.sleep(for: .seconds(1.5))
                 guard !self.isActive else { return }
-                self.hideCover?()
+                self.showUnderlay?(nil)
             }
             return
         }
@@ -616,35 +629,28 @@ extension PiPController: AVPictureInPictureControllerDelegate {
             let hidden = unique.contains { $0.hasPrefix("uvnitř:") }
             if PlaybackPreferences.skipDiagnostics {
                 message = "Zástupce PiP: " + (unique.isEmpty ? "nic nového ve vrstvách" : unique.prefix(8).joined(separator: ", "))
-                    + (hidden ? "" : " – kryt snímkem")
+                    + (hidden ? "" : " – nenalezen")
             }
-            // Zástupce systému se našel v obrazu a schoval: video zůstane vidět bez krytu.
-            if hidden {
+            // Z paměti / AVFoundation: žádný kryt přes obraz. Pod vrstvu s videem se jen podloží
+            // aktuální snímek, aby v okamžiku předání obrazu z okna PiP nebylo vidět černo.
+            if inlineMode {
                 completionHandler(true)
-                return
-            }
-            // Ještě před animací zpět: místo nápisu systému bude vidět aktuální snímek.
-            // Nápis systému po návratu chvíli doznívá i v režimu z paměti / AVFoundation,
-            // kryt ho schová (finish ho pak sundá).
-            guard direct else {
-                showCover?(renderer.lastFrameImage())
-                completionHandler(true)
-                return
-            }
-            // AVFoundation: snímek z vrstvy přečíst nejde, dá ho mpv (jen krátce, nejvýš 0,15 s).
-            let handler = UncheckedSendable(completionHandler)
-            let player = self.player
-            Task {
-                let image = await withTaskGroup(of: UIImage?.self) { group in
-                    group.addTask { await player?.snapshot() }
-                    group.addTask { try? await Task.sleep(for: .milliseconds(150)); return nil }
-                    let first = await group.next() ?? nil
-                    group.cancelAll()
-                    return first
+                guard direct else {
+                    showUnderlay?(renderer.lastFrameImage())
+                    return
                 }
-                self.showCover?(image)
-                handler.value(true)
+                let player = self.player
+                Task {
+                    let image = await player?.snapshot()
+                    guard self.restoring || !self.isActive else { return }
+                    self.showUnderlay?(image)
+                }
+                return
             }
+            // Metal: ještě před animací zpět místo nápisu systému aktuální snímek (sundá ho restoreOutput).
+            _ = hidden
+            showCover?(renderer.lastFrameImage())
+            completionHandler(true)
         }
     }
 
