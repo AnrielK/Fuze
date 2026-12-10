@@ -120,7 +120,7 @@ final class MPVPlayer {
         // Výstup AVFoundation: mpv kreslí rovnou do vrstvy PiP, Metal vrstva zůstává jen jako spouštěč.
         let output: VideoOutput
         if PlaybackPreferences.avfoundationOutput {
-            pip.enterDirectMode()
+            pip.enterDirectMode(hdr: Self.hdrEnabled)
             output = .avfoundation(pip.layer)
         } else {
             output = .metal(layer, hdr: Self.hdrEnabled, pip: PiPController.isSupported ? pip.renderer : nil)

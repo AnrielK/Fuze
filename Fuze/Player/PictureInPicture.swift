@@ -445,14 +445,17 @@ final class PiPController: NSObject {
     @ObservationIgnored private(set) var direct = false
 
     /// Zapne výstup AVFoundation (volá přehrávač před spuštěním mpv).
-    func enterDirectMode() {
+    func enterDirectMode(hdr: Bool) {
         guard !direct else { return }
         direct = true
         inlineMode = true
         // Zástupné snímky by se pletly se snímky z mpv.
         layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
         layer.isHidden = false
-        layer.wantsExtendedDynamicRangeContent = true
+        // HDR passthrough (Nastavení): na celé obrazovce rozšířený jas displeje (EDR). Okno PiP ho
+        // od systému nedostane, tam je HDR vždy převedené do SDR, a proto tmavší. Vypnuté
+        // = i v přehrávači SDR, oba obrazy pak vypadají stejně.
+        layer.wantsExtendedDynamicRangeContent = hdr
         layoutLayer()
         setInlineHidden?(true)
     }
