@@ -626,7 +626,6 @@
 				version = "0.41.0-av5";
 			};
 		};
-		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCLocalSwiftPackageReference section */
