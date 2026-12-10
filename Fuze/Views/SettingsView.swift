@@ -365,7 +365,7 @@ struct PlayerSettingsView: View {
 
             Section {
                 NavigationLink {
-                    ChoiceList(title: "Výchozí přehrávač", options: P.Player.allCases.map { ($0.rawValue, $0.name) },
+                    ChoiceList(title: "Výchozí přehrávač", options: P.Player.available.map { ($0.rawValue, $0.name) },
                                selection: $defaultPlayer)
                 } label: {
                     LabeledContent("Výchozí přehrávač", value: P.Player(rawValue: defaultPlayer)?.name ?? "")

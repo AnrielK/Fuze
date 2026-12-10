@@ -124,7 +124,7 @@ struct StreamsView: View {
                     }
                 }
             }
-            if PlaybackPreferences.defaultPlayer != .aether {
+            if PlaybackPreferences.defaultPlayer != .aether, PlaybackPreferences.Player.aether.isAvailable {
                 Button("Přehrát v AetherEngine (zkušebně)") {
                     if let source = sources.first(where: { $0.stream.url == raw }) {
                         playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
@@ -132,7 +132,7 @@ struct StreamsView: View {
                     }
                 }
             }
-            if PlaybackPreferences.defaultPlayer != .vlcKit {
+            if PlaybackPreferences.defaultPlayer != .vlcKit, PlaybackPreferences.Player.vlcKit.isAvailable {
                 Button("Přehrát ve VLC (v aplikaci)") {
                     if let source = sources.first(where: { $0.stream.url == raw }) {
                         playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)

@@ -179,6 +179,28 @@ enum PlaybackPreferences {
         /// Přehrává se přímo ve Fuze (vlastní přehrávač nebo VLC v aplikaci).
         var isInternal: Bool { self == .fuze || self == .vlcKit || self == .aether }
 
+        /// VLC a AetherEngine jsou v sestavení volitelné (scripts/select-players.py, CI).
+        var isAvailable: Bool {
+            switch self {
+            case .vlcKit:
+                #if canImport(VLCKit)
+                return true
+                #else
+                return false
+                #endif
+            case .aether:
+                #if canImport(AetherBridge)
+                return true
+                #else
+                return false
+                #endif
+            default:
+                return true
+            }
+        }
+
+        static var available: [Player] { allCases.filter(\.isAvailable) }
+
         var name: String {
             switch self {
             case .fuze: "Fuze (v aplikaci)"
@@ -208,7 +230,8 @@ enum PlaybackPreferences {
     }
 
     static var defaultPlayer: Player {
-        Player(rawValue: defaults.string(forKey: defaultPlayerKey) ?? "") ?? .fuze
+        let player = Player(rawValue: defaults.string(forKey: defaultPlayerKey) ?? "") ?? .fuze
+        return player.isAvailable ? player : .fuze
     }
 
     // MARK: Překlad titulků
