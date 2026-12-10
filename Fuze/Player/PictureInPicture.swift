@@ -592,11 +592,15 @@ extension PiPController: AVPictureInPictureControllerDelegate {
         MainActor.assumeIsolated {
             restoring = true
             placeholderFound += hidePlaceholder?() ?? []
+            var unique: [String] = []
+            for name in placeholderFound where !unique.contains(name) { unique.append(name) }
+            let hidden = unique.contains { $0.hasPrefix("uvnitř:") }
             if PlaybackPreferences.skipDiagnostics {
-                message = "Zástupce PiP: " + (placeholderFound.isEmpty ? "nenalezen (kryje ho snímek)" : placeholderFound.joined(separator: ", "))
+                message = "Zástupce PiP: " + (unique.isEmpty ? "nic nového ve vrstvách" : unique.prefix(8).joined(separator: ", "))
+                    + (hidden ? "" : " – kryt snímkem")
             }
-            // Zástupce systému se našel a schoval: obraz videa zůstane vidět bez krytu.
-            if !placeholderFound.isEmpty {
+            // Zástupce systému se našel v obrazu a schoval: video zůstane vidět bez krytu.
+            if hidden {
                 completionHandler(true)
                 return
             }

@@ -131,24 +131,42 @@ final class PlayerContainerView: UIView {
     /// in picture in picture“ během PiP); vrací jejich třídy pro diagnostiku.
     /// Vlastní jsou jen vrstva PiP, Metal a kryt; titulky AVFoundation jdou do snímku, ne do podvrstvy.
     /// Schovávají se jen vrstvy přibylé po startu PiP: AVSampleBufferDisplayLayer může mít
-    /// vlastní vnitřní podvrstvy s obrazem, ty zůstanou.
+    /// vlastní vnitřní podvrstvy s obrazem, ty zůstanou. Hledá se v celém stromu vrstev okna.
     private var baseline: Set<ObjectIdentifier> = []
 
-    /// Zapamatuje si podvrstvy těsně před startem PiP.
-    func markBaseline() {
-        baseline = Set(((pipLayer.sublayers ?? []) + (layer.sublayers ?? [])).map(ObjectIdentifier.init))
+    private static func descendants(of root: CALayer) -> [CALayer] {
+        var result: [CALayer] = []
+        var stack = [root]
+        while let next = stack.popLast() {
+            result.append(next)
+            stack.append(contentsOf: next.sublayers ?? [])
+        }
+        return result
     }
 
+    /// Zapamatuje si vrstvy okna těsně před startem PiP.
+    func markBaseline() {
+        let root = window?.layer ?? layer
+        baseline = Set(Self.descendants(of: root).map(ObjectIdentifier.init))
+    }
+
+    /// Nově přibylé vrstvy: uvnitř obrazu (vrstva PiP, kontejner mimo Metal a kryt) se schovají,
+    /// mimo něj se jen vypíšou, pokud podle jména patří k PiP / AVKitu.
     func hideForeignLayers() -> [String] {
         var found: [String] = []
-        func hide(_ sub: CALayer, in owner: String) {
-            guard !baseline.contains(ObjectIdentifier(sub)), !sub.isHidden else { return }
-            found.append("\(owner)>\(type(of: sub))")
-            sub.isHidden = true
-        }
-        for sub in pipLayer.sublayers ?? [] { hide(sub, in: "pip") }
-        for sub in layer.sublayers ?? [] where sub !== pipLayer && sub !== metal.layer && sub !== cover.layer {
-            hide(sub, in: "view")
+        let own = Set(Self.descendants(of: metal.layer).map(ObjectIdentifier.init)
+                      + Self.descendants(of: cover.layer).map(ObjectIdentifier.init))
+        let inside = Set(Self.descendants(of: layer).map(ObjectIdentifier.init))
+        for sub in Self.descendants(of: window?.layer ?? layer) {
+            let id = ObjectIdentifier(sub)
+            guard !baseline.contains(id), !own.contains(id), sub !== layer, sub !== pipLayer, !sub.isHidden else { continue }
+            let name = String(describing: type(of: sub)) + (sub.delegate.map { "/" + String(describing: type(of: $0)) } ?? "")
+            if inside.contains(id) {
+                found.append("uvnitř:" + name)
+                sub.isHidden = true
+            } else if ["PictureInPicture", "Placeholder", "PiP", "AV", "PG"].contains(where: { name.contains($0) }) {
+                found.append("mimo:" + name)
+            }
         }
         return found
     }
