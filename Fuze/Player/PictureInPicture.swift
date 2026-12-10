@@ -285,14 +285,32 @@ final class PiPController: NSObject {
         liveCover?.cancel()
         let player = self.player
         let direct = self.direct
+        coverFrames = 0
         liveCover = Task { [weak self] in
             while !Task.isCancelled {
-                let image: UIImage? = direct ? await player?.snapshot() : self?.renderer.lastFrameImage()
-                guard !Task.isCancelled, let self else { return }
-                if let image { self.showCover?(image) }
+                guard let self else { return }
+                // Přesně to, co vrstva zrovna zobrazuje; screenshot z mpv je jen záloha.
+                var image = self.displayedFrame()
+                if image == nil { image = direct ? await player?.snapshot() : self.renderer.lastFrameImage() }
+                guard !Task.isCancelled else { return }
+                if let image {
+                    self.showCover?(image)
+                    self.coverFrames += 1
+                }
                 try? await Task.sleep(for: .milliseconds(33))
             }
         }
+    }
+
+    @ObservationIgnored private var coverFrames = 0
+    @ObservationIgnored private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
+
+    /// Snímek, který vrstva s videem právě ukazuje (iOS 17+), převedený na obrázek.
+    private func displayedFrame() -> UIImage? {
+        guard let buffer = layer.sampleBufferRenderer.copyDisplayedPixelBuffer() else { return nil }
+        let image = CIImage(cvPixelBuffer: buffer)
+        guard let cgImage = ciContext.createCGImage(image, from: image.extent) else { return nil }
+        return UIImage(cgImage: cgImage)
     }
 
     private func stopLiveCover() {
@@ -303,6 +321,9 @@ final class PiPController: NSObject {
             try? await Task.sleep(for: .milliseconds(180))
             guard !self.isActive else { return }
             self.hideCover?()
+            if PlaybackPreferences.skipDiagnostics, self.coverFrames == 0 {
+                self.message = "Kryt při návratu: žádný snímek."
+            }
         }
     }
     /// Co se našlo za zástupce při posledním PiP (diagnostika).
