@@ -204,6 +204,61 @@ public final class AetherHost: NSObject {
                               httpHeaders: file.url.isFileURL ? nil : [:])
     }
 
+    /// Obraz a zvuk pro diagnostiku (jako u přehrávače MPV): kodek, rozlišení, HDR / Dolby Vision,
+    /// kdo dekóduje, a jak se doručuje zvuk.
+    public func formatDiagnostics() -> String {
+        guard let engine, engine.sourceVideoWidth > 0 || !engine.audioTracks.isEmpty else { return "" }
+        var video = [engine.sourceVideoCodecName ?? "?"]
+        if engine.sourceVideoWidth > 0 { video.append("\(engine.sourceVideoWidth)×\(engine.sourceVideoHeight)") }
+        if let bits = engine.sourceVideoStreamFormat?.bitDepth { video.append("\(bits) bit") }
+        switch engine.sourceVideoFormat {
+        case .sdr: video.append("SDR")
+        case .hdr10: video.append("HDR10 (PQ)")
+        case .hdr10Plus: video.append("HDR10+")
+        case .hlg: video.append("HLG")
+        case .dolbyVision:
+            var dv = "Dolby Vision" + (engine.sourceDVProfile.map { " P\($0)" } ?? "")
+            if engine.dolbyVisionConversion != nil { dv += " → 8.1" }
+            video.append(dv)
+        }
+        if engine.sourceVideoFormat != engine.videoFormat {
+            video.append("na displeji \(Self.name(engine.videoFormat))")
+        }
+        let decoder: String = switch engine.videoRoute {
+        case .loopback, .remoteBypass: "dekodér hardware (AVPlayer)"
+        case .software: engine.decodedVideoFormat == nil ? "dekodér software" : "dekodér software (FFmpeg)"
+        default: "dekodér …"
+        }
+        video.append(decoder)
+
+        var audio: [String] = []
+        if let track = engine.audioTracks.first(where: { $0.id == activeAudio }) ?? engine.audioTracks.first {
+            audio.append(track.codec)
+            if track.channels > 0 { audio.append("\(track.channels) k.") }
+        }
+        let delivery: String = switch engine.audioDelivery {
+        case .streamCopy: "beze změny do systému (Atmos zůstane)"
+        case .bridged: "převod (bezztrátově kanály, bez Atmos objektů)"
+        case .decoded: "dekóduje FFmpeg do PCM"
+        case .noAudioInSource: "video bez zvuku"
+        case .droppedNoPipeline: "zvuk nejde přehrát"
+        case .none: "…"
+        default: "systém (AVPlayer)"
+        }
+        audio.append(delivery)
+        return "obraz: " + video.joined(separator: " · ") + "\nzvuk: " + (audio.isEmpty ? "-" : audio.joined(separator: " · "))
+    }
+
+    private static func name(_ format: VideoFormat) -> String {
+        switch format {
+        case .sdr: "SDR"
+        case .hdr10: "HDR10"
+        case .hdr10Plus: "HDR10+"
+        case .hlg: "HLG"
+        case .dolbyVision: "Dolby Vision"
+        }
+    }
+
     public private(set) var rate: Float = 1
     public func setRate(_ value: Float) {
         rate = value

@@ -23,6 +23,7 @@ struct AetherPlayerScreen: View {
     @State private var host = AetherHost()
     /// Zátěž zařízení pro diagnostiku (stejně jako u přehrávače Fuze, ať se dají porovnat).
     @State private var load = SystemLoad()
+    @AppStorage(PlaybackPreferences.skipDiagnosticsKey) private var showsDiagnostics = false
     #endif
     @State private var showControls = true
     @State private var interaction = 0
@@ -60,8 +61,15 @@ struct AetherPlayerScreen: View {
                     interaction += 1
                 }
             if showControls || panelOpen { controls.transition(.opacity) }
-            if PlaybackPreferences.skipDiagnostics {
-                SystemLoadOverlay(title: "AetherEngine · \(host.routeName)" + (host.routeReason.map { "\nproč: " + $0 } ?? ""), load: load)
+            if showsDiagnostics {
+                SystemLoadOverlay(load: load) {
+                    var lines = ["AetherEngine · \(host.routeName)"]
+                    if host.routeName == "software", let reason = host.routeReason { lines.append("proč: " + reason) }
+                    let format = host.formatDiagnostics()
+                    if !format.isEmpty { lines.append(format) }
+                    if let cover = host.coverInfo { lines.append(cover) }
+                    return lines.joined(separator: "\n")
+                }
                     .task(id: host.routeName) { await load.run(player: "AetherEngine · \(host.routeName)", title: context.title) }
             }
             #else
@@ -147,6 +155,12 @@ struct AetherPlayerScreen: View {
                     .buttonStyle(.glass)
                 Text(context.title).font(.headline).lineLimit(1)
                 Spacer()
+                Button("Diagnostika", systemImage: showsDiagnostics ? "waveform.path.ecg.rectangle.fill" : "waveform.path.ecg.rectangle") {
+                    showsDiagnostics.toggle()
+                    interaction += 1
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.glass)
                 if host.pipAvailable {
                     Button("Obraz v obraze", systemImage: "pip.enter") { host.startPiP() }
                         .labelStyle(.iconOnly)
@@ -162,10 +176,6 @@ struct AetherPlayerScreen: View {
             if let subtitleMessage {
                 Text(subtitleMessage).font(.caption).padding(8).glassEffect()
                     .onTapGesture { self.subtitleMessage = nil }
-            }
-            if PlaybackPreferences.skipDiagnostics {
-                Text("AetherEngine · \(host.routeName)" + (host.coverInfo.map { "\n" + $0 } ?? ""))
-                    .font(.caption2).multilineTextAlignment(.center).padding(6).glassEffect()
             }
             Spacer()
             if host.error == nil {

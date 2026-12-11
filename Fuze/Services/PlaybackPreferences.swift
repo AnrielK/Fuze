@@ -208,9 +208,9 @@ enum PlaybackPreferences {
 
         var name: String {
             switch self {
-            case .fuze: "Fuze (v aplikaci)"
+            case .fuze: "MPV (v aplikaci)"
             case .vlcKit: "VLC (v aplikaci)"
-            case .aether: "AetherEngine (v aplikaci, zkušebně)"
+            case .aether: "AetherEngine (v aplikaci)"
             case .infuse: "Infuse (aplikace)"
             case .vlc: "VLC (aplikace)"
             }

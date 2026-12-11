@@ -52,7 +52,7 @@ struct PlayerView: View {
     @State private var shareStatus = ""
     /// Poslední výsledek rozpoznání ze snímku (diagnostika).
     @State private var visionStatus = ""
-    private let showsSkipDiagnostics = PlaybackPreferences.skipDiagnostics
+    @AppStorage(PlaybackPreferences.skipDiagnosticsKey) private var showsSkipDiagnostics = false
     @State private var nextResolved = false
     @State private var appliedRemoteProgress = false
     @State private var translation: TranslationSession.Configuration?
@@ -129,7 +129,7 @@ struct PlayerView: View {
             if showsSkipDiagnostics {
                 Text(skipDiagnosticsText + "\n" + load.summary)
                     .font(.caption2.monospaced())
-                    .task { await load.run(player: "Fuze (mpv)", title: context.title) }
+                    .task { await load.run(player: "MPV", title: context.title) }
                     .padding(8)
                     .background(.black.opacity(0.6), in: .rect(cornerRadius: 8))
                     .padding(.top, 60)
@@ -1019,6 +1019,11 @@ struct PlayerView: View {
                         .accessibilityLabel(MPVPlayer.hdrEnabled ? "HDR passthrough" : "HDR mapované do SDR")
                 }
                 Spacer()
+                Button("Diagnostika", systemImage: showsSkipDiagnostics ? "waveform.path.ecg.rectangle.fill" : "waveform.path.ecg.rectangle") {
+                    showsSkipDiagnostics.toggle()
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.glass)
                 if PiPController.isSupported && player.isLoaded {
                     Button("Obraz v obraze", systemImage: "pip.enter") { player.startPiP() }
                         .labelStyle(.iconOnly)

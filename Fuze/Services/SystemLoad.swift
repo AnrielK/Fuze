@@ -278,11 +278,12 @@ enum GPUStatistics {
 
 /// Stejný panel zátěže pro přehrávače VLC a AetherEngine (mpv ho má v diagnostice).
 struct SystemLoadOverlay: View {
-    let title: String
     let load: SystemLoad
+    /// Řádky přehrávače nad zátěží; čtou se při každém obnovení zátěže (2 s).
+    let text: () -> String
 
     var body: some View {
-        Text(title + "\n" + load.summary)
+        Text(text() + "\n" + load.summary)
             .font(.caption2.monospaced())
             .foregroundStyle(.white)
             .padding(8)
