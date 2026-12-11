@@ -23,10 +23,19 @@ final class AetherSurfaceView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) není podporován") }
 
+    /// Jako přehrávač Fuze (mpv): do šířky jen po výřez displeje (Dynamic Island), výška celá,
+    /// poměr stran drží engine (vepíše obraz, nic neořízne).
     override func layoutSubviews() {
         super.layoutSubviews()
-        video.frame = bounds
-        cover.frame = bounds
+        let frame = bounds.inset(by: UIEdgeInsets(top: 0, left: safeAreaInsets.left,
+                                                  bottom: 0, right: safeAreaInsets.right))
+        video.frame = frame
+        cover.frame = frame
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
     }
 
     func show(_ image: UIImage) {
