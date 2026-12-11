@@ -286,7 +286,7 @@ struct LoadResultsView: View {
                     HStack {
                         Text(result.player).font(.headline)
                         Spacer()
-                        Text(result.date, format: .dateTime.day().month().hour().minute())
+                        Text(result.date.formatted(Date.FormatStyle(locale: Locale(identifier: "cs_CZ")).day().month().hour().minute()))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Text(result.title).font(.subheadline).lineLimit(1)
