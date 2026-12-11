@@ -27,6 +27,12 @@ struct DetailView: View {
     @State private var department = "Acting"
     @State private var extendedInfo = MetadataPreferences.extended
     @State private var episodeOverview: EpisodeOverview?
+    /// Správa databáze Stream Cinema (jen přihlášený editor).
+    @State private var account = SCCAccount.shared
+    @State private var database: DatabaseState = .unknown
+    @State private var importing = false
+
+    private enum DatabaseState: Equatable { case unknown, present(String), missing }
 
     private var videos: [MetaDetail.Video] { meta?.videos?.compactMap(\.value) ?? [] }
     /// Speciály (řada 0) až na konec.
@@ -353,6 +359,7 @@ struct DetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         // Znovu i po změně zdroje metadat v Nastavení.
         .task(id: "\(tmdb.credential)|\(MetadataPreferences.signature(for: item.type))") { await load() }
+        .onChange(of: account.user) { Task { await checkDatabase(info) } }
         // Přepínač rozšířených informací (jen překreslení).
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             if extendedInfo != MetadataPreferences.extended { extendedInfo = MetadataPreferences.extended }
@@ -393,6 +400,28 @@ struct DetailView: View {
         HStack(spacing: 12) {
             if !loaded {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 50)
+            } else if account.can(.editor), database == .missing, let found = info {
+                Button {
+                    importing = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus.circle.fill")
+                        Text("Přidat do databáze")
+                    }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .background(.white, in: .rect(cornerRadius: 13))
+                }
+                .buttonStyle(.plain)
+                .sheet(isPresented: $importing) {
+                    SCCImportSheet(title: displayName, tmdbID: found.id, series: found.isSeries) { id in
+                        database = .present(id)
+                    }
+                    .presentationDetents([.medium])
+                    .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
+                    .interactiveDismissDisabled()
+                }
             } else if let target = playTarget {
                 Button {
                     shuffled = target.context
@@ -643,6 +672,25 @@ struct DetailView: View {
         .padding(.horizontal)
     }
 
+    /// Je titul v databázi Stream Cinema? Zjišťuje se jen pro přihlášeného editora.
+    private func checkDatabase(_ found: TMDBInfo?) async {
+        guard account.can(.editor) else { database = .unknown; return }
+        if item.id.hasPrefix("scc:") {
+            database = .present(String(item.id.dropFirst(4).prefix { $0 != ":" }))
+            return
+        }
+        let imdb = found?.imdbID ?? meta?.imdbID ?? TMDBClient.imdbID(in: item.id)
+        guard found != nil || imdb != nil else { database = .unknown; return }
+        do {
+            let series = found?.isSeries ?? (item.type == "series")
+            database = try await account.findMedia(tmdbID: found?.id, imdbID: imdb, series: series)
+                .map { .present($0) } ?? .missing
+        } catch {
+            // Výpadek serveru nesmí schovat Přehrát.
+            database = .unknown
+        }
+    }
+
     /// TMDB jen doplňuje údaje z addonu; bez klíče nebo při chybě zůstává původní obsah.
     private func load() async {
         tmdbError = nil
@@ -668,6 +716,7 @@ struct DetailView: View {
             }
         }
         info = found
+        await checkDatabase(found)
         if !loaded {
             if let imdb = found?.imdbID {
                 resolved = MetaPreview(id: imdb, type: item.type, name: item.name, poster: item.poster,
