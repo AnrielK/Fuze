@@ -191,7 +191,7 @@ final class SCCAccount {
         return nil
     }
 
-    /// Událost importu ze serveru (`/admin/api/tmdb/import`, SSE).
+    /// Událost ze serveru (SSE `data: {step, msg, …}`).
     struct ImportEvent {
         let step: String
         let message: String?
@@ -200,27 +200,27 @@ final class SCCAccount {
         let raw: [String: Any]
     }
 
-    /// Import z TMDB s průběhem. Poslední událost má `step == "done"` (s ID záznamu) nebo `"error"`.
-    func importFromTMDB(tmdbID: Int, series: Bool) -> AsyncThrowingStream<ImportEvent, Error> {
+    /// Dlouhá úloha se SSE průběhem. Poslední událost má `step == "done"` nebo `"error"`.
+    /// Server úlohu dokončí i po odpojení (import, test streamů).
+    func events(_ path: String, body: [String: Any]) -> AsyncThrowingStream<ImportEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    var request = try request("/admin/api/tmdb/import", method: "POST",
-                                              body: ["tmdb_id": tmdbID, "type": series ? "tv" : "movie"],
-                                              auth: true, accept: "text/event-stream")
-                    request.timeoutInterval = 600
-                    var (bytes, response) = try await URLSession.shared.bytes(for: request)
-                    if (response as? HTTPURLResponse)?.statusCode == 401, await renew() {
-                        request = try self.request("/admin/api/tmdb/import", method: "POST",
-                                                   body: ["tmdb_id": tmdbID, "type": series ? "tv" : "movie"],
-                                                   auth: true, accept: "text/event-stream")
-                        request.timeoutInterval = 600
-                        (bytes, response) = try await URLSession.shared.bytes(for: request)
+                    func open() async throws -> (URLSession.AsyncBytes, Int) {
+                        var request = try request(path, method: "POST", body: body, auth: true,
+                                                  accept: "text/event-stream")
+                        request.timeoutInterval = 900
+                        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                        return (bytes, (response as? HTTPURLResponse)?.statusCode ?? 0)
                     }
-                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    var (bytes, status) = try await open()
+                    if status == 401, await renew() { (bytes, status) = try await open() }
                     guard (200..<300).contains(status) else {
-                        throw Failure(message: status == 403 ? "Import potřebuje roli Editor."
-                                      : "Server odpověděl chybou \(status).")
+                        var data = Data()
+                        for try await byte in bytes { data.append(byte) }
+                        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                        throw Failure(message: status == 403 ? "Na tohle potřebuješ roli Editor."
+                                      : (json?["error"] as? String) ?? "Server odpověděl chybou \(status).")
                     }
                     for try await line in bytes.lines {
                         guard line.hasPrefix("data:") else { continue }
@@ -239,6 +239,83 @@ final class SCCAccount {
                 }
             }
             continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// Import z TMDB s průběhem.
+    func importFromTMDB(tmdbID: Int, series: Bool) -> AsyncThrowingStream<ImportEvent, Error> {
+        events("/admin/api/tmdb/import", body: ["tmdb_id": tmdbID, "type": series ? "tv" : "movie"])
+    }
+
+    // MARK: Streamy
+
+    /// Klíč z adresy doplňku Stream Cinema (`…/stremio/<klíč>/manifest.json`), nese přihlášení k Webshare.
+    static func addonKey(_ urls: [String]) -> String? {
+        for url in urls {
+            guard let range = url.range(of: "/stremio/") else { continue }
+            let key = url[range.upperBound...].prefix { $0 != "/" }
+            if !key.isEmpty { return String(key) }
+        }
+        return nil
+    }
+
+    /// Server hledá na Webshare pod účtem z doplňku (bez hesla); přihlásí se jen když je potřeba.
+    func prepareWebshare() async throws {
+        let status = try await send("/admin/api/webshare/status")
+        if status["ready"] as? Bool == true { return }
+        guard let key = Self.addonKey(AddonStore.loadURLs()) else {
+            throw Failure(message: "Doplněk Stream Cinema nemá přihlášení k Webshare.")
+        }
+        try await send("/admin/api/webshare/login-addon", method: "POST", body: ["key": key])
+    }
+
+    /// Test: server najde kandidáty, analyzuje je a nic neukládá (`dry_run`). Výsledek se uloží přes `commit`.
+    func testStreams(mediaID: String, target: Int) -> AsyncThrowingStream<ImportEvent, Error> {
+        events("/admin/api/webshare/auto-add", body: ["media_id": mediaID, "target": target, "dry_run": true])
+    }
+
+    /// Uloží vybrané streamy z testovacího běhu.
+    func commit(runID: String, idents: [String]) async throws -> Int {
+        let json = try await send("/admin/api/webshare/auto-add/commit", method: "POST",
+                                  body: ["run_id": runID, "idents": idents])
+        return json["added"] as? Int ?? idents.count
+    }
+
+    /// Řady seriálu, nebo díly řady (`/admin/api/media/{id}/children`).
+    func children(of mediaID: String) async throws -> [Child] {
+        guard let base = baseURL, let url = URL(string: base.absoluteString + "/admin/api/media/\(mediaID)/children"),
+              let access = token(Self.accessKey) else { throw Failure(message: "Nejsi přihlášený.") }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
+        var (data, status) = try await perform(request)
+        if status == 401, await renew(), let fresh = token(Self.accessKey) {
+            request.setValue("Bearer \(fresh)", forHTTPHeaderField: "Authorization")
+            (data, status) = try await perform(request)
+        }
+        guard (200..<300).contains(status),
+              let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
+            throw Failure(message: "Nepodařilo se načíst díly (\(status)).")
+        }
+        return list.compactMap(Child.init)
+    }
+
+    struct Child: Identifiable, Hashable {
+        let id: String
+        let season: Int?
+        let episode: Int?
+        let title: String?
+        let streams: Int
+
+        init?(_ json: [String: Any]) {
+            guard let id = SCCAccount.objectID(json["_id"]) else { return nil }
+            self.id = id
+            let labels = json["info_labels"] as? [String: Any] ?? [:]
+            season = labels["season"] as? Int
+            episode = labels["episode"] as? Int
+            let i18n = json["i18n_info_labels"] as? [[String: Any]] ?? []
+            title = (i18n.first { $0["lang"] as? String == "cs" } ?? i18n.first)?["title"] as? String
+                ?? labels["title"] as? String
+            streams = json["available_streams"].flatMap { ($0 as? [String: Any])?["count"] as? Int } ?? 0
         }
     }
 }

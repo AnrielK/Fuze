@@ -31,6 +31,12 @@ struct DetailView: View {
     @State private var account = SCCAccount.shared
     @State private var database: DatabaseState = .unknown
     @State private var importing = false
+    @State private var addingStreams = false
+
+    private var databaseID: String? {
+        if case .present(let id) = database { return id }
+        return nil
+    }
 
     private enum DatabaseState: Equatable { case unknown, checking, present(String), missing }
 
@@ -469,6 +475,18 @@ struct DetailView: View {
                 .buttonStyle(.plain)
                 .disabled(regular.isEmpty)
                 .accessibilityLabel("Náhodný díl")
+            }
+            if actionsReady, account.can(.editor), let id = databaseID {
+                Menu {
+                    Button { addingStreams = true } label: { Label("Přidat streamy", systemImage: "plus.rectangle.on.rectangle") }
+                } label: {
+                    SquareIcon(symbol: "ellipsis")
+                }
+                .accessibilityLabel("Správa databáze")
+                .sheet(isPresented: $addingStreams) {
+                    SCCAddStreamsSheet(mediaID: id, title: displayName, series: current.type == "series")
+                        .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
+                }
             }
             if actionsReady && !isSeries {
                 let seen = watch.isWatched(movieContext)
