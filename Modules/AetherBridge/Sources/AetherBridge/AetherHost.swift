@@ -31,6 +31,9 @@ public final class AetherHost: NSObject {
     public internal(set) var routeName = "…"
     /// Diagnostika krytu při návratu z PiP (kolik snímků se podložilo).
     public internal(set) var coverInfo: String?
+    /// Proč engine zvolil cestu přehrávání (z jeho logu), pro diagnostiku. Vybírá ji sám:
+    /// AVPlayer vynutit nejde, jen software (LoadOptions.preferredDecodePath).
+    public internal(set) var routeReason: String?
 
     /// Engine se drží jako AnyObject: typy AetherEngine nesmí být v rozložení veřejné třídy
     /// (import je jen interní).
@@ -64,6 +67,10 @@ public final class AetherHost: NSObject {
         let engine = try? AetherEngine()
         self.engineObject = engine
         super.init()
+        EngineLog.handler = { [weak self] line in
+            guard let reason = Self.routeReason(from: line) else { return }
+            Task { @MainActor in self?.routeReason = reason }
+        }
         guard let engine else {
             error = "AetherEngine se nepodařilo spustit."
             return
@@ -157,6 +164,7 @@ public final class AetherHost: NSObject {
     public func load(url: URL, headers: [String: String], start: Double?,
                      subtitles: [SubtitleFile] = [], select: Int? = nil, languages: [String] = []) async {
         guard let engine else { return }
+        routeReason = nil
         var options = LoadOptions(httpHeaders: headers)
         options.prepareNativeSubtitles = true
         options.externalSubtitles = subtitles.map(Self.track)
@@ -193,6 +201,23 @@ public final class AetherHost: NSObject {
         // Hlavičky streamu cizímu serveru titulků neposílat.
         ExternalSubtitleTrack(url: file.url, name: file.name, language: file.language,
                               httpHeaders: file.url.isFileURL ? nil : [:])
+    }
+
+    /// Řádky logu enginu, které rozhodují o cestě, česky.
+    nonisolated private static func routeReason(from line: String) -> String? {
+        if line.contains("forward-only") && line.contains("software") {
+            return "zdroj neumí skákat v souboru (server bez rozsahů), jde jen software"
+        }
+        if line.contains("not hardware-decodable") { return "VideoToolbox tenhle formát nedekóduje, dekóduje software" }
+        if line.contains("4:2:2 or 4:4:4") { return "H.264 4:2:2/4:4:4, dekóduje software" }
+        if line.lowercased().contains("interlace") && line.contains("software") { return "prokládané video, prokládání ruší software" }
+        if line.contains("dispatch: codec=") {
+            return line.contains("→ software") ? nil : "engine zvolil systémový přehrávač"
+        }
+        if line.contains("software path") || line.contains("SoftwarePlaybackHost") && line.contains("routing") {
+            return line.replacingOccurrences(of: "[AetherEngine] ", with: "")
+        }
+        return nil
     }
 
     public private(set) var rate: Float = 1

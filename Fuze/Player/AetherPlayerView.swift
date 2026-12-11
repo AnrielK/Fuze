@@ -61,7 +61,7 @@ struct AetherPlayerScreen: View {
                 }
             if showControls || panelOpen { controls.transition(.opacity) }
             if PlaybackPreferences.skipDiagnostics {
-                SystemLoadOverlay(title: "AetherEngine · \(host.routeName)", load: load)
+                SystemLoadOverlay(title: "AetherEngine · \(host.routeName)" + (host.routeReason.map { "\nproč: " + $0 } ?? ""), load: load)
                     .task(id: host.routeName) { await load.run(player: "AetherEngine · \(host.routeName)", title: context.title) }
             }
             #else
