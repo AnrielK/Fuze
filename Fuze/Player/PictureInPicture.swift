@@ -314,9 +314,13 @@ final class PiPController: NSObject {
     private func displayedFrame(maxWidth: CGFloat? = nil) -> UIImage? {
         guard let buffer = layer.sampleBufferRenderer.displayedPixelBuffer() else { return nil }
         var image = CIImage(cvPixelBuffer: buffer)
-        if let maxWidth, image.extent.width > maxWidth {
-            let scale = maxWidth / image.extent.width
-            image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        // Snímek v paměti má rozměry kódování; u videa s neštvercovými pixely (anamorfní DVD,
+        // ořez…) by byl obraz roztažený, proto se výška srovná na zobrazovaný poměr stran.
+        let width = min(image.extent.width, maxWidth ?? .infinity)
+        let height = (width / videoAspect).rounded()
+        if width != image.extent.width || abs(height - image.extent.height) > 1 {
+            image = image.transformed(by: CGAffineTransform(scaleX: width / image.extent.width,
+                                                            y: height / image.extent.height))
         }
         let context = UIApplication.shared.applicationState == .active ? ciContext : cpuContext
         guard let cgImage = context.createCGImage(image, from: image.extent) else { return nil }
@@ -710,6 +714,9 @@ extension PiPController: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         MainActor.assumeIsolated {
             setInlineHidden?(true)
+            // Během PiP je v přehrávači jen černé pozadí se systémovou hláškou (jako v iOS),
+            // žádný poslední snímek pod ní.
+            showUnderlay?(nil)
             markLayers?()
             // Okno otevřel systém sám při odchodu na plochu.
             if !isActive { beginSystemStart() }
