@@ -362,9 +362,12 @@ struct EngineLogView: View {
             if !text.isEmpty { ShareLink(item: url) }
         }
         .task {
-            // Na obrazovku jen konec (celý soubor jde poslat tlačítkem Sdílet).
+            // Na obrazovku začátek (načtení a volba cesty) a kousek konce; celý soubor jde
+            // poslat tlačítkem Sdílet (přiložit jako soubor).
             let all = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-            text = all.count > 60_000 ? "…\n" + String(all.suffix(60_000)) : all
+            text = all.count > 60_000
+                ? String(all.prefix(50_000)) + "\n\n… (zkráceno, celý log přes Sdílet) …\n\n" + String(all.suffix(10_000))
+                : all
         }
     }
 }
