@@ -62,7 +62,7 @@ struct AetherPlayerScreen: View {
             if showControls || panelOpen { controls.transition(.opacity) }
             if PlaybackPreferences.skipDiagnostics {
                 SystemLoadOverlay(title: "AetherEngine · \(host.routeName)", load: load)
-                    .task { await load.run() }
+                    .task(id: host.routeName) { await load.run(player: "AetherEngine · \(host.routeName)", title: context.title) }
             }
             #else
             VStack(spacing: 16) {

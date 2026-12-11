@@ -46,7 +46,7 @@ struct VLCPlayerView: View {
             if showControls { controls.transition(.opacity) }
             if PlaybackPreferences.skipDiagnostics {
                 SystemLoadOverlay(title: "VLC", load: load)
-                    .task { await load.run() }
+                    .task { await load.run(player: "VLC", title: context.title) }
             }
             #else
             VStack(spacing: 16) {

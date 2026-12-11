@@ -129,7 +129,7 @@ struct PlayerView: View {
             if showsSkipDiagnostics {
                 Text(skipDiagnosticsText + "\n" + load.summary)
                     .font(.caption2.monospaced())
-                    .task { await load.run() }
+                    .task { await load.run(player: "Fuze (mpv)", title: context.title) }
                     .padding(8)
                     .background(.black.opacity(0.6), in: .rect(cornerRadius: 8))
                     .padding(.top, 60)

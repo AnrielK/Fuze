@@ -418,10 +418,11 @@ struct PlayerSettingsView: View {
 
             Section {
                 Toggle("Ukázat diagnostiku v přehrávači", isOn: $skipDiagnostics)
+                NavigationLink("Výsledky měření") { LoadResultsView() }
             } header: {
                 Text("Diagnostika")
             } footer: {
-                Text("Přehrávač ukáže, co našlo rozpoznávání úvodu a titulků, a hlášky obrazu v obraze. Slouží k hledání chyb.")
+                Text("Přehrávač ukáže, co našlo rozpoznávání úvodu a titulků, hlášky obrazu v obraze a zátěž (CPU, GPU, paměť, baterie). Zátěž se při zapnuté diagnostice průběžně ukládá do Výsledků měření, ať jdou přehrávače porovnat.")
             }
         }
         .navigationTitle("Přehrávač")
