@@ -158,7 +158,8 @@ struct AetherPlayerScreen: View {
                     .onTapGesture { self.subtitleMessage = nil }
             }
             if PlaybackPreferences.skipDiagnostics {
-                Text("AetherEngine · \(host.routeName)").font(.caption2).padding(6).glassEffect()
+                Text("AetherEngine · \(host.routeName)" + (host.coverInfo.map { "\n" + $0 } ?? ""))
+                    .font(.caption2).multilineTextAlignment(.center).padding(6).glassEffect()
             }
             Spacer()
             if host.error == nil {

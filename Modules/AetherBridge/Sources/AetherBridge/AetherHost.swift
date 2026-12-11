@@ -29,6 +29,8 @@ public final class AetherHost: NSObject {
     public internal(set) var cueImage: CGImage?
     public internal(set) var pipAvailable = false
     public internal(set) var routeName = "…"
+    /// Diagnostika krytu při návratu z PiP (kolik snímků se podložilo).
+    public internal(set) var coverInfo: String?
 
     /// Engine se drží jako AnyObject: typy AetherEngine nesmí být v rozložení veřejné třídy
     /// (import je jen interní).
@@ -47,6 +49,16 @@ public final class AetherHost: NSObject {
     @ObservationIgnored private var pip: AVPictureInPictureController?
     @ObservationIgnored private var pipLayer: AnyObject?
     @ObservationIgnored private var addedSubtitles = Set<String>()
+    /// Plocha s obrazem enginu a krytem pro návrat z PiP.
+    @ObservationIgnored weak var surface: AetherSurfaceView?
+    @ObservationIgnored var liveCover: Task<Void, Never>?
+    @ObservationIgnored var coverOutput: AVPlayerItemVideoOutput?
+    @ObservationIgnored weak var coverItem: AVPlayerItem?
+    @ObservationIgnored var coverFrames = 0
+    @ObservationIgnored var coverGeneration = 0
+    @ObservationIgnored var coverCompletion: ((Bool) -> Void)?
+    @ObservationIgnored var restoring = false
+    @ObservationIgnored var restoredFromBackground = false
 
     public override init() {
         let engine = try? AetherEngine()
@@ -212,6 +224,7 @@ public final class AetherHost: NSObject {
     }
 
     public func stop() {
+        cancelCover()
         pip?.stopPictureInPicture()
         engine?.stop()
     }
@@ -251,6 +264,7 @@ public final class AetherHost: NSObject {
 extension AetherHost: AVPictureInPictureControllerDelegate {
     public nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
         MainActor.assumeIsolated {
+            cancelCover()
             engine?.pictureInPictureActive = true
             // Titulky v okně PiP kreslí AVKit z WebVTT rendic (overlay aplikace tam vidět není).
             engine?.setNativeSubtitleRendering(true)
@@ -262,6 +276,8 @@ extension AetherHost: AVPictureInPictureControllerDelegate {
             engine?.pictureInPictureActive = false
             engine?.setNativeSubtitleRendering(false)
             rebuildPiP()
+            if restoring { finishCover() } else { cancelCover() }
+            restoring = false
         }
     }
 
@@ -275,7 +291,10 @@ extension AetherHost: AVPictureInPictureControllerDelegate {
 
     public nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
                                                 restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
-        completionHandler(true)
+        MainActor.assumeIsolated {
+            restoring = true
+            startCover(then: completionHandler)
+        }
     }
 }
 
@@ -285,8 +304,10 @@ extension AetherHost {
         let view = AetherPlayerView(frame: .zero)
         view.backgroundColor = .black
         engine?.bind(view: view)
+        let container = AetherSurfaceView(video: view)
+        surface = container
         rebuildPiP()
-        return view
+        return container
     }
 
     public func viewUpdated() { rebuildPiP() }
