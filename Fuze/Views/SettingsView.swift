@@ -37,6 +37,10 @@ struct SettingsView: View {
                     NavigationLink { ProfilesView() } label: {
                         SettingsRow(title: "Profily", symbol: "person.2", value: profiles.current?.name)
                     }
+                    NavigationLink { SCCAccountView() } label: {
+                        SettingsRow(title: "Stream Cinema", symbol: "server.rack",
+                                    value: SCCAccount.shared.user?.username)
+                    }
                     NavigationLink { MetadataSettingsView() } label: {
                         SettingsRow(title: "Metadata", symbol: "doc.text.magnifyingglass")
                     }
