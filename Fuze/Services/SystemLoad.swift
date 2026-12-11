@@ -26,6 +26,8 @@ final class SystemLoad {
     /// Pokles baterie od začátku měření (%) a z toho úbytek za hodinu.
     private(set) var batteryDrop: Double = 0
     private(set) var drainPerHour: Double?
+    /// Vybíjení změřené mezi dvěma změnami úrovně (přesné), jinak jen hrubý odhad.
+    private(set) var drainExact = false
     private(set) var measured: TimeInterval = 0
 
     private var lastCPU: Double?
@@ -35,6 +37,9 @@ final class SystemLoad {
     private var gpuSum: Double = 0
     private var gpuSamples = 0
     private var batteryStart: (level: Float, time: Double)?
+    /// Kdy iOS poprvé a naposled ohlásil změnu úrovně (appka ji dostává jen po 5 %).
+    private var firstStep: (level: Float, time: Double)?
+    private var lastStep: (level: Float, time: Double)?
     private var result: Result?
     private var lastSave: Double = 0
     private var runs = 0
@@ -96,14 +101,28 @@ final class SystemLoad {
         // Neznámá úroveň (-1) je jen výpadek čtení: nic nenulovat, počkat na další vzorek.
         if level >= 0 {
             battery = level
-            if nowCharging != charging { batteryStart = nil; drainPerHour = nil; batteryDrop = 0 }
+            if nowCharging != charging {
+                batteryStart = nil; firstStep = nil; lastStep = nil; drainPerHour = nil; batteryDrop = 0
+            }
             charging = nowCharging
             if !charging {
                 if let start = batteryStart {
                     batteryDrop = max(0, Double(start.level - level) * 100)
-                    let hours = (now - start.time) / 3600
-                    // Úroveň skáče po procentech; dokud neklesne aspoň o jedno, nic neříká.
-                    drainPerHour = batteryDrop >= 1 && hours > 0 ? batteryDrop / hours : nil
+                    // iOS dává appce úroveň jen po 5 %. Přesně jde měřit jen mezi dvěma okamžiky,
+                    // kdy se hodnota změnila; do té doby odhad od začátku (podhodnocený).
+                    if level < (lastStep?.level ?? start.level) {
+                        if firstStep == nil { firstStep = (level, now) }
+                        lastStep = (level, now)
+                    }
+                    if let firstStep, let lastStep, lastStep.time - firstStep.time > 60 {
+                        drainPerHour = Double(firstStep.level - lastStep.level) * 100 / ((lastStep.time - firstStep.time) / 3600)
+                        drainExact = true
+                    } else if batteryDrop > 0 {
+                        drainPerHour = batteryDrop / ((now - start.time) / 3600)
+                        drainExact = false
+                    } else {
+                        drainPerHour = nil
+                    }
                 } else {
                     batteryStart = (level, now)
                 }
@@ -124,6 +143,7 @@ final class SystemLoad {
         result.memory = memoryPeak
         result.batteryDrop = charging ? nil : batteryDrop
         result.drainPerHour = charging ? nil : drainPerHour
+        result.drainExact = drainExact
         result.charging = charging
         result.hot = result.hot || thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue
         self.result = result
@@ -171,9 +191,11 @@ final class SystemLoad {
             if charging {
                 energy += " (nabíjí se, vybíjení neměřím)"
             } else if let drainPerHour {
-                energy += String(format: " · −%.0f %% · vybíjení %.1f %%/h", batteryDrop, drainPerHour)
+                energy += String(format: " · −%.0f %% · vybíjení %@%.0f %%/h", batteryDrop,
+                                 drainExact ? "" : "≈", drainPerHour)
+                if !drainExact { energy += " (přesně po dalším poklesu o 5 %)" }
             } else {
-                energy += " · vybíjení: čekám na pokles o 1 %"
+                energy += " · vybíjení: čekám na pokles (iOS hlásí baterii appce jen po 5 %)"
             }
         }
         lines.append(energy + " · měřeno \(Int(measured / 60)) min")
@@ -192,6 +214,7 @@ final class SystemLoad {
         var memory: Double = 0
         var batteryDrop: Double?
         var drainPerHour: Double?
+        var drainExact: Bool?
         var charging = false
         var hot = false
 
@@ -313,7 +336,7 @@ struct LoadResultsView: View {
             parts.append("nabíjel se")
         } else if let drop = r.batteryDrop {
             parts.append(String(format: "baterie −%.0f %%", drop)
-                         + (r.drainPerHour.map { String(format: " (%.1f %%/h)", $0) } ?? ""))
+                         + (r.drainPerHour.map { String(format: " (%@%.0f %%/h)", r.drainExact == true ? "" : "≈", $0) } ?? ""))
         }
         if r.hot { parts.append("přehřátý") }
         return parts.joined(separator: " · ")
