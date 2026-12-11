@@ -146,6 +146,10 @@ struct AccountsView: View {
                 NavigationLink { OpenSubtitlesSettingsView() } label: {
                     LabeledContent("OpenSubtitles", value: OpenSubtitlesSettings.isConfigured ? "Připojeno" : "Nepřipojeno")
                 }
+                NavigationLink { TorrentSettingsView() } label: {
+                    LabeledContent("Torrenty", value: TorrentEngine.source == .torbox ? "TorBox"
+                                   : TorrentEngine.source == .builtIn ? "V telefonu" : "Vypnuto")
+                }
                 ForEach(LLMTranslator.Provider.allCases, id: \.self) { provider in
                     NavigationLink { LLMSettingsView(provider: provider) } label: {
                         LabeledContent(provider.name, value: provider.key == nil ? "Nepřipojeno" : "Připojeno")
@@ -303,6 +307,10 @@ struct PlayerSettingsView: View {
     @AppStorage(P.skipSegmentsKey) private var skipSegments = true
     @AppStorage(P.autoSkipKey) private var autoSkip = false
     @AppStorage(P.skipDiagnosticsKey) private var skipDiagnostics = false
+    @AppStorage(P.landscapeOnlyKey) private var landscapeOnly = false
+    @AppStorage(P.autoPiPKey) private var autoPiP = true
+    @AppStorage(P.pipSubtitlesKey) private var pipSubtitles = false
+    @AppStorage(P.audioPassthroughKey) private var audioPassthrough = true
     @AppStorage(P.defaultPlayerKey) private var defaultPlayer = P.Player.fuze.rawValue
     @AppStorage(P.audioKey) private var audio = ""
     @AppStorage(P.audioFallbackKey) private var audioFallback = ""
@@ -324,10 +332,17 @@ struct PlayerSettingsView: View {
             }
 
             Section {
+                Toggle("Při odchodu na plochu", isOn: $autoPiP)
+                Toggle("Titulky i v okně PiP", isOn: $pipSubtitles)
+            } header: {
+                Text("Obraz v obraze")
+            } footer: {
+                Text("Při odchodu na plochu video pokračuje v malém okně, i stahování torrentu. Titulky se v okně PiP skládají přímo do obrazu (okno pak může mít trochu jiné barvy), v přehrávači zůstávají ve vlastní vrstvě.")
+            }
+
+            Section {
                 Toggle("Rozpoznat úvod a titulky", isOn: $skipSegments)
                 Toggle("Automaticky přeskočit úvod a shrnutí", isOn: $autoSkip)
-                    .disabled(!skipSegments)
-                Toggle("Ukázat rozpoznávání v přehrávači", isOn: $skipDiagnostics)
                     .disabled(!skipSegments)
             } header: {
                 Text("Úvod a titulky")
@@ -336,8 +351,14 @@ struct PlayerSettingsView: View {
             }
 
             Section {
+                Toggle("Přehrávat jen na šířku", isOn: $landscapeOnly)
+            } footer: {
+                Text("Přehrávač se otevře rovnou na šířku a na výšku se neotočí. Platí od dalšího spuštění videa.")
+            }
+
+            Section {
                 NavigationLink {
-                    ChoiceList(title: "Výchozí přehrávač", options: P.Player.allCases.map { ($0.rawValue, $0.name) },
+                    ChoiceList(title: "Výchozí přehrávač", options: P.Player.available.map { ($0.rawValue, $0.name) },
                                selection: $defaultPlayer)
                 } label: {
                     LabeledContent("Výchozí přehrávač", value: P.Player(rawValue: defaultPlayer)?.name ?? "")
@@ -347,7 +368,11 @@ struct PlayerSettingsView: View {
             } footer: {
                 Text(defaultPlayer == P.Player.fuze.rawValue
                      ? "Přehrává se ve vlastním přehrávači Fuze. Jiný přehrávač nabídne i podržení zdroje."
-                     : "Zdroj se po klepnutí předá vybrané aplikaci, která musí být nainstalovaná. Rozkoukané a Trakt se pak neukládají. Přehrávač Fuze nabídne podržení zdroje.")
+                     : defaultPlayer == P.Player.aether.rawValue
+                     ? "Přehrává AetherEngine přímo v aplikaci (MKV přes AVPlayer, Dolby Vision, PGS titulky, nativní obraz v obraze). Přeskakování úvodu, překlad titulků a další funkce má jen přehrávač MPV."
+                     : defaultPlayer == P.Player.vlcKit.rawValue
+                     ? "Přehrává se ve VLC přímo v aplikaci (obraz v obraze, rozkoukané se ukládá). Přeskakování úvodu, překlad titulků a další funkce má jen přehrávač MPV."
+                     : "Zdroj se po klepnutí předá vybrané aplikaci, která musí být nainstalovaná. Rozkoukané a Trakt se pak neukládají. Přehrávač MPV nabídne podržení zdroje.")
             }
 
             Section {
@@ -375,9 +400,32 @@ struct PlayerSettingsView: View {
                 Text("Obraz")
             } footer: {
                 Text((UIScreen.main.potentialEDRHeadroom > 1
-                      ? "HDR10 a HLG se pošlou na displej v plném rozsahu jasu, po vypnutí se převedou do SDR. "
-                      : "Tento displej HDR neumí, HDR video se převede do SDR. ")
+                      ? "HDR10, HLG a Dolby Vision (profily 5, 8 a 7 jako 8.1) se pošlou na displej v plném rozsahu jasu, po vypnutí se převedou do SDR. "
+                      : "Tento displej HDR neumí, HDR a Dolby Vision se převedou do SDR. ")
                      + "Vyrovnávací paměť se plní dopředu i během pauzy, třetina zůstává pro skok zpátky a obraz v obraze.")
+            }
+
+            Section {
+                Toggle("Dolby Atmos a prostorový zvuk", isOn: $audioPassthrough)
+            } header: {
+                Text("Zvuk")
+            } footer: {
+                Text("Dolby Digital a Dolby Digital Plus (i s Atmosem) dekóduje systém, takže Atmos zazní na AirPods, reproduktorech iPhonu i přes AirPlay."
+                     + (ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0))
+                        ? " TrueHD Atmos a DTS:X hrají jako prostorový zvuk." : "")
+                     + " Při jiné rychlosti než 1× zvuk dekóduje přehrávač. Platí od dalšího spuštění videa.")
+            }
+
+            Section {
+                Toggle("Ukázat diagnostiku v přehrávači", isOn: $skipDiagnostics)
+                NavigationLink("Výsledky měření") { LoadResultsView() }
+                if PlaybackPreferences.Player.aether.isAvailable {
+                    NavigationLink("Log AetherEngine") { EngineLogView() }
+                }
+            } header: {
+                Text("Diagnostika")
+            } footer: {
+                Text("Přehrávač ukáže, co našlo rozpoznávání úvodu a titulků, hlášky obrazu v obraze a zátěž (CPU, GPU, paměť, baterie). Zátěž se při zapnuté diagnostice průběžně ukládá do Výsledků měření, ať jdou přehrávače porovnat.")
             }
         }
         .navigationTitle("Přehrávač")

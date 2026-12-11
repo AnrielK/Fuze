@@ -28,6 +28,10 @@ struct StreamsView: View {
     @State private var resolveError: String?
     /// Vybraná skupina v přepínači; nil = vše.
     @State private var selectedGroup: String?
+    /// Torrenty, které TorBox má v mezipaměti (hrají hned).
+    @State private var cachedTorrents: Set<String> = []
+    private let torbox = TorrentEngine.source == .torbox
+    private let torrents = TorrentEngine.canPlay
 
     var body: some View {
         ScrollView {
@@ -42,7 +46,9 @@ struct StreamsView: View {
                             .padding(.top, 10)
                     }
                     ForEach(sources.filter { $0.group == group }) { source in
-                        Button { open(source) } label: { StreamCard(stream: source.stream) }
+                        Button { open(source) } label: { StreamCard(stream: source.stream,
+                                                                             cached: torbox ? source.stream.infoHash.map { cachedTorrents.contains($0.lowercased()) } : nil,
+                                                                             torrent: source.stream.infoHash != nil) }
                             .buttonStyle(.plain)
                             .contextMenu { externalPlayers(source.stream) }
                     }
@@ -85,7 +91,7 @@ struct StreamsView: View {
         }
         .navigationTitle(context.title)
         .task { await load() }
-        .fullScreenCover(item: $playing) { PlayerScreen(playback: $0) }
+        .playerPresentation(item: $playing)
         .alert("Nelze přehrát", isPresented: Binding(get: { resolveError != nil }, set: { if !$0 { resolveError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -95,10 +101,13 @@ struct StreamsView: View {
 
     private func open(_ source: Source) {
         // Výchozí přehrávač z Nastavení → Přehrávač.
-        if let raw = source.stream.url, PlaybackPreferences.defaultPlayer != .fuze {
+        if let raw = source.stream.url, !PlaybackPreferences.defaultPlayer.isInternal {
             openExternal(raw, in: PlaybackPreferences.defaultPlayer)
-        } else if source.stream.url != nil {
+        } else if source.stream.url != nil || source.stream.infoHash != nil {
+            // Torrent: odkaz vydá TorBox až v přehrávači.
             playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
+            if PlaybackPreferences.defaultPlayer == .vlcKit { playing?.engine = .vlc }
+            if PlaybackPreferences.defaultPlayer == .aether { playing?.engine = .aether }
         } else if let url = source.stream.externalUrl.flatMap(URL.init(string:)) {
             openURL(url)
         }
@@ -115,7 +124,23 @@ struct StreamsView: View {
                     }
                 }
             }
-            ForEach(PlaybackPreferences.Player.allCases.filter { $0 != .fuze }) { player in
+            if PlaybackPreferences.defaultPlayer != .aether, PlaybackPreferences.Player.aether.isAvailable {
+                Button("Přehrát v AetherEngine (zkušebně)") {
+                    if let source = sources.first(where: { $0.stream.url == raw }) {
+                        playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
+                        playing?.engine = .aether
+                    }
+                }
+            }
+            if PlaybackPreferences.defaultPlayer != .vlcKit, PlaybackPreferences.Player.vlcKit.isAvailable {
+                Button("Přehrát ve VLC (v aplikaci)") {
+                    if let source = sources.first(where: { $0.stream.url == raw }) {
+                        playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
+                        playing?.engine = .vlc
+                    }
+                }
+            }
+            ForEach(PlaybackPreferences.Player.allCases.filter { !$0.isInternal }) { player in
                 if player.url(for: raw) != nil {
                     Button("Otevřít v \(player.name)") { openExternal(raw, in: player) }
                 }
@@ -152,10 +177,18 @@ struct StreamsView: View {
         guard !loaded else { return }
         sources = []
         failed = []
-        let providers = store.addons.filter { $0.manifest.handles("stream", type: type, id: videoID) }
+        // Doplňky na IMDb id (Torrentio…) dostanou u titulů Stream Cinema (scc:…) id tt…[:řada:díl].
+        let imdbID = TMDBClient.imdbID(in: context.item.id).map { imdb in
+            context.season.map { "\(imdb):\($0):\(context.episode ?? 1)" } ?? imdb
+        }
+        let providers: [(Addon, String)] = store.addons.compactMap { addon in
+            if addon.manifest.handles("stream", type: type, id: videoID) { return (addon, videoID) }
+            if let imdbID, imdbID != videoID, addon.manifest.handles("stream", type: type, id: imdbID) { return (addon, imdbID) }
+            return nil
+        }
         await withTaskGroup(of: (Int, Addon, Result<[StreamItem], Error>).self) { group in
-            for (order, addon) in providers.enumerated() {
-                let type = type, videoID = videoID
+            for (order, (addon, videoID)) in providers.enumerated() {
+                let type = type
                 group.addTask {
                     do {
                         let streams = try await AddonClient.streams(base: addon.base, type: type, id: videoID)
@@ -168,8 +201,8 @@ struct StreamsView: View {
             for await (order, addon, result) in group {
                 switch result {
                 case .success(let streams):
-                    // Torrenty (jen infoHash) tato verze nepřehrává.
-                    sources += streams.filter { $0.url != nil || $0.externalUrl != nil }
+                    // Torrenty (jen infoHash): TorBox nebo vestavěný klient (Nastavení → Torrenty).
+                    sources += streams.filter { $0.url != nil || $0.externalUrl != nil || ($0.infoHash != nil && torrents) }
                         .map { Source(addonName: addon.manifest.name, addonBase: addon.base,
                                       group: $0.serviceName ?? addon.manifest.name, order: order, stream: $0) }
                     // Stabilní řazení zachová pořadí addonů i pořadí uvnitř addonu.
@@ -180,6 +213,10 @@ struct StreamsView: View {
             }
         }
         if !Task.isCancelled { loaded = true }
+        if torbox {
+            let hashes = sources.compactMap(\.stream.infoHash)
+            if !hashes.isEmpty { cachedTorrents = await TorBox.cached(hashes) }
+        }
     }
 }
 
@@ -188,6 +225,10 @@ struct StreamsView: View {
 /// vpravo tlačítko přehrát.
 private struct StreamCard: View {
     let stream: StreamItem
+    /// Jen u torrentů: má ho TorBox v mezipaměti?
+    var cached: Bool? = nil
+    /// Torrent (přehraje vestavěný klient nebo TorBox).
+    var torrent = false
 
     private var text: String { [stream.name, stream.title, stream.description].compactMap { $0 }.joined(separator: " ") }
 
@@ -233,6 +274,19 @@ private struct StreamCard: View {
                 ForEach(Array(details.prefix(4).enumerated()), id: \.offset) { _, line in
                     Text(line).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }
+                if torrent, cached == nil {
+                    Label("Torrent · stahuje se v telefonu", systemImage: "arrow.down.circle")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+                }
+                if let cached {
+                    Label(cached ? "TorBox · hraje hned" : "TorBox · nejdřív se stáhne",
+                          systemImage: cached ? "bolt.fill" : "arrow.down.circle")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(cached ? .yellow : .secondary)
+                        .padding(.top, 2)
+                }
                 if !badges.isEmpty {
                     HStack(spacing: 6) {
                         ForEach(badges, id: \.self) { badge in
@@ -247,7 +301,7 @@ private struct StreamCard: View {
                 }
             }
             Spacer(minLength: 4)
-            Image(systemName: stream.url != nil ? "play.fill" : "arrow.up.right")
+            Image(systemName: stream.url != nil || stream.infoHash != nil ? "play.fill" : "arrow.up.right")
                 .font(.subheadline.weight(.bold))
                 .frame(width: 36, height: 36)
                 .background(.white.opacity(0.12), in: .circle)

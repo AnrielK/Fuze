@@ -50,6 +50,16 @@ final class MPVPlayer {
         }
 
         func cacheEnd() -> Double? { core?.cacheEnd() }
+
+        /// Aktuální snímek videa (kryt při návratu z PiP u výstupu AVFoundation).
+        func screenshot() -> CGImage? { core?.screenshot() }
+    }
+
+    /// Aktuální snímek videa; mpv ho připraví mimo hlavní vlákno.
+    func snapshot() async -> UIImage? {
+        let access = cacheAccess
+        let image = await Task.detached(priority: .userInitiated) { access.screenshot() }.value
+        return image.map { UIImage(cgImage: $0) }
     }
     @ObservationIgnored private var isStopped = false
     @ObservationIgnored private var pending: (url: URL, headers: [String: String], start: Double)?
@@ -106,7 +116,16 @@ final class MPVPlayer {
     private func startIfReady() {
         guard core == nil, !isStopped, let layer, let pending else { return }
         pip.player = self
-        core = MPVCore(output: .metal(layer, hdr: Self.hdrEnabled, pip: PiPController.isSupported ? pip.renderer : nil),
+        hwdecMode = "videotoolbox"
+        // Výstup AVFoundation: mpv kreslí rovnou do vrstvy PiP, Metal vrstva zůstává jen jako spouštěč.
+        let output: VideoOutput
+        if PlaybackPreferences.avfoundationOutput {
+            pip.enterDirectMode(hdr: Self.hdrEnabled)
+            output = .avfoundation(pip.layer)
+        } else {
+            output = .metal(layer, hdr: Self.hdrEnabled, pip: PiPController.isSupported ? pip.renderer : nil)
+        }
+        core = MPVCore(output: output,
                        url: pending.url, headers: pending.headers,
                        start: pending.start, languages: [], extra: playerOptions) { [weak self] in self?.handle($0) }
         if core == nil { error = "Přehrávač se nepodařilo spustit." }
@@ -134,6 +153,9 @@ final class MPVPlayer {
         case .loaded:
             isLoaded = true
             restoreTracksIfNeeded()
+            pip.playbackChanged(paused: isPaused)
+            // Nastavení → Přehrávač → Obraz v obraze z paměti (u výstupu AVFoundation zbytečné).
+            if !pip.direct, PlaybackPreferences.pipFromMemory, core?.supportsSoftwareOutput == true { pip.enterInlineMode() }
         case .ended: hasEnded = true
         case .failed(let message): error = message
         case .subtitle(let raw, let start, let end):
@@ -159,13 +181,13 @@ final class MPVPlayer {
 
     // MARK: Obraz v obraze
 
-    func startPiP() {
+    func startPiP(automatic: Bool = false) {
         guard isLoaded, !pip.isActive else { return }
-        guard core?.supportsSoftwareOutput == true else {
+        guard pip.direct || core?.supportsSoftwareOutput == true else {
             pip.message = "Obraz v obraze: kreslení do paměti se nepodařilo připravit."
             return
         }
-        pip.start()
+        pip.start(automatic: automatic)
     }
 
     func stopPiP() { pip.stop() }
@@ -176,14 +198,23 @@ final class MPVPlayer {
     @ObservationIgnored private var outputGeneration = 0
 
     /// Stejně jako v iOS-SCC: výstup se mění za chodu, soubor zůstane otevřený a data v paměti.
-    func setOutput(software: Bool) {
-        guard let core else { return }
+    func setOutput(software: Bool, maxWidth: Int = 960) {
+        // Výstup AVFoundation se nepřepíná, PiP bere snímky přímo z něj.
+        guard let core, !pip.direct else { return }
         outputGeneration += 1
         if software {
-            // Dekodér kopíruje snímky z VideoToolboxu do paměti a mpv je hned zmenší na 960 px,
-            // aby je procesor nepřepočítával ve 4K.
-            core.set("hwdec", "videotoolbox-copy")
-            core.set("vf", "scale=w=960:h=-2")
+            // Zmenšení na grafice (scale_vt) bez změny dekodéru: změna hwdec znamená nový dekodér
+            // a přetočení na klíčový snímek, a to bylo při přechodu do PiP a zpět nejpomalejší.
+            // mpv pak malé snímky samo stáhne do paměti. Když scale_vt nejde, postaru: dekodér
+            // kopíruje do paměti a zmenšuje procesor.
+            if scaleVTWorks != false, let filter = vtScaleFilter(maxWidth: maxWidth),
+               (isHDR && core.setNow("vf", filter + Self.sdrColors)) || core.setNow("vf", filter) {
+                setHwdec("videotoolbox")
+                watchVTScale(generation: outputGeneration, maxWidth: maxWidth)
+            } else {
+                setHwdec("videotoolbox-copy")
+                core.set("vf", "scale=w=\(maxWidth):h=-2")
+            }
             core.set("sw-fast", "yes")
             core.set("vo", "libmpv")
         } else {
@@ -192,17 +223,63 @@ final class MPVPlayer {
                 core.setLayer(fresh)
             }
             core.set("vf", "")
-            core.set("hwdec", "videotoolbox")
+            setHwdec("videotoolbox")
             core.set("vo", "gpu-next")
             verifyMetalOutput(generation: outputGeneration)
         }
+    }
+
+    @ObservationIgnored private var hwdecMode = "videotoolbox"
+    /// Funguje zmenšení snímků na grafice (scale_vt)? nil = ještě se nezkoušelo.
+    @ObservationIgnored private var scaleVTWorks: Bool?
+
+    /// hwdec jen při skutečné změně (každá změna = nový dekodér a přetočení).
+    private func setHwdec(_ mode: String) {
+        guard mode != hwdecMode else { return }
+        hwdecMode = mode
+        core?.set("hwdec", mode)
+    }
+
+    /// HDR → SDR převodem ve VideoToolboxu (s mapováním tónů od Applu): okno PiP dostává 8bitové
+    /// snímky a bez převodu by HDR vypadalo vybledle a jinak než na celé obrazovce.
+    private static let sdrColors = ":color_matrix=bt709:color_primaries=bt709:color_transfer=bt709"
+
+    private func vtScaleFilter(maxWidth: Int) -> String? {
+        guard videoSize.width > 0, videoSize.height > 0 else { return nil }
+        let width = min(maxWidth, videoSize.width) & ~1
+        let height = max(Int(Double(width) * Double(videoSize.height) / Double(videoSize.width)) & ~1, 2)
+        return "scale_vt=w=\(width):h=\(height)"
+    }
+
+    /// Když přes scale_vt do 2,5 s nepřijde žádný snímek, přepne se na kopírování do paměti.
+    private func watchVTScale(generation: Int, maxWidth: Int) {
+        let before = pip.renderer.frameCount
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(2500))
+            guard let self, self.outputGeneration == generation, !self.isPaused,
+                  self.pip.renderer.frameCount == before, self.scaleVTWorks != true else {
+                if let self, self.outputGeneration == generation, self.pip.renderer.frameCount > before {
+                    self.scaleVTWorks = true
+                }
+                return
+            }
+            self.scaleVTWorks = false
+            self.setOutput(software: true, maxWidth: maxWidth)
+        }
+    }
+
+    /// Metal výstup běží a má nakonfigurovaný obraz.
+    var metalOutputRunning: Bool {
+        guard let core else { return false }
+        return core.string("current-vo") == "gpu-next" && core.string("vo-configured") == "yes"
     }
 
     /// Když se Metal do chvíle nerozjede, obnoví se obrazová stopa (pomalejší, ale spolehlivé).
     private func verifyMetalOutput(generation: Int) {
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(2500))
-            guard let self, let core = self.core, self.outputGeneration == generation, !self.pip.isActive else { return }
+            guard let self, let core = self.core, self.outputGeneration == generation, !self.pip.isActive,
+                  !self.pip.inlineMode else { return }
             let running = core.string("current-vo") == "gpu-next" && core.string("vo-configured") == "yes"
             if running || self.isPaused { return }
             self.setVideoEnabled(false)
@@ -220,12 +297,59 @@ final class MPVPlayer {
     func setSpeed(_ speed: Double) {
         self.speed = speed
         core?.set("speed", String(speed))
+        // Průchod Dolby (Atmos) hraje jen rychlostí 1×.
+        if PlaybackPreferences.audioPassthrough { core?.setPassthrough(abs(speed - 1) < 0.001) }
+    }
+
+    /// Po změně rozměru vrstvy videa ať mpv znovu rozvrhne vrstvu titulků (plátno i rám).
+    /// Bez toho mohla zůstat podle dřívější velikosti (otočení, start na výšku) a druhý řádek
+    /// titulků vyjel pod displej. Obě hodnoty znamenají plné rozlišení displeje.
+    @ObservationIgnored private var osdToggle = false
+    func refreshSubtitleLayout() {
+        guard pip.direct, let core else { return }
+        osdToggle.toggle()
+        core.set("avfoundation-osd-max-height", osdToggle ? "4320" : "0")
+    }
+
+    /// Titulky v okně PiP: jen během PiP (a se zapnutým nastavením) se skládají do snímku,
+    /// rozvržené v rozměru snímku, aby okno neměnilo velikost s každým titulkem.
+    func setPiPSubtitles(_ active: Bool) {
+        guard pip.direct, let core else { return }
+        core.set("avfoundation-pip-composite-osd", active && PlaybackPreferences.pipSubtitles ? "yes" : "no")
+    }
+
+    /// Co se právě přehrává a jak (pro diagnostiku): HDR / Dolby Vision, dekodér, zvuk a průchod.
+    func formatDiagnostics() -> String {
+        guard let core else { return "" }
+        func get(_ name: String) -> String? { core.string(name).flatMap { $0.isEmpty ? nil : $0 } }
+        var video = [get("video-codec-name") ?? get("video-format") ?? "?"]
+        if let w = get("video-params/w"), let h = get("video-params/h") { video.append("\(w)×\(h)") }
+        if let gamma = get("video-params/gamma") {
+            video.append(["pq": "HDR10 (PQ)", "hlg": "HLG"][gamma] ?? gamma)
+        }
+        if let profile = get("current-tracks/video/dolby-vision-profile") {
+            video.append("Dolby Vision P\(profile)" + (get("current-tracks/video/dolby-vision-level").map { " L\($0)" } ?? ""))
+        }
+        var audio = [get("current-tracks/audio/codec") ?? "?"]
+        if let channels = get("current-tracks/audio/demux-channel-count") { audio.append("\(channels) k.") }
+        let format = get("audio-params/format") ?? ""
+        audio.append(format.hasPrefix("spdif") ? "průchod do systému (\(format))" : "dekóduje mpv")
+        if let ao = get("current-ao") { audio.append("výstup \(ao)") }
+        let subtitles = translating ? "kreslí aplikace (překlad)"
+            : (get("sub-text") == nil && get("current-tracks/sub/id") == nil ? "vypnuté"
+               : "kreslí mpv" + (pip.direct ? (get("avfoundation-pip-composite-osd") == "yes" ? ", do obrazu (PiP)" : ", vlastní vrstva") : ""))
+        let dropped = "zahozené snímky: \(get("frame-drop-count") ?? "0") na výstupu, \(get("decoder-frame-drop-count") ?? "0") v dekodéru"
+        return "titulky: \(subtitles) · \(dropped)\n"
+            + "obraz: " + video.joined(separator: " · ") + " · dekodér \(get("hwdec-current") ?? "sw")"
+            + "\nzvuk: " + audio.joined(separator: " · ")
     }
     func selectAudio(_ id: Int) { core?.set("aid", String(id)) }
     func selectSubtitle(_ id: Int?) { core?.set("sid", id.map(String.init) ?? "no") }
     /// mpv si velikost vrstvy přečte jen při změně parametrů obrazu. Nepatrná změna poměru stran
     /// (o 0,01 %) ho k tomu donutí bez restartu dekodéru, takže obraz po otočení naskočí hned.
     func reconfigureVideo() {
+        // AVSampleBufferDisplayLayer se přizpůsobí sama; nové nastavení obrazu by ji jen vyprázdnilo (bliknutí).
+        if pip.direct { return }
         guard videoSize.width > 0, videoSize.height > 0 else {
             setVideoEnabled(false)
             setVideoEnabled(true)
@@ -237,7 +361,18 @@ final class MPVPlayer {
     }
 
     /// Na pozadí se vypíná obraz, jinak po návratu zůstane černá obrazovka.
-    func setVideoEnabled(_ enabled: Bool) { core?.set("vid", enabled ? "auto" : "no") }
+    func setVideoEnabled(_ enabled: Bool) {
+        // VideoToolbox a AVSampleBufferDisplayLayer smí běžet i na pozadí (okno PiP), obraz se nevypíná.
+        // Jen když iOS na pozadí dekodér zabil (vrstva hlásí chybu), obrazová stopa se obnoví.
+        if pip.direct {
+            guard enabled, pip.layer.sampleBufferRenderer.status == .failed else { return }
+            pip.layer.sampleBufferRenderer.flush()
+            core?.set("vid", "no")
+            core?.set("vid", "auto")
+            return
+        }
+        core?.set("vid", enabled ? "auto" : "no")
+    }
 
     /// Titulky se stahují zvlášť, aby se hlavičky streamu neposílaly na cizí server.
     func addSubtitle(_ subtitle: SubtitleItem) async {

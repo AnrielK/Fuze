@@ -211,7 +211,7 @@ actor OpenSubtitles {
         }
         if result.message == nil {
             result.message = result.candidates.isEmpty
-                ? "OpenSubtitles k tomuto videu nic nenašel."
+                ? "OpenSubtitles k tomuto videu nic nenašel" + Self.describe(id: id, season: season, episode: episode) + "."
                 : "Žádné titulky z OpenSubtitles nesedí na délku videa. Vybrat je můžeš ručně v nabídce titulků."
         }
         return result
@@ -254,7 +254,14 @@ actor OpenSubtitles {
         }
         if let hash { query.append(("moviehash", hash)) }
         struct Reply: Decodable { let data: [Lossy<Item>]? }
-        let reply: Reply = try await request("subtitles", query: query)
+        var reply: Reply = try await request("subtitles", query: query)
+        // Katalog může u epizody poslat IMDb ID samotné epizody, ne seriálu: parent_imdb_id
+        // pak nenajde nic. Zkusí se tedy ještě jako ID epizody (bez čísla řady a dílu).
+        if isEpisode, reply.data?.isEmpty ?? true, ids.imdb != nil || ids.tmdb != nil {
+            var retry = query.filter { !["parent_imdb_id", "parent_tmdb_id", "season_number", "episode_number"].contains($0.0) }
+            if let imdb = ids.imdb { retry.append(("imdb_id", imdb)) } else if let tmdb = ids.tmdb { retry.append(("tmdb_id", tmdb)) }
+            reply = try await request("subtitles", query: retry)
+        }
         return (reply.data ?? []).compactMap(\.value).flatMap { item -> [Subtitle] in
             let a = item.attributes
             return (a.files ?? []).map { file in
@@ -418,6 +425,16 @@ actor OpenSubtitles {
     }
 
     /// IMDb nebo TMDB ID, řada a díl z ID addonu („tt123:1:2“, „tmdb:55:1:2“, „scc:…:tt123“).
+    /// Co se hledalo, do hlášky „nic nenašel“ (např. „ (IMDb tt0123, S1E1)“), ať je vidět, když katalog pošle jiné ID.
+    static func describe(id: String, season: Int?, episode: Int?) -> String {
+        let ids = parse(id: id, season: season, episode: episode)
+        var parts: [String] = []
+        if let imdb = ids.imdb { parts.append("IMDb tt" + imdb) } else if let tmdb = ids.tmdb { parts.append("TMDB " + tmdb) }
+        else { parts.append("bez IMDb/TMDB ID: " + id) }
+        if let s = ids.season, let e = ids.episode { parts.append("S\(s)E\(e)") }
+        return " (" + parts.joined(separator: ", ") + ")"
+    }
+
     static func parse(id: String, season: Int?, episode: Int?) -> (imdb: String?, tmdb: String?, season: Int?, episode: Int?) {
         let parts = id.split(separator: ":").map(String.init)
         var imdb: String?
@@ -431,6 +448,11 @@ actor OpenSubtitles {
             } else if let number = Int(part), imdb != nil || tmdb != nil, part != tmdb {
                 numbers.append(number)
             }
+        }
+        // Stream Cinema má čistá id (scc:<oid>[:řada:díl]); IMDb ID seriálu/filmu poslal doplněk
+        // v metadatech zvlášť (imdb_id) a aplikace si ho zapamatovala.
+        if imdb == nil, tmdb == nil, let known = IMDbRegistry.lookup(id), let number = Int(known.dropFirst(2)) {
+            imdb = String(number)
         }
         let s = season ?? (numbers.count >= 2 ? numbers[numbers.count - 2] : nil)
         let e = episode ?? (numbers.count >= 2 ? numbers[numbers.count - 1] : nil)

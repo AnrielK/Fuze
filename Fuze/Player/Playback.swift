@@ -13,6 +13,10 @@ struct Playback: Identifiable {
     var releaseName = ""
     /// Titulky dodané přímo se zdrojem.
     var subtitles: [SubtitleItem] = []
+    /// Který přehrávač v aplikaci: Fuze (mpv), VLC, nebo AetherEngine (zkušebně).
+    var engine: Engine = .mpv
+
+    enum Engine { case mpv, vlc, aether }
 
     init(file url: URL, headers: [String: String], context: PlaybackContext, subtitles: [SubtitleItem]) {
         self.url = url
@@ -25,9 +29,16 @@ struct Playback: Identifiable {
 
     init?(stream: StreamItem, addonBase: String, context: PlaybackContext) {
         // Addon nesmí přehrávači podstrčit místní soubor ani jiný protokol.
-        guard let url = stream.url.flatMap(URL.init(string:)),
-              ["http", "https", "rtmp", "rtsp"].contains(url.scheme?.lowercased()) else { return nil }
-        self.url = url
+        if let url = stream.url.flatMap(URL.init(string:)),
+           ["http", "https", "rtmp", "rtsp"].contains(url.scheme?.lowercased()) {
+            self.url = url
+        } else if stream.url == nil, TorrentEngine.canPlay,
+                  let torrent = TorBox.url(for: stream, season: context.season, episode: context.episode) {
+            // Torrent: odkaz vydá TorBox až při přehrání (StreamResolver).
+            self.url = torrent
+        } else {
+            return nil
+        }
         self.headers = stream.headers
         self.context = context
         self.addonBase = addonBase
@@ -43,12 +54,20 @@ struct PlayerScreen: View {
     init(playback: Playback) { _current = State(initialValue: playback) }
 
     var body: some View {
-        PlayerView(playback: current) { current = $0 }
+        Group {
+            if current.engine == .vlc {
+                VLCPlayerView(playback: current)
+            } else if current.engine == .aether {
+                AetherPlayerScreen(playback: current)
+            } else {
+                PlayerView(playback: current) { current = $0 }
+            }
+        }
             .id(current.id)
             .onAppear {
                 try? AVAudioSession.sharedInstance().setActive(true)
                 UIApplication.shared.isIdleTimerDisabled = true
-                OrientationLock.set(.allButUpsideDown)
+                OrientationLock.set(PlaybackPreferences.landscapeOnly ? .landscape : .allButUpsideDown)
             }
             .onDisappear {
                 OrientationLock.set(.portrait)

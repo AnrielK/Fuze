@@ -6,8 +6,10 @@ Vlastní implementace; neobsahuje kód ani grafiku jiné aplikace.
 ## Stav
 - přidání a odebrání addonu přes adresu manifestu
 - katalogy, vyhledávání, detail titulu, série a epizody
-- seznam zdrojů, předání do Infuse / VLC
-- přehrávač na libmpv (MPVKit, LGPL varianta): výběr zvuku a titulků, titulky z addonů, rychlost
+- seznam zdrojů, předání do aplikací Infuse a VLC
+- přehrávač Fuze na libmpv (vlastní sestavení MPVKit, `Modules/MPVKit`): HDR10/HLG, Dolby Vision 5/8 (7 jako 8.1), Dolby Atmos (E-AC-3 do systému; od iOS 26 i TrueHD Atmos a DTS:X jako prostorový zvuk), výběr zvuku a titulků, titulky z addonů, rychlost, obraz v obraze bez přepínání výstupu
+- volitelně další přehrávače v aplikaci: VLC (VLCKit 4) a AetherEngine (zkušebně; MKV přes AVPlayer, Dolby Vision, PGS)
+- torrenty: vestavěný engine (`Modules/TorrentEngine`) a TorBox
 - pokračování ve sledování, označení zhlédnutých dílů (i ručně přejetím)
 - další epizoda: tlačítko a automatické spuštění, pokud addon posílá `bingeGroup`
 - adresy addonů v Keychainu
@@ -16,11 +18,10 @@ Vlastní implementace; neobsahuje kód ani grafiku jiné aplikace.
 - záložky Domů, Knihovna (Můj seznam, rozkoukané, WebDAV), Nastavení (addony, servery, TMDB)
 - domovská obrazovka z widgetů: 7 stylů (banner, výběr, filmový pás, široké karty, klasická řada, žebříček, balíček karet), zdroje z katalogů addonů, Můj seznam, rozkoukané; editor s přetahováním, exportem a importem
 - detail: trailery, obsazení, informace, kde sledovat (JustWatch přes TMDB), recenze a podobné tituly
-- obraz v obraze, HDR passthrough, Trakt (scrobble, rozkoukané), synchronizace přes iCloud
+- obraz v obraze (i automaticky při odchodu na plochu, s titulky), přehrávání jen na šířku, HDR passthrough, Trakt (scrobble, rozkoukané), synchronizace přes iCloud
 - překlad titulků: Google, DeepL, překladač v iOS a offline model OPUS-MT (viz níže)
 
 ## Zatím chybí
-- torrentové zdroje (pouze `infoHash`) se nezobrazují
 - předpřeklad celého souboru u titulků vložených ve videu (MKV); ty se překládají s 8s předstihem
 
 ## Offline překlad titulků
@@ -58,23 +59,39 @@ xcrun swiftc -o logic-tests Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleF
   Fuze/Services/TarReader.swift Fuze/Services/SentencePiece.swift Tests/LogicTests/main.swift && ./logic-tests
 ```
 
+## Struktura
+- `Fuze/` – aplikace (SwiftUI)
+- `Modules/` – knihovny: MPVKit (vlastní sestavení mpv + FFmpeg), VLCKit, AetherBridge (AetherEngine), TorrentEngine; podrobnosti v [`Modules/README.md`](Modules/README.md)
+- `Config/` – nastavení buildu (`Base.xcconfig`, místní `Local.xcconfig`)
+- `scripts/` – stažení VLCKit, výběr přehrávačů do sestavení, převod modelů pro překlad
+- `Tests/` – testy logiky titulků bez Xcode projektu
+
 ## Build
 
 ### GitHub Actions
 Workflow `Build unsigned IPA` vytvoří artefakt `Fuze-unsigned-ipa` (nepodepsaná IPA k vlastnímu podepsání).
 
+- Běžný build (každý push) obsahuje jen přehrávač Fuze (mpv), běží na Xcode 26 a trvá asi 6 minut.
+- VLC a AetherEngine se přidají ručně: Actions → **Build unsigned IPA** → **Run workflow**, vyber větev a zaškrtni **vlc** / **aether**. S AetherEngine build běží na Xcode 27 (vyžaduje Swift 6.4) a trvá déle.
+- O vynechání přehrávačů se stará `scripts/select-players.py [--vlc] [--aether]`, který před buildem vyjme jejich odkazy z projektu; kód je za `#if canImport(...)` a v Nastavení se pak nenabízejí.
+
 ### Mac a Xcode
-Potřebuješ Mac s Xcode 26 nebo novějším. Projekt je v repozitáři hotový, nic se negeneruje.
+Potřebuješ Mac s Xcode 26 nebo novějším (s AetherEngine Xcode 27). Projekt je v repozitáři hotový, nic se negeneruje.
 
 ```bash
 git clone https://github.com/AnrielK/Fuze.git
 cd Fuze
 cp Config/Local.xcconfig.example Config/Local.xcconfig
+Modules/TorrentEngine/build-ios.sh   # torrentový engine (potřebuje Go), jen pro build na iPhone
+scripts/fetch-vlckit.sh              # VLCKit pro přehrávač VLC
 open Fuze.xcodeproj
 ```
 
+Bez Xcode 27 nebo bez VLCKit spusť před buildem `python3 scripts/select-players.py` (jen mpv), případně s `--vlc` / `--aether`.
+Skript mění `Fuze.xcodeproj` v pracovní kopii, tu změnu necommituj.
+
 1. Do `Config/Local.xcconfig` doplň `DEVELOPMENT_TEAM` (Team ID z Xcode → Settings → Accounts) a vlastní `PRODUCT_BUNDLE_IDENTIFIER`. S bezplatným Apple ID musí být bundle ID unikátní. Soubor se necommituje.
-2. V Xcode vyber schéma **Fuze**, iPhone (kabelem, nebo simulátor) a dej Run (⌘R). Při prvním otevření Xcode stáhne balíček MPVKit.
+2. V Xcode vyber schéma **Fuze**, iPhone (kabelem, nebo simulátor) a dej Run (⌘R). Při prvním otevření Xcode stáhne zkompilované MPVKit (`Modules/MPVKit`) a balíčky AetherEngine.
 3. Na iPhonu zapni Režim pro vývojáře (Nastavení → Soukromí a zabezpečení) a povol svůj certifikát (Nastavení → Obecné → Správa VPN a zařízení).
 
 Nové soubory přidávej přímo v Xcode do skupiny `Fuze`, aby se dostaly do projektu.

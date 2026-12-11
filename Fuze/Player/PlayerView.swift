@@ -3,6 +3,7 @@ import Translation
 
 struct PlayerView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.closePlayer) private var closePlayer
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AddonStore.self) private var addons
     @Environment(WatchStore.self) private var watch
@@ -15,6 +16,8 @@ struct PlayerView: View {
     private var context: PlaybackContext { playback.context }
 
     @State private var player = MPVPlayer()
+    /// Zátěž zařízení pro diagnostiku (měří se jen při zobrazené diagnostice).
+    @State private var load = SystemLoad()
     @State private var subtitles: [SubtitleItem] = []
     /// Skutečná adresa videa (u Webshare odkaz vyžádaný z telefonu).
     @State private var playURL: URL?
@@ -36,6 +39,10 @@ struct PlayerView: View {
     @State private var segments: [SkipSegment] = []
     /// Úseky už jednou přeskočené samy (po přetočení zpět se znovu nepřeskakují).
     @State private var autoSkipped: Set<Double> = []
+    /// Zastavení přehrávání na pozadí, když okno PiP nenaskočí.
+    @State private var backgroundFallback: Task<Void, Never>?
+    /// Stav vestavěného torrentového klienta během načítání.
+    @State private var torrentStatus: String?
     /// Úseky už poslané na server (každý jednou za přehrání).
     @State private var reported: Set<String> = []
     /// Druhy úseků, které už Stream Cinema pro tuto verzi videa má (ty se neposílají);
@@ -45,7 +52,7 @@ struct PlayerView: View {
     @State private var shareStatus = ""
     /// Poslední výsledek rozpoznání ze snímku (diagnostika).
     @State private var visionStatus = ""
-    private let showsSkipDiagnostics = PlaybackPreferences.skipDiagnostics
+    @AppStorage(PlaybackPreferences.skipDiagnosticsKey) private var showsSkipDiagnostics = false
     @State private var nextResolved = false
     @State private var appliedRemoteProgress = false
     @State private var translation: TranslationSession.Configuration?
@@ -109,9 +116,20 @@ struct PlayerView: View {
                 .opacity(visible ? 1 : 0)
                 .allowsHitTesting(visible)
 
+            if let torrentStatus, !player.isLoaded || player.isBuffering {
+                Label(torrentStatus, systemImage: "arrow.down.circle")
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.black.opacity(0.55), in: .capsule)
+                    .padding(.bottom, 120)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .allowsHitTesting(false)
+            }
+
             if showsSkipDiagnostics {
-                Text(skipDiagnosticsText)
+                Text(skipDiagnosticsText + "\n" + load.summary)
                     .font(.caption2.monospaced())
+                    .task { await load.run(player: "MPV", title: context.title) }
                     .padding(8)
                     .background(.black.opacity(0.6), in: .rect(cornerRadius: 8))
                     .padding(.top, 60)
@@ -254,6 +272,20 @@ struct PlayerView: View {
             guard player.isLoaded, !player.hasEnded else { return }
             scrobble(playing ? .start : .pause)
         }
+        // Snímek pro okno PiP z mezipaměti (každých pár sekund), aby se při odchodu na plochu otevřelo hned.
+        .task(id: pipFramesWatch) {
+            guard pipFramesWatch else { return }
+            let cache = player.cacheAccess
+            let grabber = FrameGrabber { start, end, path in cache.dump(from: start, to: end, path: path) }
+            while !Task.isCancelled {
+                if let frame = await grabber.pixelBuffer(near: player.currentTime) { player.pip.preparedFrame = frame }
+                try? await Task.sleep(for: .seconds(8))
+            }
+        }
+        // Vestavěný torrent: stav připojení, dokud se video nerozběhne.
+        .task {
+            await watchTorrentStatus()
+        }
         // Úvod a titulky: kapitoly + databáze, jakmile je známá délka videa.
         .task(id: player.duration > 0) {
             guard player.duration > 0, PlaybackPreferences.skipSegments else { return }
@@ -311,27 +343,11 @@ struct PlayerView: View {
         }
         .onChange(of: player.hasEnded && nextResolved) { _, finished in
             guard finished else { return }
-            if let next, PlaybackPreferences.autoplayNext { onNext(next) } else { dismiss() }
+            if let next, PlaybackPreferences.autoplayNext { onNext(next) } else { close() }
         }
-        .onChange(of: scenePhase) {
-            switch scenePhase {
-            case .background:
-                saveProgress()
-                if let translationKey { TranslationCache.save(translationKey, translated) }
-                // Během obrazu v obraze hraje druhý přehrávač, hlavní už stojí.
-                guard !player.pip.isActive else { break }
-                player.pause()
-                player.setVideoEnabled(false)
-                // Po chvíli zavře soubor, aby hosting nepočítal visící stahování.
-                player.enterBackground()
-            case .active:
-                player.enterForeground()
-                if !player.pip.isActive { player.setVideoEnabled(true) }
-            default:
-                break
-            }
-        }
+        .onChange(of: scenePhase) { handleScenePhase() }
         .onDisappear {
+            if isTorrent { TorrentEngine.stopAll() }
             if let translationKey { TranslationCache.save(translationKey, translated) }
             saveProgress()
             if player.isLoaded && !player.hasEnded {
@@ -756,6 +772,7 @@ struct PlayerView: View {
         lines.append("snímky: " + (visionCreditsWatch ? "běží" : "neběží (posledních 12 min dílu)"))
         if !visionStatus.isEmpty { lines.append(visionStatus) }
         lines.append(sccBase == nil ? "sdílení: zdroj není Stream Cinema" : (shareStatus.isEmpty ? "sdílení: zatím nic" : shareStatus))
+        if player.isLoaded { lines.append(player.formatDiagnostics()) }
         return lines.joined(separator: "\n")
     }
 
@@ -852,6 +869,103 @@ struct PlayerView: View {
                                        fromSCC.filter(\.isEstimate), learnedCredits])
     }
 
+    private var isTorrent: Bool { playback.url.scheme == TorBox.scheme }
+
+    /// Připravovat snímek pro PiP: hraje se přes Metal a okno se má otevřít při odchodu na plochu.
+    private var pipFramesWatch: Bool {
+        PlaybackPreferences.autoPiP && PiPController.isSupported && player.isLoaded && !player.isPaused
+            && !player.pip.isActive && !player.pip.inlineMode && scenePhase == .active
+    }
+
+    /// Zavření přehrávače: nejdřív otočit displej na výšku, teprve pak zavřít,
+    /// jinak se obrazovky pod přehrávačem na chvíli vykreslí na šířku.
+    private func close() {
+        let landscape = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.effectiveGeometry.interfaceOrientation }
+            .contains { $0.isLandscape }
+        OrientationLock.set(.portrait)
+        guard landscape else { return finishClose() }
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            finishClose()
+        }
+    }
+
+    private func finishClose() {
+        if let closePlayer { closePlayer() } else { dismiss() }
+    }
+
+    /// Přechody aplikace (plocha, návrat, ovládací centrum).
+    private func handleScenePhase() {
+        switch scenePhase {
+        case .inactive:
+            // Začátek odchodu na plochu: kreslení do paměti hned, okno PiP pak začne živým videem.
+            if PlaybackPreferences.autoPiP, PiPController.isSupported, player.isLoaded, !player.hasEnded {
+                player.pip.preSwitch()
+            }
+        case .background:
+            saveProgress()
+            if let translationKey { TranslationCache.save(translationKey, translated) }
+            // Během obrazu v obraze hraje druhý přehrávač, hlavní už stojí.
+            guard !player.pip.isActive else { break }
+            // Okno PiP při odchodu na plochu otevírá systém sám (jako v iOS-SCC): zatím jen
+            // vypnout obraz (Metal na pozadí kreslit nesmí) a hrát dál. Když okno do pár
+            // sekund nenaskočí, přehrávání se zastaví jako dřív.
+            if PlaybackPreferences.autoPiP, PiPController.isSupported, player.isLoaded, !player.isPaused, !player.hasEnded {
+                // Kreslení do paměti smí na pozadí běžet dál; Metal ne.
+                if !player.pip.inlineMode && !player.pip.preSwitched { player.setVideoEnabled(false) }
+                backgroundFallback?.cancel()
+                let state = player.pip.debugState
+                backgroundFallback = Task {
+                    try? await Task.sleep(for: .seconds(3))
+                    guard !Task.isCancelled, !player.pip.isActive, scenePhase == .background else { return }
+                    if PlaybackPreferences.skipDiagnostics {
+                        player.pip.message = "Okno PiP se samo neotevřelo (\(state))."
+                    }
+                    player.pause()
+                    player.setVideoEnabled(false)
+                    player.enterBackground()
+                }
+                break
+            }
+            player.pause()
+            player.setVideoEnabled(false)
+            // Po chvíli zavře soubor, aby hosting nepočítal visící stahování.
+            player.enterBackground()
+        case .active:
+            backgroundFallback?.cancel()
+            backgroundFallback = nil
+            // Okno se neotevřelo (ovládací centrum, přepínač aplikací…): zpátky na Metal.
+            player.pip.cancelPreSwitch()
+            player.enterForeground()
+            if !player.pip.isActive { player.setVideoEnabled(true) }
+        default:
+            break
+        }
+    }
+
+    /// Stav vestavěného torrentového klienta během načítání.
+    private func watchTorrentStatus() async {
+        guard isTorrent, TorrentEngine.source == .builtIn, let hash = playback.url.host() else { return }
+        while !Task.isCancelled {
+            // Pojistka: VPN spadla → stahování se hned zastaví.
+            if TorrentEngine.vpnOnly && !TorrentEngine.isVPNActive {
+                player.pause()
+                TorrentEngine.stopAll()
+                player.error = TorrentEngine.vpnMessage
+                return
+            }
+            if let status = TorrentEngine.status(hash: hash) {
+                let peers = status.peers ?? 0
+                let mb = Int(Double(status.bytes ?? 0) / 1_048_576)
+                torrentStatus = status.state == "metadata"
+                    ? "Torrent: hledám peery (\(peers))…"
+                    : "Torrent: peerů \(peers), staženo \(mb) MB"
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
     /// Pošle do Stream Cinema jen to, co tam pro tuto verzi videa ještě není
     /// (čte se, co doplnil první, kdo díl pustil). Čeká na odpověď serveru.
     private func shareSegments(_ list: [SkipSegment]) {
@@ -892,7 +1006,7 @@ struct PlayerView: View {
     private var controls: some View {
         VStack {
             HStack {
-                Button("Zavřít", systemImage: "xmark") { dismiss() }
+                Button("Zavřít", systemImage: "xmark") { close() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.glass)
                 Text(context.title).font(.headline).lineLimit(1)
@@ -905,6 +1019,11 @@ struct PlayerView: View {
                         .accessibilityLabel(MPVPlayer.hdrEnabled ? "HDR passthrough" : "HDR mapované do SDR")
                 }
                 Spacer()
+                Button("Diagnostika", systemImage: showsSkipDiagnostics ? "waveform.path.ecg.rectangle.fill" : "waveform.path.ecg.rectangle") {
+                    showsSkipDiagnostics.toggle()
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.glass)
                 if PiPController.isSupported && player.isLoaded {
                     Button("Obraz v obraze", systemImage: "pip.enter") { player.startPiP() }
                         .labelStyle(.iconOnly)
@@ -1014,7 +1133,10 @@ struct PlayerView: View {
                                                                       languages: languages, hash: hash)
                     .sorted { OpenSubtitles.score($0, name: releaseName) > OpenSubtitles.score($1, name: releaseName) }
                 openVerdicts = await OpenSubtitles.shared.verdicts(openSubtitles, for: context.videoID, duration: player.duration)
-                if openSubtitles.isEmpty { player.subtitleError = "OpenSubtitles k tomuto videu nic nenašel." }
+                if openSubtitles.isEmpty {
+                    player.subtitleError = "OpenSubtitles k tomuto videu nic nenašel"
+                        + OpenSubtitles.describe(id: context.videoID, season: context.season, episode: context.episode) + "."
+                }
             } catch {
                 player.subtitleError = error.localizedDescription
             }
@@ -1296,16 +1418,17 @@ private struct SpeedPanel: View {
 }
 
 // MARK: - Panely přehrávače (titulky, zvuk, rychlost) ve vzhledu systémové nabídky
+// Sdílí je i přehrávač AetherEngine (AetherPlayerView.swift).
 
 /// Panel se musí vejít pod tlačítko celý, jinak iOS ořízne první a poslední položku
 /// (na šířku je displej nízký).
 @MainActor
-private var panelMaxHeight: CGFloat {
+var panelMaxHeight: CGFloat {
     let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }.first ?? 700
     return max(min(520, screen - 150), 200)
 }
 
-private func panelHeader(_ title: String) -> some View {
+func panelHeader(_ title: String) -> some View {
     Text(title)
         .font(.footnote.weight(.semibold))
         .foregroundStyle(.secondary)
@@ -1314,12 +1437,12 @@ private func panelHeader(_ title: String) -> some View {
         .padding(.bottom, 4)
 }
 
-private var panelSeparator: some View {
+var panelSeparator: some View {
     Rectangle().fill(.white.opacity(0.1)).frame(height: 1).padding(.horizontal, 14).padding(.vertical, 6)
 }
 
 @MainActor
-private func panelRow(_ title: String, detail: String = "", selected: Bool = false, icon: String? = nil,
+func panelRow(_ title: String, detail: String = "", selected: Bool = false, icon: String? = nil,
                  tint: Color? = nil, progress: Bool = false, action: @escaping () -> Void) -> some View {
     Button(action: action) {
         HStack(spacing: 10) {
@@ -1355,6 +1478,11 @@ enum SpeakerDiagnostics {
 }
 
 private struct TranslatedSubtitle: View {
+    /// Posuny černých kopií textu, ze kterých je obrys (1,5 bodu do všech stran).
+    static let outline: [CGSize] = (0..<12).map { i in
+        let angle = Double(i) / 12 * 2 * .pi
+        return CGSize(width: cos(angle) * 1.5, height: sin(angle) * 1.5)
+    }
     let text: String
     let raised: Bool
     var original: String? = nil
@@ -1370,7 +1498,8 @@ private struct TranslatedSubtitle: View {
                     .font(.system(size: 14 * PlaybackPreferences.subtitleSize))
                     .foregroundStyle(PlaybackPreferences.color(PlaybackPreferences.subtitleColor).opacity(0.75))
                     .multilineTextAlignment(.center)
-                    .shadow(color: .black, radius: background ? 0 : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .shadow(color: .black, radius: background ? 0 : 1)
                     .padding(.horizontal, background ? 8 : 0)
                     .padding(.vertical, background ? 2 : 0)
                     .background(background ? Color.black.opacity(0.6) : .clear, in: .rect(cornerRadius: 5))
@@ -1391,13 +1520,22 @@ private struct TranslatedSubtitle: View {
     }
 
     private func subtitle(background: Bool) -> some View {
-        Text(text)
-            .font(.system(size: 20 * PlaybackPreferences.subtitleSize,
-                          weight: PlaybackPreferences.subtitleBold ? .semibold : .regular))
-            .foregroundStyle(PlaybackPreferences.color(PlaybackPreferences.subtitleColor))
-            .multilineTextAlignment(.center)
-            .shadow(color: .black, radius: background ? 0 : 2)
-            .shadow(color: .black.opacity(0.8), radius: background ? 0 : 4)
+        let font = Font.system(size: 20 * PlaybackPreferences.subtitleSize,
+                               weight: PlaybackPreferences.subtitleBold ? .semibold : .regular)
+        // Ostrý černý obrys (jako mpv) místo rozmazaného stínu: stín se kreslí mimo obrazovku
+        // a nad HDR videem text i obraz kolem něj zmatňoval.
+        return ZStack {
+            if !background {
+                ForEach(Self.outline.indices, id: \.self) { i in
+                    Text(text).font(font).multilineTextAlignment(.center)
+                        .foregroundStyle(.black)
+                        .offset(x: Self.outline[i].width, y: Self.outline[i].height)
+                }
+            }
+            Text(text).font(font).multilineTextAlignment(.center)
+                .foregroundStyle(PlaybackPreferences.color(PlaybackPreferences.subtitleColor))
+        }
+        .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, background ? 10 : 0)
             .padding(.vertical, background ? 4 : 0)
             .background(background ? Color.black.opacity(0.6) : .clear, in: .rect(cornerRadius: 6))

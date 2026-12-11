@@ -116,6 +116,21 @@ struct AddonConfigView: View {
             let kind = Self.kind(newBase)
             let host = URL(string: newBase)?.host()
             let sameHost = store.urls.filter { URL(string: $0)?.host() == host }
+            // Doplňky s nastavením v adrese (Torrentio…): nová adresa nahradí doplněk se stejným id
+            // na stejném serveru (nejdřív ten, jehož nastavení je otevřené), duplikáty zmizí.
+            if !newBase.contains("/stremio/") {
+                let (manifest, _) = try await AddonClient.manifest(base: newBase)
+                let matches = store.installed.filter { URL(string: $0.base)?.host() == host && $0.manifest.id == manifest.id }
+                if let target = matches.first(where: { $0.base == base }) ?? matches.first {
+                    let installed = try await store.replace(target.base, with: newBase)
+                    for duplicate in matches where duplicate.base != target.base && duplicate.base != installed {
+                        store.remove(duplicate.base)
+                    }
+                } else {
+                    try await store.add(newBase)
+                }
+                return nil
+            }
             if let existing = sameHost.first(where: { Self.kind($0) == kind }) {
                 try await store.replace(existing, with: newBase)
             } else if Self.isCombined(kind), let first = sameHost.first(where: { Self.isProvider(Self.kind($0)) }) {
@@ -451,9 +466,25 @@ private struct ConfigWebView: UIViewRepresentable {
     hr { border: none; height: 1px; background: rgba(255,255,255,.12); }
     """
 
+    /// Stránky s vlastním vzhledem (Torrentio…) dostanou jen průhledné pozadí a tmavý režim;
+    /// celý styl iOS jen jednoduché formuláře (Stream Cinema, fieldset + legend).
+    private static let lightCSS = """
+    :root { color-scheme: dark; }
+    html, body { background: transparent !important; -webkit-text-size-adjust: 100%; }
+    """
+
     private static var styleScript: String {
-        let escaped = css.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "`", with: "\\`")
-        return "(function(){var s=document.createElement('style');s.textContent=`\(escaped)`;document.head.appendChild(s);})();"
+        func escape(_ text: String) -> String {
+            text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "`", with: "\\`")
+        }
+        return """
+        (function(){
+          var full = location.pathname.indexOf('/stremio/') >= 0 || !!document.querySelector('fieldset legend');
+          var s = document.createElement('style');
+          s.textContent = full ? `\(escape(css))` : `\(escape(lightCSS))`;
+          document.head.appendChild(s);
+        })();
+        """
     }
 
     @MainActor

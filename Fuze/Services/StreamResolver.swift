@@ -16,6 +16,11 @@ enum StreamResolver {
         }
     }
 
+    private struct Direct: Decodable {
+        let provider: String?
+        let url: String
+    }
+
     private struct Info: Decodable {
         let provider: String
         let ident: String
@@ -28,6 +33,10 @@ enum StreamResolver {
     /// Adresa k přehrání. Jiné adresy než scc-api `/play/` vrací beze změny;
     /// když server o klientské přehrání neví (starší verze), zůstane přesměrování.
     static func resolve(_ url: URL) async throws -> URL {
+        if url.scheme == TorBox.scheme {
+            // Torrent: přes TorBox, nebo vestavěným klientem v telefonu.
+            return TorrentEngine.source == .torbox ? try await TorBox.resolve(url) : try TorrentEngine.localURL(for: url)
+        }
         guard url.path.contains("/stremio/"), url.path.contains("/play/"),
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "client", value: "1")]
@@ -41,28 +50,56 @@ enum StreamResolver {
         }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
+        // Fastshare / Hellspy: server vrátí přímý odkaz (bez přesměrování). Přehrávač pak posílá
+        // hlavičky doplňku (u Fastshare cookie s přihlášením) rovnou na cíl – AVPlayer/URLSession
+        // vlastní Cookie hlavičku přes přesměrování spolehlivě nepřenese.
+        if let direct = try? decoder.decode(Direct.self, from: data), direct.provider != "webshare",
+           let target = URL(string: direct.url), ["http", "https"].contains(target.scheme?.lowercased()) {
+            return target
+        }
         guard let info = try? decoder.decode(Info.self, from: data), info.provider == "webshare" else { return url }
 
         if info.tokenAlive == false {
             throw Failure.webshare("přihlášení v doplňku propadlo. Přihlas se znovu v Nastavení → Doplňky → "
                                    + "Stream Cinema → Nastavení (Otevřít stránku nastavení).")
         }
-        return try await webshareLink(ident: info.ident, token: info.wst, device: info.deviceUuid)
+        // Odkaz z telefonu; když ho Webshare telefonu nevydá (přihlášení z doplňku z jiné
+        // IP adresy apod.), přehraje se přesměrováním ze serveru jako ve Stremiu a Fusion.
+        if let link = try? await webshareLink(ident: info.ident, token: info.wst, device: info.deviceUuid) {
+            return link
+        }
+        return url
     }
 
     private static func webshareLink(ident: String, token: String, device: String) async throws -> URL {
-        let xml = try await post("/file_link/", ["wst": token, "ident": ident, "download_type": "video_stream",
-                                                                "device_uuid": device, "device_res_x": "1920",
-                                                                "device_res_y": "1080", "force_https": "1"])
-        guard value("status", in: xml) == "OK", let link = value("link", in: xml), let url = URL(string: link) else {
-            throw Failure.webshare(value("message", in: xml) ?? "odkaz se nepodařilo získat")
+        func link(_ type: String) async throws -> URL {
+            let xml = try await post("/file_link/", ["wst": token, "ident": ident, "download_type": type,
+                                                     "device_uuid": device, "device_res_x": "1920",
+                                                     "device_res_y": "1080", "force_https": "1"])
+            guard value("status", in: xml) == "OK", let link = value("link", in: xml), let url = URL(string: link) else {
+                throw Failure.webshare(value("message", in: xml) ?? "odkaz se nepodařilo získat")
+            }
+            return url
         }
-        // Free uzel vede na stránku s frontou místo videa (účet bez VIP nebo propadlé přihlášení).
-        if url.host()?.hasPrefix("free.") == true {
-            throw Failure.webshare("vydal odkaz bez VIP – přihlášení v doplňku propadlo nebo účet nemá VIP. "
-                                   + "Přihlas se znovu v nastavení doplňku.")
+        func isFree(_ url: URL) -> Bool { url.host()?.hasPrefix("free.") == true }
+        let stream = try await link("video_stream")
+        guard isFree(stream) else { return stream }
+        // U některých souborů Webshare pro video_stream vydá free uzel i s VIP,
+        // file_download ale VIP odkaz dá (stejně jako v iOS-SCC).
+        if let download = try? await link("file_download"), !isFree(download) { return download }
+        // Free oběma cestami: rozhodne stav účtu.
+        let user = (try? await post("/user_data/", ["wst": token])) ?? ""
+        if value("status", in: user) == "OK" {
+            if value("vip", in: user) != "1" {
+                throw Failure.webshare("účet „\(value("username", in: user) ?? "?")“ nemá aktivní VIP, bez něj Webshare nepřehraje.")
+            }
+            throw Failure.webshare("tento soubor Webshare vydává jen do neplacené fronty (VIP \(value("vip_days", in: user) ?? "?") dní). Zkus jiný zdroj.")
         }
-        return url
+        // Diagnostika: co Webshare k přihlášení z telefonu řekl.
+        let detail = [value("status", in: user), value("code", in: user), value("message", in: user)]
+            .compactMap { $0 }.joined(separator: " ")
+        throw Failure.webshare("přihlášení z doplňku Webshare z telefonu nepřijal (\(detail.isEmpty ? "bez odpovědi" : detail)). "
+                               + "Přihlas se znovu v Nastavení → Doplňky → Stream Cinema → Nastavení.")
     }
 
     private static func value(_ tag: String, in xml: String) -> String? {

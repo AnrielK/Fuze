@@ -1,6 +1,11 @@
 import Foundation
 import QuartzCore
+import AVFoundation
+#if canImport(Libmpv)
 import Libmpv
+#else
+import MPVKit
+#endif
 
 struct Track: Identifiable, Hashable {
     let id: Int
@@ -43,6 +48,9 @@ enum VideoOutput {
     /// `pip` je připravené kreslení do paměti, na které se přepne výstup pro obraz v obraze.
     case metal(CAMetalLayer, hdr: Bool, pip: SampleBufferRenderer?)
     case software(SampleBufferRenderer)
+    /// `vo=avfoundation` (fork MPVKit): mpv posílá snímky z VideoToolboxu rovnou do vrstvy,
+    /// se kterou pracuje systémové PiP. Žádné přepínání výstupu, PiP jede i na pozadí.
+    case avfoundation(AVSampleBufferDisplayLayer)
 }
 
 /// Tenká obálka nad libmpv. Všechna volání po spuštění jsou asynchronní, aby neblokovala hlavní vlákno.
@@ -98,7 +106,30 @@ final class MPVCore {
             options["sw-fast"] = "yes"
             self.renderer = renderer
             keepAlive = renderer
+        case .avfoundation(let layer):
+            var wid = Int64(Int(bitPattern: Unmanaged.passUnretained(layer).toOpaque()))
+            mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &wid)
+            options["vo"] = "avfoundation"
+            mpv_set_option_string(mpv, "vo", "avfoundation")
+            // V přehrávači kreslí titulky vlastní vrstva nad videem (ostré, v pruhu pod obrazem,
+            // video jde z VideoToolboxu beze změny, HDR zůstane). Skládání do snímku převádí každý
+            // snímek přes Core Image (vybledlé HDR) a klade titulky do rozměru snímku, proto se
+            // zapíná jen na dobu okna PiP (`avfoundation-pip-composite-osd`, MPVPlayer.setPiPSubtitles).
+            mpv_set_option_string(mpv, "avfoundation-composite-osd", "no")
+            mpv_set_option_string(mpv, "avfoundation-pip-composite-osd", "no")
+            options["hwdec"] = "videotoolbox"
+            options["hwdec-codecs"] = "all"
+            options["hwdec-software-fallback"] = "yes"
+            keepAlive = layer
         }
+        // Zvuk (vlastní MPVKit z edde746/mpv-build, Modules/MPVKit): AC-3 a E-AC-3 jdou nedekódované
+        // do systémového dekodéru Dolby (Atmos na AirPods, vestavěných reproduktorech i přes AirPlay),
+        // od iOS 26 TrueHD Atmos a DTS:X jako prostorový zvuk (výstup `spatial`). Vícekanálové PCM
+        // dostane systém se všemi kanály (prostorový zvuk), AudioUnit jen jako záloha.
+        options["ao"] = Self.audioOutput
+        options["audio-spdif"] = PlaybackPreferences.audioPassthrough ? Self.passthroughCodecs : ""
+        // Bez výhradní relace (MixWithOthers) systém nedá Now Playing ani ovládání ze zamčené obrazovky.
+        options["audio-exclusive"] = "yes"
         if !languages.isEmpty {
             options["alang"] = languages.joined(separator: ",")
             options["slang"] = languages.joined(separator: ",")
@@ -171,6 +202,46 @@ final class MPVCore {
         }
     }
 
+    /// Aktuální snímek videa (bez titulků) přes `screenshot-raw`. Synchronní, volá se z pozadí.
+    /// U výstupu AVFoundation jinak obraz z vrstvy přečíst nejde.
+    func screenshot() -> CGImage? {
+        lifetime.lock.withLock {
+            guard let mpv = lifetime.mpv else { return nil }
+            let args = ["screenshot-raw", "video", "bgr0"]
+            var pointers: [UnsafePointer<CChar>?] = args.map { UnsafePointer(strdup($0)) }
+            pointers.append(nil)
+            defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
+            var result = mpv_node()
+            guard mpv_command_ret(mpv, &pointers, &result) >= 0 else { return nil }
+            defer { mpv_free_node_contents(&result) }
+            guard result.format == MPV_FORMAT_NODE_MAP, let list = result.u.list?.pointee else { return nil }
+            var width = 0, height = 0, stride = 0
+            var bytes: Data?
+            for i in 0..<Int(list.num) {
+                guard let key = list.keys?[i] else { continue }
+                let value = list.values[i]
+                switch String(cString: key) {
+                case "w": width = Int(value.u.int64)
+                case "h": height = Int(value.u.int64)
+                case "stride": stride = Int(value.u.int64)
+                case "data":
+                    if value.format == MPV_FORMAT_BYTE_ARRAY, let array = value.u.ba?.pointee, let data = array.data {
+                        bytes = Data(bytes: data, count: array.size)
+                    }
+                default: break
+                }
+            }
+            guard width > 0, height > 0, stride >= width * 4, let bytes, bytes.count >= stride * height,
+                  let provider = CGDataProvider(data: bytes as CFData) else { return nil }
+            // bgr0 = bajty B,G,R,x → 32bitové little-endian XRGB.
+            return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: stride,
+                           space: CGColorSpaceCreateDeviceRGB(),
+                           bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue
+                                                    | CGBitmapInfo.byteOrder32Little.rawValue),
+                           provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        }
+    }
+
     /// Kam až (čas videa) sahá načtená vyrovnávací paměť. Volá se z pozadí.
     func cacheEnd() -> Double? {
         lifetime.lock.withLock {
@@ -182,6 +253,35 @@ final class MPVCore {
 
     func set(_ name: String, _ value: String) {
         command(["set", name, value])
+    }
+
+    /// Výstupy zvuku v pořadí, v jakém je mpv zkouší; každý odmítne, co neumí.
+    static var audioOutput: String {
+        if #available(iOS 26, *) { return "spatial,avfoundation,audiounit" }
+        return "avfoundation,audiounit"
+    }
+
+    /// Formáty, které jdou do systému nedekódované (`audio-spdif`).
+    static var passthroughCodecs: String {
+        if #available(iOS 26, *) { return "ac3,eac3,truehd,dts-hd" }
+        return "ac3,eac3"
+    }
+
+    /// Zapne/vypne průchod Dolby (systémový dekodér hraje vždy rychlostí 1×, takže při jiné
+    /// rychlosti musí mpv zvuk dekódovat sám). Stopa se kvůli tomu na okamžik znovu otevře.
+    func setPassthrough(_ enabled: Bool) {
+        let codecs = enabled ? Self.passthroughCodecs : ""
+        guard string("audio-spdif") != codecs else { return }
+        set("audio-spdif", codecs)
+        guard let aid = string("aid"), aid != "no", Int(aid) != nil else { return }
+        command(["set", "aid", "no"])
+        command(["set", "aid", aid])
+    }
+
+    /// Nastaví vlastnost hned a řekne, jestli ji mpv přijal (třeba neznámý filtr ne).
+    func setNow(_ name: String, _ value: String) -> Bool {
+        guard let handle else { return false }
+        return mpv_set_property_string(handle, name, value) >= 0
     }
 
     /// Okamžitá hodnota vlastnosti (volá se jen občas z hlavního vlákna).

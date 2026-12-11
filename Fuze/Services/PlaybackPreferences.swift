@@ -41,6 +41,30 @@ enum PlaybackPreferences {
     static var autoplayNext: Bool { defaults.object(forKey: autoplayNextKey) as? Bool ?? true }
     static var autoSkip: Bool { defaults.bool(forKey: autoSkipKey) }
     static var skipSegments: Bool { defaults.object(forKey: skipSegmentsKey) as? Bool ?? true }
+    /// Při odchodu na plochu přejít do obrazu v obraze.
+    static let autoPiPKey = "autoPiP"
+    /// Obraz se kreslí z paměti i v přehrávači, okno PiP je tak pořád připravené.
+    static let pipFromMemoryKey = "pipFromMemory"
+    static var pipFromMemory: Bool { false }
+    static var autoPiP: Bool { defaults.object(forKey: autoPiPKey) as? Bool ?? true }
+    /// mpv kreslí přes `vo=avfoundation` přímo do vrstvy PiP (místo Metalu a přepínání výstupu).
+    /// Projeví se při dalším spuštění přehrávače.
+    static let avfoundationOutputKey = "mpvAVFoundationOutput"
+    static var avfoundationOutput: Bool { true }
+    /// Titulky skládané přímo do snímku (vidět i v okně PiP). Každý snímek se pak ale převádí
+    /// přes Core Image (16bit float, jiný barevný prostor), takže okno PiP má jiné barvy a jas.
+    /// Vypnuté: snímky jdou z dekodéru beze změny, titulky jsou jen v přehrávači.
+    /// Přehrávač jen na šířku (otočení na výšku se ignoruje).
+    static let landscapeOnlyKey = "playerLandscapeOnly"
+    static var landscapeOnly: Bool { defaults.bool(forKey: landscapeOnlyKey) }
+
+    /// Dolby Atmos a prostorový zvuk: AC-3/E-AC-3 (od iOS 26 i TrueHD a DTS-HD) jdou do systému
+    /// nedekódované. Vypnuté: všechno dekóduje mpv.
+    static let audioPassthroughKey = "mpvAudioPassthrough"
+    static var audioPassthrough: Bool { defaults.object(forKey: audioPassthroughKey) as? Bool ?? true }
+
+    static let pipSubtitlesKey = "mpvAVFoundationCompositeSubtitles"
+    static var pipSubtitles: Bool { defaults.object(forKey: pipSubtitlesKey) as? Bool ?? false }
     /// V přehrávači ukázat, co se o úvodu a titulcích zjistilo.
     static let skipDiagnosticsKey = "skipDiagnostics"
     static var skipDiagnostics: Bool { defaults.bool(forKey: skipDiagnosticsKey) }
@@ -154,37 +178,59 @@ enum PlaybackPreferences {
     // MARK: Výchozí přehrávač
 
     enum Player: String, CaseIterable, Identifiable {
-        case fuze, infuse, vlc, outplayer, senplayer, vidhub
+        case fuze, vlcKit, aether, infuse, vlc
         var id: String { rawValue }
+
+        /// Přehrává se přímo ve Fuze (vlastní přehrávač nebo VLC v aplikaci).
+        var isInternal: Bool { self == .fuze || self == .vlcKit || self == .aether }
+
+        /// VLC a AetherEngine jsou v sestavení volitelné (scripts/select-players.py, CI).
+        var isAvailable: Bool {
+            switch self {
+            case .vlcKit:
+                #if canImport(VLCKit)
+                return true
+                #else
+                return false
+                #endif
+            case .aether:
+                #if canImport(AetherBridge)
+                return true
+                #else
+                return false
+                #endif
+            default:
+                return true
+            }
+        }
+
+        static var available: [Player] { allCases.filter(\.isAvailable) }
 
         var name: String {
             switch self {
-            case .fuze: "Fuze (v aplikaci)"
-            case .infuse: "Infuse"
-            case .vlc: "VLC"
-            case .outplayer: "Outplayer"
-            case .senplayer: "SenPlayer"
-            case .vidhub: "VidHub"
+            case .fuze: "MPV (v aplikaci)"
+            case .vlcKit: "VLC (v aplikaci)"
+            case .aether: "AetherEngine (v aplikaci)"
+            case .infuse: "Infuse (aplikace)"
+            case .vlc: "VLC (aplikace)"
             }
         }
 
         /// Adresa pro předání streamu do aplikace.
         func url(for stream: String) -> URL? {
-            guard self != .fuze,
+            guard !isInternal,
                   let encoded = stream.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
             switch self {
-            case .fuze: return nil
+            case .fuze, .vlcKit, .aether: return nil
             case .infuse: return URL(string: "infuse://x-callback-url/play?url=\(encoded)")
             case .vlc: return URL(string: "vlc-x-callback://x-callback-url/stream?url=\(encoded)")
-            case .outplayer: return URL(string: "outplayer://\(stream)")
-            case .senplayer: return URL(string: "senplayer://x-callback-url/play?url=\(encoded)")
-            case .vidhub: return URL(string: "open-vidhub://x-callback-url/open?url=\(encoded)")
             }
         }
     }
 
     static var defaultPlayer: Player {
-        Player(rawValue: defaults.string(forKey: defaultPlayerKey) ?? "") ?? .fuze
+        let player = Player(rawValue: defaults.string(forKey: defaultPlayerKey) ?? "") ?? .fuze
+        return player.isAvailable ? player : .fuze
     }
 
     // MARK: Překlad titulků

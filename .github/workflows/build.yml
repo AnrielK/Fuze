@@ -9,6 +9,14 @@ on:
         description: Spustit test v simulátoru
         type: boolean
         default: false
+      vlc:
+        description: Přeložit i přehrávač VLC (VLCKit)
+        type: boolean
+        default: false
+      aether:
+        description: Přeložit i přehrávač AetherEngine (běží na Xcode 27, déle)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,9 +36,26 @@ jobs:
           ./logic-tests
 
   build:
-    runs-on: macos-26
+    # Výchozí build je jen s mpv (rychlý). VLC a AetherEngine se přidají ručním spuštěním
+    # (Actions → Build unsigned IPA → Run workflow). AetherEngine vyžaduje Xcode 27 / Swift 6.4.
+    runs-on: ${{ inputs.aether && 'xcode-27' || 'macos-26' }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: Modules/TorrentEngine/go.mod
+
+      - name: Torrent engine
+        run: Modules/TorrentEngine/build-ios.sh
+
+      - name: VLCKit
+        if: ${{ inputs.vlc }}
+        run: scripts/fetch-vlckit.sh
+
+      - name: Přehrávače v sestavení
+        run: python3 scripts/select-players.py ${{ inputs.vlc && '--vlc' || '' }} ${{ inputs.aether && '--aether' || '' }}
 
       - name: Build
         env:
@@ -70,6 +95,8 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+      - name: Přehrávače v sestavení
+        run: python3 scripts/select-players.py
       - name: Build for simulator
         run: |
           set -o pipefail

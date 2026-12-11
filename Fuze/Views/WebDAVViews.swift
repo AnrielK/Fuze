@@ -141,7 +141,7 @@ struct WebDAVFolderView: View {
         .navigationTitle(folder.title)
         .task { if !loaded { await load() } }
         .refreshable { await load() }
-        .fullScreenCover(item: $playing) { PlayerScreen(playback: $0) }
+        .playerPresentation(item: $playing)
     }
 
     private func load() async {
@@ -171,7 +171,7 @@ struct WebDAVResumeView: View {
             if let error { Text(error).foregroundStyle(.red) }
         }
         .navigationTitle(context.title)
-        .fullScreenCover(item: $playing) { PlayerScreen(playback: $0) }
+        .playerPresentation(item: $playing)
     }
 
     private func play() async {

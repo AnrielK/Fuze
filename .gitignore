@@ -4,3 +4,8 @@ build/
 Config/Local.xcconfig
 DerivedData/
 xcuserdata/
+Modules/TorrentEngine/build/
+Vendor/
+Modules/VLCKit/*.xcframework
+Modules/*/.build/
+Modules/*/.swiftpm/

@@ -9,13 +9,18 @@
 /* Begin PBXBuildFile section */
 		8E2F767C370205CD4BF09CA4 /* StreamResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCFFF807F72B40793BA6FEC5 /* StreamResolver.swift */; };
 		8FA1BC4AA1CD976C6D2251E8 /* AddonConfigView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A132224D55E8DE9E7C0B1A02 /* AddonConfigView.swift */; };
+		87D89DBF60694C519419CE00 /* TorBoxSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB9E9AC3D26A40EEBE935D41 /* TorBoxSettingsView.swift */; };
+		99BE58BABD274881A886E572 /* TorrentSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9849979E9E73430994BFF637 /* TorrentSettingsView.swift */; };
 		2F4A54B4551DE9498EFCBF81 /* OpenSubtitlesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05EAA1105D6029E933696796 /* OpenSubtitlesSettingsView.swift */; };
 		38FDB8AE78BBF622A5DB0338 /* OpenSubtitles.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFB6BD58CBBAE8426AFB9F16 /* OpenSubtitles.swift */; };
 		0088AB1093C96F4A1396B9A5 /* TMDB.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A824AEA269CD25A237B07B2 /* TMDB.swift */; };
 		E9CB9BC21CFA0EADDD2DAEAB /* PictureInPicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 690213403FDCA9CC82F42D42 /* PictureInPicture.swift */; };
 		EF30121977D7452BB30530DC /* CreditsDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = B46A6EE51B4B4B57B7D0D7AD /* CreditsDetector.swift */; };
 		D0A27085D9CD4ED5B072CE7F /* FrameGrabber.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C8D36079E3402C86323E79 /* FrameGrabber.swift */; };
+		7DDEA7B3F9494EF68D7DC6D7 /* PlayerWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C57F0A26F7E945FD9823372F /* PlayerWindow.swift */; };
 		08CC7120A12070D0ECEE73BA /* VideoSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB217466C2B70B150990EC7A /* VideoSurface.swift */; };
+		B6B8AF58751385E20004055E /* VLCPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13984685BB60524639A3DC42 /* VLCPlayerView.swift */; };
+		AE7000000000000000000011 /* AetherPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7000000000000000000012 /* AetherPlayerView.swift */; };
 		0995097A683DEC7AD3F9A3A4 /* AddonsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C86137580FB341CA14369F93 /* AddonsView.swift */; };
 		0A494A24A1A4C310A42D38D9 /* WidgetEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C02FB56F09DAACF1844B245 /* WidgetEditorView.swift */; };
 		2216E11FA3C2084E9D293C1C /* PlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 247994BD24FE48F2E5887547 /* PlayerView.swift */; };
@@ -29,16 +34,20 @@
 		7F2563A44B7D31758212AFE5 /* Trakt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C28E94B2DB5A334498674B9 /* Trakt.swift */; };
 		0D63D29B524DB853E6081821 /* CloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A8594CA11DE185DA91A230D /* CloudSync.swift */; };
 		0E4E473ABE4FFAF074F0D283 /* PlaybackPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05A3934E986780D932607B04 /* PlaybackPreferences.swift */; };
+		F564DB1A17C86083AE2B1D76 /* SystemLoad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24303D14868C8A4B790E81BD /* SystemLoad.swift */; };
 		B3A73DF032ABE08E1421B17E /* Profiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 548CCCEA8DE8F86D934D1FB3 /* Profiles.swift */; };
 		66E5FA6C4D01B9EA325DAC1D /* OfflineTranslator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EE84B59912190670935CE6D /* OfflineTranslator.swift */; };
 		A037423954BCC09382FF726F /* WatchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3B3CA8354FCC05AC890EC78 /* WatchStore.swift */; };
 		AD55238F1BBA56014E29D619 /* WebDAVViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C6534AE1D59F452F9778BD1 /* WebDAVViews.swift */; };
 		C033DDD857F8434A958BB570 /* SkipSegments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2457AD7A8189400684633AF7 /* SkipSegments.swift */; };
+		1BF804303AE04B4BB9A6E3AE /* TorBox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AAC5C946CCF4D8C88B43B4C /* TorBox.swift */; };
+		10A1ED56829F4B77B2C410A0 /* TorrentEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11680837E61941E58C0B3912 /* TorrentEngine.swift */; };
 		AE2A33198C8919279E9E61FC /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCFB7B4DB04E613DE9015174 /* Keychain.swift */; };
 		B0D7A448D31FF6145F4DBECC /* MPVPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79ED77B181A93899D55ACF4A /* MPVPlayer.swift */; };
 		CA6D787D8E594D83B98903CF /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D39BB1148448648402BFA0E /* SettingsView.swift */; };
 		D4247E9A67A05E51A3CA42CC /* AddonModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A61B7B33BF068AD10F9D815 /* AddonModels.swift */; };
-		D649DE70F9CA4EA721C5FA09 /* MPVKit in Frameworks */ = {isa = PBXBuildFile; productRef = 8A20BFAC57BC19B8AE340E4E /* MPVKit */; };
+		D649DE70F9CA4EA721C5FA09 /* MPVKit-GPL in Frameworks */ = {isa = PBXBuildFile; productRef = 8A20BFAC57BC19B8AE340E4E /* MPVKit-GPL */; };
+		AE7000000000000000000001 /* AetherBridge in Frameworks */ = {isa = PBXBuildFile; productRef = AE7000000000000000000003 /* AetherBridge */; };
 		D8150DCF94D91FD3F844CC14 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22A57D3496E5F15F6BAED2E1 /* RootView.swift */; };
 		D8A09C0C92FA269055EB3950 /* AddonStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14761D47C827BC434CC57A5C /* AddonStore.swift */; };
 		D9EC7107F0970D5D27AD6F76 /* AddonClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4A59DFF7102FF60FC34475E /* AddonClient.swift */; };
@@ -63,12 +72,32 @@
 		6A1F0C2E9B7D4E5F8A3C1D40 /* SubtitleCacheReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1F0C2E9B7D4E5F8A3C1D41 /* SubtitleCacheReader.swift */; };
 		4795EA2C584CDF1BC94E9A39 /* NameDeclension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 868BBA1A370FFBB43376B28E /* NameDeclension.swift */; };
 		2F99C4050ED09E1A5A685D08 /* GenderAgreement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85719CBEDDC6FC3C764C4F25 /* GenderAgreement.swift */; };
+		BD3DABBE13CFDA5D4D6ED412 /* VLCKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB63A3AF0282B28380B819A1 /* VLCKit.xcframework */; };
+		34D348FB2A74E279A03D587C /* VLCKit.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = BB63A3AF0282B28380B819A1 /* VLCKit.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		AE7000000000000000000004 /* AetherBridge in Embed Frameworks */ = {isa = PBXBuildFile; productRef = AE7000000000000000000003 /* AetherBridge */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7EBDC66C9AEBA14593C60697 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				34D348FB2A74E279A03D587C /* VLCKit.xcframework in Embed Frameworks */,
+				AE7000000000000000000004 /* AetherBridge in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		FCFFF807F72B40793BA6FEC5 /* StreamResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamResolver.swift; sourceTree = "<group>"; };
 		A132224D55E8DE9E7C0B1A02 /* AddonConfigView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddonConfigView.swift; sourceTree = "<group>"; };
 		05EAA1105D6029E933696796 /* OpenSubtitlesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenSubtitlesSettingsView.swift; sourceTree = "<group>"; };
+		9849979E9E73430994BFF637 /* TorrentSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorrentSettingsView.swift; sourceTree = "<group>"; };
+		AB9E9AC3D26A40EEBE935D41 /* TorBoxSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorBoxSettingsView.swift; sourceTree = "<group>"; };
 		EFB6BD58CBBAE8426AFB9F16 /* OpenSubtitles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenSubtitles.swift; sourceTree = "<group>"; };
 		14761D47C827BC434CC57A5C /* AddonStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddonStore.swift; sourceTree = "<group>"; };
 		16321FA3A0FE72B6C23B8E0F /* Showcase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Showcase.swift; sourceTree = "<group>"; };
@@ -100,6 +129,7 @@
 		9C28E94B2DB5A334498674B9 /* Trakt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Trakt.swift; sourceTree = "<group>"; };
 		1A8594CA11DE185DA91A230D /* CloudSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSync.swift; sourceTree = "<group>"; };
 		05A3934E986780D932607B04 /* PlaybackPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackPreferences.swift; sourceTree = "<group>"; };
+		24303D14868C8A4B790E81BD /* SystemLoad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemLoad.swift; sourceTree = "<group>"; };
 		548CCCEA8DE8F86D934D1FB3 /* Profiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Profiles.swift; sourceTree = "<group>"; };
 		9EE84B59912190670935CE6D /* OfflineTranslator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineTranslator.swift; sourceTree = "<group>"; };
 		E3B3CA8354FCC05AC890EC78 /* WatchStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchStore.swift; sourceTree = "<group>"; };
@@ -107,9 +137,14 @@
 		FA0FD4499FB5406A26D300DE /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		690213403FDCA9CC82F42D42 /* PictureInPicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureInPicture.swift; sourceTree = "<group>"; };
 		FB217466C2B70B150990EC7A /* VideoSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoSurface.swift; sourceTree = "<group>"; };
+		13984685BB60524639A3DC42 /* VLCPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VLCPlayerView.swift; sourceTree = "<group>"; };
+		AE7000000000000000000012 /* AetherPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AetherPlayerView.swift; sourceTree = "<group>"; };
+		C57F0A26F7E945FD9823372F /* PlayerWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerWindow.swift; sourceTree = "<group>"; };
 		D2C8D36079E3402C86323E79 /* FrameGrabber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameGrabber.swift; sourceTree = "<group>"; };
 		B46A6EE51B4B4B57B7D0D7AD /* CreditsDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreditsDetector.swift; sourceTree = "<group>"; };
 		FCFB7B4DB04E613DE9015174 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
+		11680837E61941E58C0B3912 /* TorrentEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorrentEngine.swift; sourceTree = "<group>"; };
+		4AAC5C946CCF4D8C88B43B4C /* TorBox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorBox.swift; sourceTree = "<group>"; };
 		2457AD7A8189400684633AF7 /* SkipSegments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkipSegments.swift; sourceTree = "<group>"; };
 		3E5C21E3113B3AFF1D3F2D00 /* SubtitleText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleText.swift; sourceTree = "<group>"; };
 		2AF3147E4BB316615C9649BF /* SubtitleFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleFile.swift; sourceTree = "<group>"; };
@@ -124,6 +159,7 @@
 		6A1F0C2E9B7D4E5F8A3C1D41 /* SubtitleCacheReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleCacheReader.swift; sourceTree = "<group>"; };
 		868BBA1A370FFBB43376B28E /* NameDeclension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NameDeclension.swift; sourceTree = "<group>"; };
 		85719CBEDDC6FC3C764C4F25 /* GenderAgreement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenderAgreement.swift; sourceTree = "<group>"; };
+		BB63A3AF0282B28380B819A1 /* VLCKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = VLCKit.xcframework; path = Modules/VLCKit/VLCKit.xcframework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -131,7 +167,9 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				D649DE70F9CA4EA721C5FA09 /* MPVKit in Frameworks */,
+				D649DE70F9CA4EA721C5FA09 /* MPVKit-GPL in Frameworks */,
+				AE7000000000000000000001 /* AetherBridge in Frameworks */,
+				BD3DABBE13CFDA5D4D6ED412 /* VLCKit.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -142,6 +180,7 @@
 			isa = PBXGroup;
 			children = (
 				681057AE0A6F1AEF4C6C6D95 /* Config */,
+				BB63A3AF0282B28380B819A1 /* VLCKit.xcframework */,
 				601518E98AF2AE03839A9DC8 /* Fuze */,
 				E259C00F2DB8E89785BD7A0E /* Products */,
 			);
@@ -170,6 +209,9 @@
 				246F22773910BAB9F7EDD037 /* Playback.swift */,
 				247994BD24FE48F2E5887547 /* PlayerView.swift */,
 				FB217466C2B70B150990EC7A /* VideoSurface.swift */,
+				13984685BB60524639A3DC42 /* VLCPlayerView.swift */,
+				AE7000000000000000000012 /* AetherPlayerView.swift */,
+				C57F0A26F7E945FD9823372F /* PlayerWindow.swift */,
 				D2C8D36079E3402C86323E79 /* FrameGrabber.swift */,
 				B46A6EE51B4B4B57B7D0D7AD /* CreditsDetector.swift */,
 				690213403FDCA9CC82F42D42 /* PictureInPicture.swift */,
@@ -212,6 +254,8 @@
 				53E98BC20F4EEA7E5AEDFD29 /* SearchView.swift */,
 				9D39BB1148448648402BFA0E /* SettingsView.swift */,
 				05EAA1105D6029E933696796 /* OpenSubtitlesSettingsView.swift */,
+				9849979E9E73430994BFF637 /* TorrentSettingsView.swift */,
+				AB9E9AC3D26A40EEBE935D41 /* TorBoxSettingsView.swift */,
 				16321FA3A0FE72B6C23B8E0F /* Showcase.swift */,
 				AE2D4A5F53DE48ECE26CC476 /* StreamsView.swift */,
 				71C7C380557EBDD0E8D27352 /* Theme.swift */,
@@ -244,6 +288,8 @@
 				C4A59DFF7102FF60FC34475E /* AddonClient.swift */,
 				14761D47C827BC434CC57A5C /* AddonStore.swift */,
 				FCFB7B4DB04E613DE9015174 /* Keychain.swift */,
+				11680837E61941E58C0B3912 /* TorrentEngine.swift */,
+				4AAC5C946CCF4D8C88B43B4C /* TorBox.swift */,
 				2457AD7A8189400684633AF7 /* SkipSegments.swift */,
 				FCFFF807F72B40793BA6FEC5 /* StreamResolver.swift */,
 				EFB6BD58CBBAE8426AFB9F16 /* OpenSubtitles.swift */,
@@ -252,6 +298,7 @@
 				9EE84B59912190670935CE6D /* OfflineTranslator.swift */,
 				548CCCEA8DE8F86D934D1FB3 /* Profiles.swift */,
 				05A3934E986780D932607B04 /* PlaybackPreferences.swift */,
+				24303D14868C8A4B790E81BD /* SystemLoad.swift */,
 				F4C0152F8204FB1BF5AC5B93 /* TarReader.swift */,
 				6A1F0C2E9B7D4E5F8A3C1D21 /* Glossary.swift */,
 				6A1F0C2E9B7D4E5F8A3C1D33 /* LLMTranslator.swift */,
@@ -275,6 +322,7 @@
 			buildPhases = (
 				B1B40D2FFE6EE42F794C4F53 /* Sources */,
 				A79519E3C9D5193BA5C85ACF /* Frameworks */,
+				7EBDC66C9AEBA14593C60697 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -282,7 +330,8 @@
 			);
 			name = Fuze;
 			packageProductDependencies = (
-				8A20BFAC57BC19B8AE340E4E /* MPVKit */,
+				8A20BFAC57BC19B8AE340E4E /* MPVKit-GPL */,
+				AE7000000000000000000003 /* AetherBridge */,
 			);
 			productName = Fuze;
 			productReference = D63DA83372F55BB8EB999EF8 /* Fuze.app */;
@@ -309,7 +358,8 @@
 			mainGroup = 0203AFC4B8D7558934A21DF5;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				8D81263BA81AC2E337F9364F /* XCRemoteSwiftPackageReference "MPVKit" */,
+				8D81263BA81AC2E337F9364F /* XCLocalSwiftPackageReference "Modules/MPVKit" */,
+				AE7000000000000000000002 /* XCLocalSwiftPackageReference "Modules/AetherBridge" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = E259C00F2DB8E89785BD7A0E /* Products */;
@@ -336,6 +386,8 @@
 				DD04BE96ED2E9A32C48B50DF /* FuzeApp.swift in Sources */,
 				6EE162C679D78B74F8E454AC /* HomeView.swift in Sources */,
 				AE2A33198C8919279E9E61FC /* Keychain.swift in Sources */,
+				10A1ED56829F4B77B2C410A0 /* TorrentEngine.swift in Sources */,
+				1BF804303AE04B4BB9A6E3AE /* TorBox.swift in Sources */,
 				C033DDD857F8434A958BB570 /* SkipSegments.swift in Sources */,
 				8E2F767C370205CD4BF09CA4 /* StreamResolver.swift in Sources */,
 				38FDB8AE78BBF622A5DB0338 /* OpenSubtitles.swift in Sources */,
@@ -356,11 +408,16 @@
 				DC2961B109BA87B974D1BCC6 /* SearchView.swift in Sources */,
 				CA6D787D8E594D83B98903CF /* SettingsView.swift in Sources */,
 				2F4A54B4551DE9498EFCBF81 /* OpenSubtitlesSettingsView.swift in Sources */,
+				99BE58BABD274881A886E572 /* TorrentSettingsView.swift in Sources */,
+				87D89DBF60694C519419CE00 /* TorBoxSettingsView.swift in Sources */,
 				47D3CB64B58EE93B82574BBE /* Showcase.swift in Sources */,
 				894BDF77E55745F6839C10DE /* StreamsView.swift in Sources */,
 				0088AB1093C96F4A1396B9A5 /* TMDB.swift in Sources */,
 				DE54254A2F5761CB769899DB /* Theme.swift in Sources */,
 				08CC7120A12070D0ECEE73BA /* VideoSurface.swift in Sources */,
+				B6B8AF58751385E20004055E /* VLCPlayerView.swift in Sources */,
+				AE7000000000000000000011 /* AetherPlayerView.swift in Sources */,
+				7DDEA7B3F9494EF68D7DC6D7 /* PlayerWindow.swift in Sources */,
 				D0A27085D9CD4ED5B072CE7F /* FrameGrabber.swift in Sources */,
 				EF30121977D7452BB30530DC /* CreditsDetector.swift in Sources */,
 				E9CB9BC21CFA0EADDD2DAEAB /* PictureInPicture.swift in Sources */,
@@ -368,6 +425,7 @@
 				66E5FA6C4D01B9EA325DAC1D /* OfflineTranslator.swift in Sources */,
 				B3A73DF032ABE08E1421B17E /* Profiles.swift in Sources */,
 				0E4E473ABE4FFAF074F0D283 /* PlaybackPreferences.swift in Sources */,
+				F564DB1A17C86083AE2B1D76 /* SystemLoad.swift in Sources */,
 				577C1611B61CBDE78C185EF5 /* TarReader.swift in Sources */,
 				6A1F0C2E9B7D4E5F8A3C1D20 /* Glossary.swift in Sources */,
 				6A1F0C2E9B7D4E5F8A3C1D32 /* LLMTranslator.swift in Sources */,
@@ -565,22 +623,27 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		8D81263BA81AC2E337F9364F /* XCRemoteSwiftPackageReference "MPVKit" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/mpvkit/MPVKit.git";
-			requirement = {
-				kind = exactVersion;
-				version = "1.1.0-n9.0.2";
-			};
+/* Begin XCLocalSwiftPackageReference section */
+		8D81263BA81AC2E337F9364F /* XCLocalSwiftPackageReference "Modules/MPVKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/MPVKit;
 		};
-/* End XCRemoteSwiftPackageReference section */
+		AE7000000000000000000002 /* XCLocalSwiftPackageReference "Modules/AetherBridge" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/AetherBridge;
+		};
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		8A20BFAC57BC19B8AE340E4E /* MPVKit */ = {
+		8A20BFAC57BC19B8AE340E4E /* MPVKit-GPL */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 8D81263BA81AC2E337F9364F /* XCRemoteSwiftPackageReference "MPVKit" */;
-			productName = MPVKit;
+			package = 8D81263BA81AC2E337F9364F /* XCLocalSwiftPackageReference "Modules/MPVKit" */;
+			productName = "MPVKit-GPL";
+		};
+		AE7000000000000000000003 /* AetherBridge */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AE7000000000000000000002 /* XCLocalSwiftPackageReference "Modules/AetherBridge" */;
+			productName = AetherBridge;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
