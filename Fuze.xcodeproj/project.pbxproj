@@ -74,6 +74,7 @@
 		2F99C4050ED09E1A5A685D08 /* GenderAgreement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85719CBEDDC6FC3C764C4F25 /* GenderAgreement.swift */; };
 		BD3DABBE13CFDA5D4D6ED412 /* VLCKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB63A3AF0282B28380B819A1 /* VLCKit.xcframework */; };
 		34D348FB2A74E279A03D587C /* VLCKit.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = BB63A3AF0282B28380B819A1 /* VLCKit.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		AE7000000000000000000004 /* AetherBridge in Embed Frameworks */ = {isa = PBXBuildFile; productRef = AE7000000000000000000003 /* AetherBridge */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -84,6 +85,7 @@
 			dstSubfolderSpec = 10;
 			files = (
 				34D348FB2A74E279A03D587C /* VLCKit.xcframework in Embed Frameworks */,
+				AE7000000000000000000004 /* AetherBridge in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
