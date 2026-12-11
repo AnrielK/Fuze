@@ -21,7 +21,7 @@ enum StreamResolver {
         let url: String
     }
 
-    private struct Info: Decodable {
+    private struct Info: Codable {
         let provider: String
         let ident: String
         let wst: String
@@ -30,9 +30,71 @@ enum StreamResolver {
         let tokenAlive: Bool?
     }
 
+    /// Jak se získal poslední odkaz a jak dlouho to trvalo (diagnostika přehrávačů).
+    @MainActor static var lastReport: String?
+
+    /// Podklady ze serveru (ident, token, zařízení) pro adresu `/play/`. Server (scc-api na Renderu)
+    /// bývá po nečinnosti pomalý, takže se pamatují (12 h, i po restartu appky); odkaz od Webshare
+    /// se ale bere vždy čerstvý (je vázaný na IP adresu a časově omezený).
+    private struct Cached: Codable {
+        let info: Info
+        let date: Date
+    }
+    private static let cacheURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("webshare-play-info.json")
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var cache: [String: Cached] = {
+        guard let data = try? Data(contentsOf: cacheURL) else { return [:] }
+        return (try? JSONDecoder().decode([String: Cached].self, from: data)) ?? [:]
+    }()
+
+    private static func cachedInfo(_ key: String) -> Info? {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        guard let entry = cache[key], Date().timeIntervalSince(entry.date) < 12 * 3600 else { return nil }
+        return entry.info
+    }
+
+    private static func store(_ info: Info?, for key: String) {
+        cacheLock.lock()
+        cache[key] = info.map { Cached(info: $0, date: Date()) }
+        cache = cache.filter { Date().timeIntervalSince($0.value.date) < 12 * 3600 }
+        let data = try? JSONEncoder().encode(cache)
+        cacheLock.unlock()
+        try? data?.write(to: cacheURL, options: [.atomic, .completeFileProtection])
+    }
+
+    private static func report(_ text: String) async {
+        await MainActor.run { lastReport = text }
+    }
+
     /// Adresa k přehrání. Jiné adresy než scc-api `/play/` vrací beze změny;
     /// když server o klientské přehrání neví (starší verze), zůstane přesměrování.
     static func resolve(_ url: URL) async throws -> URL {
+        let started = ContinuousClock.now
+        func seconds() -> String {
+            let d = ContinuousClock.now - started
+            return String(format: "%.1f s", Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18)
+        }
+        let key = url.absoluteString
+        await MainActor.run { lastReport = nil }
+        // Zapamatované podklady: Render se přeskočí. Když s nimi Webshare odkaz nevydá
+        // (token propadl…), zapomenou se a jde se klasicky přes server.
+        if url.path.contains("/stremio/"), url.path.contains("/play/"), let info = cachedInfo(key) {
+            if let link = try? await webshareLink(ident: info.ident, token: info.wst, device: info.deviceUuid) {
+                await report("odkaz: Webshare přímo z telefonu, podklady z paměti (\(seconds()))")
+                return link
+            }
+            store(nil, for: key)
+        }
+        let result = try await resolveFromServer(url, key: key, started: started)
+        return result
+    }
+
+    private static func resolveFromServer(_ url: URL, key: String, started: ContinuousClock.Instant) async throws -> URL {
+        func seconds() -> String {
+            let d = ContinuousClock.now - started
+            return String(format: "%.1f s", Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18)
+        }
         if url.scheme == TorBox.scheme {
             // Torrent: přes TorBox, nebo vestavěným klientem v telefonu.
             return TorrentEngine.source == .torbox ? try await TorBox.resolve(url) : try TorrentEngine.localURL(for: url)
@@ -46,8 +108,10 @@ enum StreamResolver {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
               (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")?.contains("json") == true else {
+            await report("odkaz: přesměrování přes server (podklady se nepodařilo získat, \(seconds()))")
             return url
         }
+        let serverTime = seconds()
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         // Fastshare / Hellspy: server vrátí přímý odkaz (bez přesměrování). Přehrávač pak posílá
@@ -55,9 +119,13 @@ enum StreamResolver {
         // vlastní Cookie hlavičku přes přesměrování spolehlivě nepřenese.
         if let direct = try? decoder.decode(Direct.self, from: data), direct.provider != "webshare",
            let target = URL(string: direct.url), ["http", "https"].contains(target.scheme?.lowercased()) {
+            await report("odkaz: \(direct.provider ?? "přímý") ze serveru (\(serverTime))")
             return target
         }
-        guard let info = try? decoder.decode(Info.self, from: data), info.provider == "webshare" else { return url }
+        guard let info = try? decoder.decode(Info.self, from: data), info.provider == "webshare" else {
+            await report("odkaz: přesměrování přes server (\(serverTime))")
+            return url
+        }
 
         if info.tokenAlive == false {
             throw Failure.webshare("přihlášení v doplňku propadlo. Přihlas se znovu v Nastavení → Doplňky → "
@@ -65,10 +133,16 @@ enum StreamResolver {
         }
         // Odkaz z telefonu; když ho Webshare telefonu nevydá (přihlášení z doplňku z jiné
         // IP adresy apod.), přehraje se přesměrováním ze serveru jako ve Stremiu a Fusion.
-        if let link = try? await webshareLink(ident: info.ident, token: info.wst, device: info.deviceUuid) {
+        do {
+            let link = try await webshareLink(ident: info.ident, token: info.wst, device: info.deviceUuid)
+            store(info, for: key)
+            await report("odkaz: Webshare přímo z telefonu (server \(serverTime), celkem \(seconds()))")
             return link
+        } catch {
+            await report("odkaz: přesměrování přes server, Webshare telefonu odkaz nevydal: "
+                         + error.localizedDescription + " (\(seconds()))")
+            return url
         }
-        return url
     }
 
     private static func webshareLink(ident: String, token: String, device: String) async throws -> URL {

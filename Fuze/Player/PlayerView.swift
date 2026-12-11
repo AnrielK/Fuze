@@ -127,7 +127,7 @@ struct PlayerView: View {
             }
 
             if showsSkipDiagnostics {
-                Text(skipDiagnosticsText + "\n" + load.summary)
+                Text(skipDiagnosticsText + (StreamResolver.lastReport.map { "\n" + $0 } ?? "") + "\n" + load.summary)
                     .font(.caption2.monospaced())
                     .task { await load.run(player: "MPV", title: context.title) }
                     .padding(8)

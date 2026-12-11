@@ -32,6 +32,8 @@ struct AetherPlayerScreen: View {
     @State private var subtitleMessage: String?
     @State private var openSubtitles: [OpenSubtitles.Subtitle] = []
     @State private var searchingOpenSubtitles = false
+    /// Jazyky titulků z OpenSubtitles, které už jsou stažené (pak se automaticky nehledá).
+    @State private var downloadedLanguages: Set<String> = []
     @State private var openVerdicts: [Int: Bool] = [:]
     @State private var audioPanel = false
     @State private var subtitlePanel = false
@@ -67,6 +69,7 @@ struct AetherPlayerScreen: View {
                     if host.routeName == "software", let reason = host.routeReason { lines.append("proč: " + reason) }
                     let format = host.formatDiagnostics()
                     if !format.isEmpty { lines.append(format) }
+                    if let report = StreamResolver.lastReport { lines.append(report) }
                     if let cover = host.coverInfo { lines.append(cover) }
                     return lines.joined(separator: "\n")
                 }
@@ -83,23 +86,38 @@ struct AetherPlayerScreen: View {
         .persistentSystemOverlays(.hidden)
         #if canImport(AetherBridge)
         .task {
-            // Odkaz a titulky se chystají souběžně: titulky známé před spuštěním (doplňky,
-            // OpenSubtitles) se dostanou i do okna PiP.
+            // Odkaz a titulky se chystají souběžně. Na titulky se před spuštěním nečeká déle,
+            // než trvá odkaz (+ chvilka): co dorazí dřív, je i v okně PiP; co později, přidá se
+            // za běhu (do PiP s krátkým znovusestavením přehrávače).
             async let resolved = resolveURL()
-            async let addonSubtitles = loadAddonSubtitles()
+            let addonTask = Task { await loadAddonSubtitles() }
             let url: URL
             switch await resolved {
             case .success(let value): url = value
             case .failure(let error):
                 host.error = error.localizedDescription
+                addonTask.cancel()
                 return
             }
             let open = await loadOpenSubtitles(video: url)
-            let files = open.files + (await addonSubtitles)
+            let addon = await withTaskGroup(of: [AetherHost.SubtitleFile]?.self) { group in
+                group.addTask { await addonTask.value }
+                group.addTask { try? await Task.sleep(for: .seconds(1)); return nil }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
             host.autoPiP = PlaybackPreferences.autoPiP
             let languages = PlaybackPreferences.subtitleLanguages.split(separator: ",").map(String.init)
             await host.load(url: url, headers: playback.headers, start: watch.position(for: context),
-                            subtitles: files, select: open.select, languages: languages)
+                            subtitles: open.files + (addon ?? []), select: open.select, languages: languages)
+            if addon == nil {
+                for file in await addonTask.value { await host.addSubtitle(file, select: false) }
+            }
+            // Automatické hledání na OpenSubtitles až po spuštění (dřív zdrželo start až o 6 s).
+            if let pick = await autoSearchOpenSubtitles(video: url, already: open.files.count) {
+                await host.addSubtitle(pick, select: host.activeSubtitle == nil)
+            }
         }
         .task(id: interaction) {
             try? await Task.sleep(for: .seconds(5))
@@ -284,29 +302,9 @@ struct AetherPlayerScreen: View {
         guard OpenSubtitlesSettings.isConfigured, context.item.type != WebDAVFile.type else { return ([], nil) }
         let id = context.videoID
         let last = await OpenSubtitles.shared.lastUsed(for: id)
-        var picks = await OpenSubtitles.shared.downloaded(for: id, duration: 0)
+        let picks = await OpenSubtitles.shared.downloaded(for: id, duration: 0)
         let language = OpenSubtitlesSettings.language
-        if OpenSubtitlesSettings.autoSearch, !picks.contains(where: { $0.subtitle.language == language }) {
-            let item = context.item
-            let season = context.season, episode = context.episode
-            let headers = playback.headers, release = playback.releaseName
-            let found = await withTaskGroup(of: OpenSubtitles.Result?.self) { group in
-                group.addTask {
-                    await OpenSubtitles.shared.autoPick(id: id, type: item.type, season: season, episode: episode,
-                                                        video: video, headers: headers, release: release,
-                                                        duration: 0, languages: [language])
-                }
-                group.addTask { try? await Task.sleep(for: .seconds(6)); return nil }
-                let first = await group.next() ?? nil
-                group.cancelAll()
-                return first
-            }
-            if let found {
-                openSubtitles = found.candidates
-                if let pick = found.pick { picks.insert(pick, at: 0) }
-                else if let message = found.message { subtitleMessage = message }
-            }
-        }
+        downloadedLanguages = Set(picks.map(\.subtitle.language))
         let files = picks.map { pick in
             AetherHost.SubtitleFile(url: pick.file, name: "OpenSubtitles · \(pick.subtitle.languageName)",
                                     language: pick.subtitle.language)
@@ -314,6 +312,24 @@ struct AetherPlayerScreen: View {
         let select = picks.firstIndex { $0.subtitle.fileID == last }
             ?? (OpenSubtitlesSettings.autoSearch ? picks.firstIndex { $0.subtitle.language == language } : nil)
         return (files, select)
+    }
+
+    /// Automatické hledání (nastavení OpenSubtitles), když dřív stažené titulky v jazyce chybí.
+    private func autoSearchOpenSubtitles(video: URL, already: Int) async -> AetherHost.SubtitleFile? {
+        let language = OpenSubtitlesSettings.language
+        guard OpenSubtitlesSettings.isConfigured, OpenSubtitlesSettings.autoSearch,
+              context.item.type != WebDAVFile.type, !downloadedLanguages.contains(language) else { return nil }
+        let found = await OpenSubtitles.shared.autoPick(
+            id: context.videoID, type: context.item.type, season: context.season, episode: context.episode,
+            video: video, headers: playback.headers, release: playback.releaseName,
+            duration: host.duration, languages: [language])
+        openSubtitles = found.candidates
+        guard let pick = found.pick else {
+            if let message = found.message { subtitleMessage = message }
+            return nil
+        }
+        return AetherHost.SubtitleFile(url: pick.file, name: "OpenSubtitles · \(pick.subtitle.languageName)",
+                                       language: pick.subtitle.language)
     }
 
     private func searchOpenSubtitles() async {
