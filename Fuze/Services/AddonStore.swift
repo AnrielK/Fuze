@@ -181,7 +181,7 @@ final class AddonStore {
 
     /// UserDefaults slouží jen k převodu ze starší verze a jako záloha, kdyby Keychain selhal
     /// (může se stát u některých způsobů podepsání).
-    private static func loadURLs() -> [String] {
+    static func loadURLs() -> [String] {
         // Záloha existuje jen po neúspěšném zápisu nebo ze starší verze, má tedy přednost.
         if let old = UserDefaults.standard.stringArray(forKey: key) {
             if let data = try? JSONEncoder().encode(old), Keychain.write(data, for: key) {

@@ -163,8 +163,7 @@ struct SearchView: View {
         let (extraMovies, extraSeries, persons) = await (tmdbMovies, tmdbSeries, tmdbPeople)
         guard !Task.isCancelled else { return }
 
-        var seen = Set<String>()
-        let unique = found.filter { seen.insert("\($0.type)|\($0.id)").inserted }
+        let unique = Self.deduplicated(found)
         // Výsledky addonů mají přednost; TMDB doplní, když addony nic nenajdou.
         let addonMovies = unique.filter { $0.type == "movie" }
         let addonSeries = unique.filter { $0.type == "series" }
@@ -173,6 +172,31 @@ struct SearchView: View {
         other = unique.filter { $0.type != "movie" && $0.type != "series" }
         people = persons ?? []
         searched = query
+    }
+
+    /// Stejný titul z více doplňků (databáze Stream Cinema `scc:…`, TMDB/Cinemeta `tt…`, `tmdb:…`)
+    /// jen jednou. Shoda podle IMDb ID, jinak podle názvu a roku; přednost má záznam z databáze.
+    private static func deduplicated(_ items: [MetaPreview]) -> [MetaPreview] {
+        let ordered = items.enumerated().sorted { a, b in
+            let sccA = a.element.id.hasPrefix("scc:"), sccB = b.element.id.hasPrefix("scc:")
+            return sccA != sccB ? sccA : a.offset < b.offset
+        }.map(\.element)
+        var seen = Set<String>()
+        var kept: [(index: Int, item: MetaPreview)] = []
+        for item in ordered {
+            var keys = ["\(item.type)|id|\(item.id)"]
+            if let imdb = item.id.hasPrefix("tt") ? String(item.id.prefix { $0 != ":" }) : IMDbRegistry.lookup(item.id) {
+                keys.append("\(item.type)|imdb|\(imdb)")
+            }
+            let name = item.name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                .filter { $0.isLetter || $0.isNumber }
+            if !name.isEmpty { keys.append("\(item.type)|name|\(name)|\(item.year ?? "")") }
+            guard !keys.contains(where: seen.contains) else { continue }
+            seen.formUnion(keys)
+            kept.append((items.firstIndex(of: item) ?? 0, item))
+        }
+        // Původní pořadí výsledků zůstává.
+        return kept.sorted { $0.index < $1.index }.map(\.item)
     }
 
     private static func tmdb<T>(_ work: () async throws -> T?) async -> T? {

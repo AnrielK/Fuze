@@ -32,7 +32,7 @@ struct DetailView: View {
     @State private var database: DatabaseState = .unknown
     @State private var importing = false
 
-    private enum DatabaseState: Equatable { case unknown, present(String), missing }
+    private enum DatabaseState: Equatable { case unknown, checking, present(String), missing }
 
     private var videos: [MetaDetail.Video] { meta?.videos?.compactMap(\.value) ?? [] }
     /// Speciály (řada 0) až na konec.
@@ -396,10 +396,21 @@ struct DetailView: View {
         return PlayTarget(context: context(for: video), label: "Přehrát", episode: code(video))
     }
 
+    /// Tlačítka se ukážou až s hotovou stránkou (a se zjištěným stavem v databázi),
+    /// aby se Přehrát po načtení nezměnilo na Přidat do databáze.
+    private var actionsReady: Bool { loaded && headerReady && database != .checking }
+
     private var actions: some View {
         HStack(spacing: 12) {
-            if !loaded {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 50)
+            if !actionsReady {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(.white.opacity(0.12))
+                    .frame(maxWidth: .infinity, minHeight: 42, maxHeight: 42)
+                ForEach(0..<2, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(.white.opacity(0.12))
+                        .frame(width: 42, height: 42)
+                }
             } else if account.can(.editor), database == .missing, let found = info {
                 Button {
                     importing = true
@@ -438,7 +449,7 @@ struct DetailView: View {
                 }
                 .buttonStyle(.plain)
             }
-            if loaded {
+            if actionsReady {
                 let saved = watchlist.contains(richItem)
                 Button {
                     watchlist.toggle(richItem)
@@ -448,7 +459,7 @@ struct DetailView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(saved ? "Odebrat z Mého seznamu" : "Přidat do Mého seznamu")
             }
-            if loaded && isSeries {
+            if actionsReady && isSeries {
                 let regular = videos.filter { ($0.season ?? 0) > 0 && $0.isReleased }
                 Button {
                     shuffled = regular.randomElement().map { context(for: $0) }
@@ -459,7 +470,7 @@ struct DetailView: View {
                 .disabled(regular.isEmpty)
                 .accessibilityLabel("Náhodný díl")
             }
-            if loaded && !isSeries {
+            if actionsReady && !isSeries {
                 let seen = watch.isWatched(movieContext)
                 Button {
                     watch.setWatched(!seen, movieContext)
@@ -698,6 +709,7 @@ struct DetailView: View {
         providers = nil
         collection = nil
         let fromTMDB = item.id.hasPrefix("tmdb:")
+        if account.can(.editor), database == .unknown { database = .checking }
         // Addon první: jeho metadata často nesou IMDb ID pro dohledání v TMDB.
         if !loaded && !fromTMDB {
             meta = await store.meta(type: item.type, id: item.id)

@@ -2,7 +2,6 @@ import SwiftUI
 
 /// Nastavení → Stream Cinema: přihlášení k databázi (stejný účet jako iOS-SCC).
 struct SCCAccountView: View {
-    @Environment(AddonStore.self) private var store
     @State private var account = SCCAccount.shared
     @State private var username = ""
     @State private var password = ""
@@ -11,20 +10,14 @@ struct SCCAccountView: View {
     @State private var error: String?
 
     var body: some View {
-        @Bindable var account = account
         Form {
-            Section {
-                TextField("https://…", text: $account.server)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-            } header: {
-                Text("Server")
-            } footer: {
-                Text("Adresa scc-api. Bez vyplnění se použije server doplňku Stream Cinema.")
-            }
-
-            if let user = account.user {
+            if account.server == nil {
+                Section {
+                    Label("Nejdřív nainstaluj doplněk Stream Cinema v Nastavení → Doplňky. Přihlášení jde na jeho server.",
+                          systemImage: "puzzlepiece.extension")
+                        .foregroundStyle(.secondary)
+                }
+            } else if let user = account.user {
                 Section {
                     LabeledContent("Uživatel", value: user.username)
                     LabeledContent("Role", value: user.role.title)
@@ -52,7 +45,7 @@ struct SCCAccountView: View {
                             if working { Spacer(); ProgressView() }
                         }
                     }
-                    .disabled(working || username.isEmpty || password.isEmpty)
+                    .disabled(working || username.isEmpty || password.isEmpty || account.server == nil)
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         if let error { Text(error).foregroundStyle(.red) }
@@ -64,11 +57,6 @@ struct SCCAccountView: View {
         }
         .navigationTitle("Stream Cinema")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            if account.server.isEmpty, let server = SCCAccount.serverFromAddons(store.urls) {
-                account.server = server
-            }
-        }
         .task { await account.refreshUser() }
     }
 

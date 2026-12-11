@@ -31,18 +31,14 @@ final class SCCAccount {
     var isSignedIn: Bool { user != nil }
     func can(_ role: Role) -> Bool { (user?.role).map { $0 >= role } ?? false }
 
-    private static let serverKey = "sccAdminServer"
     private static let userKey = "sccAdminUser"
     private static let accessKey = "sccAdminAccess"
     private static let refreshKey = "sccAdminRefresh"
 
-    /// Adresa scc-api; výchozí je server doplňku Stream Cinema, pokud je nainstalovaný.
-    var server: String {
-        didSet { UserDefaults.standard.set(server, forKey: Self.serverKey) }
-    }
+    /// Adresa scc-api: vždy server nainstalovaného doplňku Stream Cinema.
+    var server: String? { Self.serverFromAddons(AddonStore.loadURLs()) }
 
     private init() {
-        server = UserDefaults.standard.string(forKey: Self.serverKey) ?? ""
         if let data = UserDefaults.standard.data(forKey: Self.userKey),
            Keychain.read(Self.accessKey) != nil {
             user = try? JSONDecoder().decode(User.self, from: data)
@@ -60,7 +56,7 @@ final class SCCAccount {
     }
 
     private var baseURL: URL? {
-        URL(string: server.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+        server.flatMap(URL.init(string:))
     }
 
     // MARK: Přihlášení
@@ -115,7 +111,7 @@ final class SCCAccount {
     private func request(_ path: String, method: String, body: [String: Any]?, auth: Bool,
                          accept: String = "application/json") throws -> URLRequest {
         guard let base = baseURL, let url = URL(string: base.absoluteString + path) else {
-            throw Failure(message: "Chybí adresa serveru Stream Cinema (Nastavení → Stream Cinema).")
+            throw Failure(message: "Nejdřív nainstaluj doplněk Stream Cinema (Nastavení → Doplňky).")
         }
         var request = URLRequest(url: url, timeoutInterval: 60)
         request.httpMethod = method
