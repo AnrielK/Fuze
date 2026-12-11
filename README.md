@@ -7,7 +7,7 @@ Vlastní implementace; neobsahuje kód ani grafiku jiné aplikace.
 - přidání a odebrání addonu přes adresu manifestu
 - katalogy, vyhledávání, detail titulu, série a epizody
 - seznam zdrojů, předání do aplikací Infuse a VLC
-- přehrávač Fuze na libmpv (MPVKit s výstupem `vo_avfoundation`): výběr zvuku a titulků, titulky z addonů, rychlost, obraz v obraze bez přepínání výstupu
+- přehrávač Fuze na libmpv (vlastní sestavení MPVKit, `Modules/MPVKit`): HDR10/HLG, Dolby Vision 5/8 (7 jako 8.1), Dolby Atmos (E-AC-3 do systému; od iOS 26 i TrueHD Atmos a DTS:X jako prostorový zvuk), výběr zvuku a titulků, titulky z addonů, rychlost, obraz v obraze bez přepínání výstupu
 - volitelně další přehrávače v aplikaci: VLC (VLCKit 4) a AetherEngine (zkušebně; MKV přes AVPlayer, Dolby Vision, PGS)
 - torrenty: vestavěný engine (`Modules/TorrentEngine`) a TorBox
 - pokračování ve sledování, označení zhlédnutých dílů (i ručně přejetím)
@@ -61,7 +61,7 @@ xcrun swiftc -o logic-tests Fuze/Player/SubtitleText.swift Fuze/Player/SubtitleF
 
 ## Struktura
 - `Fuze/` – aplikace (SwiftUI)
-- `Modules/` – knihovny: MPVKit (mpv), FFmpeg (hlavičky), VLCKit, AetherBridge (AetherEngine), TorrentEngine; podrobnosti v [`Modules/README.md`](Modules/README.md)
+- `Modules/` – knihovny: MPVKit (vlastní sestavení mpv + FFmpeg), VLCKit, AetherBridge (AetherEngine), TorrentEngine; podrobnosti v [`Modules/README.md`](Modules/README.md)
 - `Config/` – nastavení buildu (`Base.xcconfig`, místní `Local.xcconfig`)
 - `scripts/` – stažení VLCKit, výběr přehrávačů do sestavení, převod modelů pro překlad
 - `Tests/` – testy logiky titulků bez Xcode projektu
