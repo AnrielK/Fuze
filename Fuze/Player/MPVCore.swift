@@ -1,7 +1,11 @@
 import Foundation
 import QuartzCore
 import AVFoundation
+#if canImport(Libmpv)
 import Libmpv
+#else
+import MPVKit
+#endif
 
 struct Track: Identifiable, Hashable {
     let id: Int
