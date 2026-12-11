@@ -253,6 +253,7 @@ private struct SCCChildrenList: View {
 /// Test streamů na Webshare: server najde kandidáty, zanalyzuje je a navrhne nejlepší.
 /// Nic se neukládá, dokud uživatel nepotvrdí výběr.
 struct SCCStreamTestView: View {
+    @Environment(AddonStore.self) private var store
     let mediaID: String
     let title: String
 
@@ -419,6 +420,8 @@ struct SCCStreamTestView: View {
         do {
             let count = try await SCCAccount.shared.commit(runID: runID, idents: Array(selected))
             saved = count
+            CatalogCache.clear()
+            Task { await store.reload() }
             phase = count == 1 ? "Uložen 1 stream." : "Uloženo \(count) streamů."
         } catch {
             self.error = error.localizedDescription

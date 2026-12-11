@@ -434,6 +434,9 @@ struct DetailView: View {
                 .sheet(isPresented: $importing) {
                     SCCImportSheet(title: displayName, tmdbID: found.id, series: found.isSeries) { id in
                         database = .present(id)
+                        // Nový titul hned i na domovské stránce (jinak až po restartu).
+                        CatalogCache.clear()
+                        Task { await store.reload() }
                     }
                     .presentationDetents([.medium])
                     .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
@@ -476,18 +479,6 @@ struct DetailView: View {
                 .disabled(regular.isEmpty)
                 .accessibilityLabel("Náhodný díl")
             }
-            if actionsReady, account.can(.editor), let id = databaseID {
-                Menu {
-                    Button { addingStreams = true } label: { Label("Přidat streamy", systemImage: "plus.rectangle.on.rectangle") }
-                } label: {
-                    SquareIcon(symbol: "ellipsis")
-                }
-                .accessibilityLabel("Správa databáze")
-                .sheet(isPresented: $addingStreams) {
-                    SCCAddStreamsSheet(mediaID: id, title: displayName, series: current.type == "series")
-                        .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
-                }
-            }
             if actionsReady && !isSeries {
                 let seen = watch.isWatched(movieContext)
                 Button {
@@ -497,6 +488,21 @@ struct DetailView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(seen ? "Označit jako nezhlédnuté" : "Označit jako zhlédnuté")
+            }
+            if actionsReady, account.can(.editor), let id = databaseID {
+                Menu {
+                    Button { addingStreams = true } label: { Label("Přidat streamy", systemImage: "plus.rectangle.on.rectangle") }
+                } label: {
+                    SquareIcon(symbol: "ellipsis")
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .contentShape(.rect(cornerRadius: 13))
+                .accessibilityLabel("Správa databáze")
+                .sheet(isPresented: $addingStreams) {
+                    SCCAddStreamsSheet(mediaID: id, title: displayName, series: current.type == "series")
+                        .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
+                }
             }
         }
     }
