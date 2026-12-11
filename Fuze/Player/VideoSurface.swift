@@ -41,6 +41,11 @@ final class MetalView: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
     private func configure(_ metal: CAMetalLayer) {
         metal.isOpaque = true
         metal.backgroundColor = UIColor.black.cgColor
@@ -127,12 +132,14 @@ final class PlayerContainerView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         metal.frame = bounds
-        cover.frame = bounds
+        // Obraz do šířky jen po výřez displeje (stejně jako vrstva videa v PiPController).
+        let video = bounds.inset(by: UIEdgeInsets(top: 0, left: safeAreaInsets.left, bottom: 0, right: safeAreaInsets.right))
+        cover.frame = video
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        underlay.frame = bounds
+        underlay.frame = video
         CATransaction.commit()
-        // Rám vrstvy pro PiP určuje PiPController podle poměru stran videa.
+        // Rám vrstvy videa určuje PiPController.
         if let onLayout { onLayout() } else { pipLayer.frame = bounds }
     }
 

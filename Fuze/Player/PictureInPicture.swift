@@ -390,8 +390,8 @@ final class PiPController: NSObject {
         layoutLayer()
     }
 
-    /// Vrstva leží přes celou plochu přehrávače a obraz do ní vepíše sama (`resizeAspect`):
-    /// široké filmy na celou šířku, užší na celou výšku displeje, nic se neořízne. Titulky
+    /// Vrstva leží přes plochu přehrávače (do šířky po výřez displeje) a obraz do ní vepíše sama
+    /// (`resizeAspect`): široké filmy na celou tu šířku, užší na celou výšku, nic se neořízne. Titulky
     /// (vrstva mpv nad videem) tak můžou být i v černém pruhu pod obrazem.
     func layoutLayer() {
         guard let superlayer = layer.superlayer else { return }
@@ -401,8 +401,10 @@ final class PiPController: NSObject {
         // v pixelech displeje (rozmazané titulky).
         let scale = superlayer.contentsScale > 1 ? superlayer.contentsScale : UIScreen.main.scale
         if layer.contentsScale != scale { layer.contentsScale = scale }
-        let rect = bounds.integral
-        guard layer.frame != rect else { return }
+        // Do šířky jen po výřez (Dynamic Island) na boku displeje; výška celá, poměr stran drží vrstva.
+        let insets = (superlayer.delegate as? UIView)?.safeAreaInsets ?? .zero
+        let rect = bounds.inset(by: UIEdgeInsets(top: 0, left: insets.left, bottom: 0, right: insets.right)).integral
+        guard rect.width > 0, layer.frame != rect else { return }
         CATransaction.begin()
         // Při otočení displeje (i návratu z plochy, která je na výšku) UIKit animuje rozměry
         // přehrávače; samostatná vrstva musí jít stejně, jinak obraz skočí na konečnou velikost
