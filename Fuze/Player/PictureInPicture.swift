@@ -418,6 +418,7 @@ final class PiPController: NSObject {
         }
         layer.frame = rect
         CATransaction.commit()
+        player?.refreshSubtitleLayout()
     }
 
     static var isSupported: Bool { AVPictureInPictureController.isPictureInPictureSupported() }

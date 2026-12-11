@@ -1470,6 +1470,11 @@ enum SpeakerDiagnostics {
 }
 
 private struct TranslatedSubtitle: View {
+    /// Posuny černých kopií textu, ze kterých je obrys (1,5 bodu do všech stran).
+    static let outline: [CGSize] = (0..<12).map { i in
+        let angle = Double(i) / 12 * 2 * .pi
+        return CGSize(width: cos(angle) * 1.5, height: sin(angle) * 1.5)
+    }
     let text: String
     let raised: Bool
     var original: String? = nil
@@ -1485,7 +1490,8 @@ private struct TranslatedSubtitle: View {
                     .font(.system(size: 14 * PlaybackPreferences.subtitleSize))
                     .foregroundStyle(PlaybackPreferences.color(PlaybackPreferences.subtitleColor).opacity(0.75))
                     .multilineTextAlignment(.center)
-                    .shadow(color: .black, radius: background ? 0 : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .shadow(color: .black, radius: background ? 0 : 1)
                     .padding(.horizontal, background ? 8 : 0)
                     .padding(.vertical, background ? 2 : 0)
                     .background(background ? Color.black.opacity(0.6) : .clear, in: .rect(cornerRadius: 5))
@@ -1506,13 +1512,22 @@ private struct TranslatedSubtitle: View {
     }
 
     private func subtitle(background: Bool) -> some View {
-        Text(text)
-            .font(.system(size: 20 * PlaybackPreferences.subtitleSize,
-                          weight: PlaybackPreferences.subtitleBold ? .semibold : .regular))
-            .foregroundStyle(PlaybackPreferences.color(PlaybackPreferences.subtitleColor))
-            .multilineTextAlignment(.center)
-            .shadow(color: .black, radius: background ? 0 : 2)
-            .shadow(color: .black.opacity(0.8), radius: background ? 0 : 4)
+        let font = Font.system(size: 20 * PlaybackPreferences.subtitleSize,
+                               weight: PlaybackPreferences.subtitleBold ? .semibold : .regular)
+        // Ostrý černý obrys (jako mpv) místo rozmazaného stínu: stín se kreslí mimo obrazovku
+        // a nad HDR videem text i obraz kolem něj zmatňoval.
+        return ZStack {
+            if !background {
+                ForEach(Self.outline.indices, id: \.self) { i in
+                    Text(text).font(font).multilineTextAlignment(.center)
+                        .foregroundStyle(.black)
+                        .offset(x: Self.outline[i].width, y: Self.outline[i].height)
+                }
+            }
+            Text(text).font(font).multilineTextAlignment(.center)
+                .foregroundStyle(PlaybackPreferences.color(PlaybackPreferences.subtitleColor))
+        }
+        .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, background ? 10 : 0)
             .padding(.vertical, background ? 4 : 0)
             .background(background ? Color.black.opacity(0.6) : .clear, in: .rect(cornerRadius: 6))

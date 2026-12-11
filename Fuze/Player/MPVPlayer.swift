@@ -301,6 +301,16 @@ final class MPVPlayer {
         if PlaybackPreferences.audioPassthrough { core?.setPassthrough(abs(speed - 1) < 0.001) }
     }
 
+    /// Po změně rozměru vrstvy videa ať mpv znovu rozvrhne vrstvu titulků (plátno i rám).
+    /// Bez toho mohla zůstat podle dřívější velikosti (otočení, start na výšku) a druhý řádek
+    /// titulků vyjel pod displej. Obě hodnoty znamenají plné rozlišení displeje.
+    @ObservationIgnored private var osdToggle = false
+    func refreshSubtitleLayout() {
+        guard pip.direct, let core else { return }
+        osdToggle.toggle()
+        core.set("avfoundation-osd-max-height", osdToggle ? "4320" : "0")
+    }
+
     /// Co se právě přehrává a jak (pro diagnostiku): HDR / Dolby Vision, dekodér, zvuk a průchod.
     func formatDiagnostics() -> String {
         guard let core else { return "" }
@@ -318,7 +328,11 @@ final class MPVPlayer {
         let format = get("audio-params/format") ?? ""
         audio.append(format.hasPrefix("spdif") ? "průchod do systému (\(format))" : "dekóduje mpv")
         if let ao = get("current-ao") { audio.append("výstup \(ao)") }
-        return "obraz: " + video.joined(separator: " · ") + " · dekodér \(get("hwdec-current") ?? "sw")"
+        let subtitles = translating ? "kreslí aplikace (překlad)"
+            : (get("sub-text") == nil && get("current-tracks/sub/id") == nil ? "vypnuté"
+               : "kreslí mpv" + (pip.direct ? (get("avfoundation-composite-osd") == "yes" ? ", do obrazu" : ", vlastní vrstva") : ""))
+        return "titulky: \(subtitles)\n"
+            + "obraz: " + video.joined(separator: " · ") + " · dekodér \(get("hwdec-current") ?? "sw")"
             + "\nzvuk: " + audio.joined(separator: " · ")
     }
     func selectAudio(_ id: Int) { core?.set("aid", String(id)) }
