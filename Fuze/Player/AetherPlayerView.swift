@@ -21,6 +21,8 @@ struct AetherPlayerScreen: View {
 
     #if canImport(AetherBridge)
     @State private var host = AetherHost()
+    /// Zátěž zařízení pro diagnostiku (stejně jako u přehrávače Fuze, ať se dají porovnat).
+    @State private var load = SystemLoad()
     #endif
     @State private var showControls = true
     @State private var interaction = 0
@@ -58,6 +60,10 @@ struct AetherPlayerScreen: View {
                     interaction += 1
                 }
             if showControls || panelOpen { controls.transition(.opacity) }
+            if PlaybackPreferences.skipDiagnostics {
+                SystemLoadOverlay(title: "AetherEngine · \(host.routeName)", load: load)
+                    .task { await load.run() }
+            }
             #else
             VStack(spacing: 16) {
                 Text("Přehrávač AetherEngine není v tomto sestavení k dispozici.").foregroundStyle(.white)

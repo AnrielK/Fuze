@@ -338,7 +338,8 @@ final class MPVPlayer {
         let subtitles = translating ? "kreslí aplikace (překlad)"
             : (get("sub-text") == nil && get("current-tracks/sub/id") == nil ? "vypnuté"
                : "kreslí mpv" + (pip.direct ? (get("avfoundation-pip-composite-osd") == "yes" ? ", do obrazu (PiP)" : ", vlastní vrstva") : ""))
-        return "titulky: \(subtitles)\n"
+        let dropped = "zahozené snímky: \(get("frame-drop-count") ?? "0") na výstupu, \(get("decoder-frame-drop-count") ?? "0") v dekodéru"
+        return "titulky: \(subtitles) · \(dropped)\n"
             + "obraz: " + video.joined(separator: " · ") + " · dekodér \(get("hwdec-current") ?? "sw")"
             + "\nzvuk: " + audio.joined(separator: " · ")
     }

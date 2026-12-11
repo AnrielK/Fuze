@@ -34,6 +34,7 @@
 		7F2563A44B7D31758212AFE5 /* Trakt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C28E94B2DB5A334498674B9 /* Trakt.swift */; };
 		0D63D29B524DB853E6081821 /* CloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A8594CA11DE185DA91A230D /* CloudSync.swift */; };
 		0E4E473ABE4FFAF074F0D283 /* PlaybackPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05A3934E986780D932607B04 /* PlaybackPreferences.swift */; };
+		F564DB1A17C86083AE2B1D76 /* SystemLoad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24303D14868C8A4B790E81BD /* SystemLoad.swift */; };
 		B3A73DF032ABE08E1421B17E /* Profiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 548CCCEA8DE8F86D934D1FB3 /* Profiles.swift */; };
 		66E5FA6C4D01B9EA325DAC1D /* OfflineTranslator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EE84B59912190670935CE6D /* OfflineTranslator.swift */; };
 		A037423954BCC09382FF726F /* WatchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3B3CA8354FCC05AC890EC78 /* WatchStore.swift */; };
@@ -126,6 +127,7 @@
 		9C28E94B2DB5A334498674B9 /* Trakt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Trakt.swift; sourceTree = "<group>"; };
 		1A8594CA11DE185DA91A230D /* CloudSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSync.swift; sourceTree = "<group>"; };
 		05A3934E986780D932607B04 /* PlaybackPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackPreferences.swift; sourceTree = "<group>"; };
+		24303D14868C8A4B790E81BD /* SystemLoad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemLoad.swift; sourceTree = "<group>"; };
 		548CCCEA8DE8F86D934D1FB3 /* Profiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Profiles.swift; sourceTree = "<group>"; };
 		9EE84B59912190670935CE6D /* OfflineTranslator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineTranslator.swift; sourceTree = "<group>"; };
 		E3B3CA8354FCC05AC890EC78 /* WatchStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchStore.swift; sourceTree = "<group>"; };
@@ -294,6 +296,7 @@
 				9EE84B59912190670935CE6D /* OfflineTranslator.swift */,
 				548CCCEA8DE8F86D934D1FB3 /* Profiles.swift */,
 				05A3934E986780D932607B04 /* PlaybackPreferences.swift */,
+				24303D14868C8A4B790E81BD /* SystemLoad.swift */,
 				F4C0152F8204FB1BF5AC5B93 /* TarReader.swift */,
 				6A1F0C2E9B7D4E5F8A3C1D21 /* Glossary.swift */,
 				6A1F0C2E9B7D4E5F8A3C1D33 /* LLMTranslator.swift */,
@@ -420,6 +423,7 @@
 				66E5FA6C4D01B9EA325DAC1D /* OfflineTranslator.swift in Sources */,
 				B3A73DF032ABE08E1421B17E /* Profiles.swift in Sources */,
 				0E4E473ABE4FFAF074F0D283 /* PlaybackPreferences.swift in Sources */,
+				F564DB1A17C86083AE2B1D76 /* SystemLoad.swift in Sources */,
 				577C1611B61CBDE78C185EF5 /* TarReader.swift in Sources */,
 				6A1F0C2E9B7D4E5F8A3C1D20 /* Glossary.swift in Sources */,
 				6A1F0C2E9B7D4E5F8A3C1D32 /* LLMTranslator.swift in Sources */,

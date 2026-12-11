@@ -18,6 +18,8 @@ struct VLCPlayerView: View {
 
     #if canImport(VLCKit)
     @State private var engine = VLCEngine()
+    /// Zátěž zařízení pro diagnostiku (stejně jako u přehrávače Fuze, ať se dají porovnat).
+    @State private var load = SystemLoad()
     #endif
     @State private var showControls = true
     @State private var interaction = 0
@@ -42,6 +44,10 @@ struct VLCPlayerView: View {
                     interaction += 1
                 }
             if showControls { controls.transition(.opacity) }
+            if PlaybackPreferences.skipDiagnostics {
+                SystemLoadOverlay(title: "VLC", load: load)
+                    .task { await load.run() }
+            }
             #else
             VStack(spacing: 16) {
                 Text("Přehrávač VLC není v tomto sestavení k dispozici.").foregroundStyle(.white)

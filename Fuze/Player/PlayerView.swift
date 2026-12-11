@@ -16,6 +16,8 @@ struct PlayerView: View {
     private var context: PlaybackContext { playback.context }
 
     @State private var player = MPVPlayer()
+    /// Zátěž zařízení pro diagnostiku (měří se jen při zobrazené diagnostice).
+    @State private var load = SystemLoad()
     @State private var subtitles: [SubtitleItem] = []
     /// Skutečná adresa videa (u Webshare odkaz vyžádaný z telefonu).
     @State private var playURL: URL?
@@ -125,8 +127,9 @@ struct PlayerView: View {
             }
 
             if showsSkipDiagnostics {
-                Text(skipDiagnosticsText)
+                Text(skipDiagnosticsText + "\n" + load.summary)
                     .font(.caption2.monospaced())
+                    .task { await load.run() }
                     .padding(8)
                     .background(.black.opacity(0.6), in: .rect(cornerRadius: 8))
                     .padding(.top, 60)
