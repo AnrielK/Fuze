@@ -38,6 +38,29 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+# Hlavičky, které Swift do modulu nesmí brát (odkazují na knihovny jiných platforem; driver
+# mpv-build v FFmpeg 8 nevynechává hwcontext_amf.h a modul Libavutil se pak v appce nepřeloží).
+EXCLUDE = {"Libavutil": ["hwcontext_amf"]}
+
+
+def fix_modulemap(path: Path, headers: list) -> None:
+    import zipfile
+
+    tmp = path.with_suffix(".tmp")
+    with zipfile.ZipFile(path) as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            data = src.read(info)
+            if info.filename.endswith("Modules/module.modulemap"):
+                text = data.decode()
+                for header in headers:
+                    line = f'    exclude header "{header}.h"\n'
+                    if line not in text:
+                        text = text.replace("    export *", line + "    export *", 1)
+                data = text.encode()
+            dst.writestr(info, data)
+    tmp.replace(path)
+
+
 lines = []
 for t in targets:
     name = t["name"]
@@ -49,6 +72,8 @@ for t in targets:
     if built.exists():
         shutil.copyfile(built, target)
         origin = "zkompilováno"
+        if name in EXCLUDE:
+            fix_modulemap(target, EXCLUDE[name])
     else:
         print(f"stahuji {name} z {t['url']}", flush=True)
         urllib.request.urlretrieve(t["url"], target)
