@@ -380,7 +380,7 @@ final class PiPController: NSObject {
         }
     }
 
-    /// Systém bere velikost PiP okna i animaci z rámu vrstvy, proto má přesně poměr stran videa.
+    /// Poměr stran videa (pro snímky pod vrstvou a kryt při návratu z PiP).
     func setVideoSize(width: Int, height: Int) {
         guard width > 0, height > 0 else { return }
         renderer.setVideoSize(width: width, height: height)
@@ -390,9 +390,18 @@ final class PiPController: NSObject {
         layoutLayer()
     }
 
+    /// Vrstva leží přes celou plochu přehrávače a obraz do ní vepíše sama (`resizeAspect`):
+    /// široké filmy na celou šířku, užší na celou výšku displeje, nic se neořízne. Titulky
+    /// (vrstva mpv nad videem) tak můžou být i v černém pruhu pod obrazem.
     func layoutLayer() {
-        guard let bounds = layer.superlayer?.bounds, bounds.width > 0, bounds.height > 0 else { return }
-        let rect = AVMakeRect(aspectRatio: CGSize(width: videoAspect, height: 1), insideRect: bounds).integral
+        guard let superlayer = layer.superlayer else { return }
+        let bounds = superlayer.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        // Ručně vytvořená vrstva má měřítko 1: mpv by obraz i titulky kreslil v bodech, ne
+        // v pixelech displeje (rozmazané titulky).
+        let scale = superlayer.contentsScale > 1 ? superlayer.contentsScale : UIScreen.main.scale
+        if layer.contentsScale != scale { layer.contentsScale = scale }
+        let rect = bounds.integral
         guard layer.frame != rect else { return }
         CATransaction.begin()
         // Při otočení displeje (i návratu z plochy, která je na výšku) UIKit animuje rozměry
@@ -417,6 +426,7 @@ final class PiPController: NSObject {
         renderer = SampleBufferRenderer(layer: layer)
         super.init()
         layer.videoGravity = .resizeAspect
+        layer.contentsScale = UIScreen.main.scale
         layer.isHidden = false
         var created: CMTimebase?
         CMTimebaseCreateWithSourceClock(allocator: nil, sourceClock: CMClockGetHostTimeClock(), timebaseOut: &created)
