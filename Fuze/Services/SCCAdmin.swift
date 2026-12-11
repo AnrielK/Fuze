@@ -185,7 +185,7 @@ final class SCCAccount {
         return nil
     }
 
-    private static func objectID(_ value: Any?) -> String? {
+    nonisolated private static func objectID(_ value: Any?) -> String? {
         if let string = value as? String { return string }
         if let dict = value as? [String: Any] { return dict["$oid"] as? String }
         return nil
@@ -206,7 +206,7 @@ final class SCCAccount {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    func open() async throws -> (URLSession.AsyncBytes, Int) {
+                    @MainActor func open() async throws -> (URLSession.AsyncBytes, Int) {
                         var request = try request(path, method: "POST", body: body, auth: true,
                                                   accept: "text/event-stream")
                         request.timeoutInterval = 900
