@@ -58,6 +58,11 @@ enum PlaybackPreferences {
     static let landscapeOnlyKey = "playerLandscapeOnly"
     static var landscapeOnly: Bool { defaults.bool(forKey: landscapeOnlyKey) }
 
+    /// Dolby Atmos a prostorový zvuk: AC-3/E-AC-3 (od iOS 26 i TrueHD a DTS-HD) jdou do systému
+    /// nedekódované. Vypnuté: všechno dekóduje mpv.
+    static let audioPassthroughKey = "mpvAudioPassthrough"
+    static var audioPassthrough: Bool { defaults.object(forKey: audioPassthroughKey) as? Bool ?? true }
+
     static let pipSubtitlesKey = "mpvAVFoundationCompositeSubtitles"
     static var pipSubtitles: Bool { defaults.object(forKey: pipSubtitlesKey) as? Bool ?? false }
     /// V přehrávači ukázat, co se o úvodu a titulcích zjistilo.

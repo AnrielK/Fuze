@@ -297,6 +297,29 @@ final class MPVPlayer {
     func setSpeed(_ speed: Double) {
         self.speed = speed
         core?.set("speed", String(speed))
+        // Průchod Dolby (Atmos) hraje jen rychlostí 1×.
+        if PlaybackPreferences.audioPassthrough { core?.setPassthrough(abs(speed - 1) < 0.001) }
+    }
+
+    /// Co se právě přehrává a jak (pro diagnostiku): HDR / Dolby Vision, dekodér, zvuk a průchod.
+    func formatDiagnostics() -> String {
+        guard let core else { return "" }
+        func get(_ name: String) -> String? { core.string(name).flatMap { $0.isEmpty ? nil : $0 } }
+        var video = [get("video-codec-name") ?? get("video-format") ?? "?"]
+        if let w = get("video-params/w"), let h = get("video-params/h") { video.append("\(w)×\(h)") }
+        if let gamma = get("video-params/gamma") {
+            video.append(["pq": "HDR10 (PQ)", "hlg": "HLG"][gamma] ?? gamma)
+        }
+        if let profile = get("current-tracks/video/dolby-vision-profile") {
+            video.append("Dolby Vision P\(profile)" + (get("current-tracks/video/dolby-vision-level").map { " L\($0)" } ?? ""))
+        }
+        var audio = [get("current-tracks/audio/codec") ?? "?"]
+        if let channels = get("current-tracks/audio/demux-channel-count") { audio.append("\(channels) k.") }
+        let format = get("audio-params/format") ?? ""
+        audio.append(format.hasPrefix("spdif") ? "průchod do systému (\(format))" : "dekóduje mpv")
+        if let ao = get("current-ao") { audio.append("výstup \(ao)") }
+        return "obraz: " + video.joined(separator: " · ") + " · dekodér \(get("hwdec-current") ?? "sw")"
+            + "\nzvuk: " + audio.joined(separator: " · ")
     }
     func selectAudio(_ id: Int) { core?.set("aid", String(id)) }
     func selectSubtitle(_ id: Int?) { core?.set("sid", id.map(String.init) ?? "no") }

@@ -310,6 +310,7 @@ struct PlayerSettingsView: View {
     @AppStorage(P.landscapeOnlyKey) private var landscapeOnly = false
     @AppStorage(P.autoPiPKey) private var autoPiP = true
     @AppStorage(P.pipSubtitlesKey) private var pipSubtitles = false
+    @AppStorage(P.audioPassthroughKey) private var audioPassthrough = true
     @AppStorage(P.defaultPlayerKey) private var defaultPlayer = P.Player.fuze.rawValue
     @AppStorage(P.audioKey) private var audio = ""
     @AppStorage(P.audioFallbackKey) private var audioFallback = ""
@@ -399,9 +400,20 @@ struct PlayerSettingsView: View {
                 Text("Obraz")
             } footer: {
                 Text((UIScreen.main.potentialEDRHeadroom > 1
-                      ? "HDR10 a HLG se pošlou na displej v plném rozsahu jasu, po vypnutí se převedou do SDR. "
-                      : "Tento displej HDR neumí, HDR video se převede do SDR. ")
+                      ? "HDR10, HLG a Dolby Vision (profily 5, 8 a 7 jako 8.1) se pošlou na displej v plném rozsahu jasu, po vypnutí se převedou do SDR. "
+                      : "Tento displej HDR neumí, HDR a Dolby Vision se převedou do SDR. ")
                      + "Vyrovnávací paměť se plní dopředu i během pauzy, třetina zůstává pro skok zpátky a obraz v obraze.")
+            }
+
+            Section {
+                Toggle("Dolby Atmos a prostorový zvuk", isOn: $audioPassthrough)
+            } header: {
+                Text("Zvuk")
+            } footer: {
+                Text("Dolby Digital a Dolby Digital Plus (i s Atmosem) dekóduje systém, takže Atmos zazní na AirPods, reproduktorech iPhonu i přes AirPlay."
+                     + (ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0))
+                        ? " TrueHD Atmos a DTS:X hrají jako prostorový zvuk." : "")
+                     + " Při jiné rychlosti než 1× zvuk dekóduje přehrávač. Platí od dalšího spuštění videa.")
             }
 
             Section {

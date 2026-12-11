@@ -769,6 +769,7 @@ struct PlayerView: View {
         lines.append("snímky: " + (visionCreditsWatch ? "běží" : "neběží (posledních 12 min dílu)"))
         if !visionStatus.isEmpty { lines.append(visionStatus) }
         lines.append(sccBase == nil ? "sdílení: zdroj není Stream Cinema" : (shareStatus.isEmpty ? "sdílení: zatím nic" : shareStatus))
+        if player.isLoaded { lines.append(player.formatDiagnostics()) }
         return lines.joined(separator: "\n")
     }
 

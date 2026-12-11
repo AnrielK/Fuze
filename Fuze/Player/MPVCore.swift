@@ -1,12 +1,7 @@
 import Foundation
 import QuartzCore
 import AVFoundation
-#if canImport(Libmpv)
 import Libmpv
-#else
-// Fork MPVKit s výstupem vo_avfoundation (Streamyfin) má modul MPVKit.
-import MPVKit
-#endif
 
 struct Track: Identifiable, Hashable {
     let id: Int
@@ -123,6 +118,14 @@ final class MPVCore {
             options["hwdec-software-fallback"] = "yes"
             keepAlive = layer
         }
+        // Zvuk (vlastní MPVKit z edde746/mpv-build, Modules/MPVKit): AC-3 a E-AC-3 jdou nedekódované
+        // do systémového dekodéru Dolby (Atmos na AirPods, vestavěných reproduktorech i přes AirPlay),
+        // od iOS 26 TrueHD Atmos a DTS:X jako prostorový zvuk (výstup `spatial`). Vícekanálové PCM
+        // dostane systém se všemi kanály (prostorový zvuk), AudioUnit jen jako záloha.
+        options["ao"] = Self.audioOutput
+        options["audio-spdif"] = PlaybackPreferences.audioPassthrough ? Self.passthroughCodecs : ""
+        // Bez výhradní relace (MixWithOthers) systém nedá Now Playing ani ovládání ze zamčené obrazovky.
+        options["audio-exclusive"] = "yes"
         if !languages.isEmpty {
             options["alang"] = languages.joined(separator: ",")
             options["slang"] = languages.joined(separator: ",")
@@ -246,6 +249,29 @@ final class MPVCore {
 
     func set(_ name: String, _ value: String) {
         command(["set", name, value])
+    }
+
+    /// Výstupy zvuku v pořadí, v jakém je mpv zkouší; každý odmítne, co neumí.
+    static var audioOutput: String {
+        if #available(iOS 26, *) { return "spatial,avfoundation,audiounit" }
+        return "avfoundation,audiounit"
+    }
+
+    /// Formáty, které jdou do systému nedekódované (`audio-spdif`).
+    static var passthroughCodecs: String {
+        if #available(iOS 26, *) { return "ac3,eac3,truehd,dts-hd" }
+        return "ac3,eac3"
+    }
+
+    /// Zapne/vypne průchod Dolby (systémový dekodér hraje vždy rychlostí 1×, takže při jiné
+    /// rychlosti musí mpv zvuk dekódovat sám). Stopa se kvůli tomu na okamžik znovu otevře.
+    func setPassthrough(_ enabled: Bool) {
+        let codecs = enabled ? Self.passthroughCodecs : ""
+        guard string("audio-spdif") != codecs else { return }
+        set("audio-spdif", codecs)
+        guard let aid = string("aid"), aid != "no", Int(aid) != nil else { return }
+        command(["set", "aid", "no"])
+        command(["set", "aid", aid])
     }
 
     /// Nastaví vlastnost hned a řekne, jestli ji mpv přijal (třeba neznámý filtr ne).

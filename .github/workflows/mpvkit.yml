@@ -1,0 +1,129 @@
+name: Build MPVKit
+
+# Vlastní sestavení MPVKit (libmpv + FFmpeg) pro přehrávač Fuze: sestavovací skripty a patche
+# edde746/mpv-build (verze v Modules/MPVKit/upstream.env) + vlastní patche z Modules/MPVKit/patches.
+# Přináší vo_avfoundation (PiP), HDR10/HLG přes EDR, Dolby Vision 5/8.1/8.4 (7 → 8.1) přes
+# VideoToolbox, průchod AC-3/E-AC-3 (Atmos) do systémového dekodéru a od iOS 26 TrueHD Atmos
+# a DTS:X jako prostorový zvuk. libmpv a FFmpeg se kompilují tady; ostatní knihovny se berou
+# z vydání, na která odkazuje mpv-build. Všechno skončí ve vydání mpvkit-* tohoto repa
+# a workflow commitne nový Modules/MPVKit/Package.swift do větve, ze které běžel.
+
+on:
+  push:
+    paths:
+      - Modules/MPVKit/upstream.env
+      - Modules/MPVKit/patches/**
+      - Modules/MPVKit/scripts/**
+      - .github/workflows/mpvkit.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mpvkit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: macos-26
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: iphoneos
+            platforms: ios-device
+          - name: iphonesimulator
+            platforms: ios-simulator
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout mpv-build
+        run: |
+          source Modules/MPVKit/upstream.env
+          git init -q mpv-build
+          git -C mpv-build remote add origin "$UPSTREAM_REPO"
+          git -C mpv-build fetch -q --depth 1 origin "$UPSTREAM_COMMIT"
+          git -C mpv-build checkout -q FETCH_HEAD
+          Modules/MPVKit/scripts/apply-overlay.sh "$PWD/mpv-build"
+
+      - name: Install dependencies
+        run: |
+          brew install autoconf automake libtool ninja rustup
+          python3 -m pip install --break-system-packages meson==1.4.2 || python3 -m pip install meson==1.4.2
+
+      # Rust kvůli SpatialAudioBridge (TrueHD Atmos / DTS:X v libmpv).
+      - name: Rust toolchain
+        working-directory: mpv-build
+        run: |
+          rust_version="$(sed -n 's/^rust=//p' toolchain/apple.txt)"
+          export PATH="$(brew --prefix rustup)/bin:$PATH"
+          rustup toolchain install "$rust_version" --profile minimal --no-self-update \
+            --component rustc,cargo,rust-std \
+            --target aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+          echo "$(brew --prefix rustup)/bin" >> "$GITHUB_PATH"
+
+      - name: Build libmpv + FFmpeg (${{ matrix.name }})
+        working-directory: mpv-build
+        run: make build use-prebuilt libs=libmpv,FFmpeg platform=${{ matrix.platforms }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mpvkit-${{ matrix.name }}
+          path: |
+            mpv-build/dist/release/*.zip
+            mpv-build/dist/release/*.checksum.txt
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: macos-26
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout mpv-build
+        run: |
+          source Modules/MPVKit/upstream.env
+          git init -q mpv-build
+          git -C mpv-build remote add origin "$UPSTREAM_REPO"
+          git -C mpv-build fetch -q --depth 1 origin "$UPSTREAM_COMMIT"
+          git -C mpv-build checkout -q FETCH_HEAD
+          echo "UPSTREAM_SHORT=${UPSTREAM_COMMIT:0:7}" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mpvkit-*
+          path: dist/partials
+
+      - name: Merge XCFrameworks (zařízení + simulátor)
+        run: python3 mpv-build/scripts/merge_xcframeworks.py dist/partials dist/merged
+
+      - name: Package.swift
+        run: |
+          TAG="mpvkit-${GITHUB_RUN_NUMBER}-${UPSTREAM_SHORT}"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          python3 Modules/MPVKit/scripts/render-package.py mpv-build dist/merged dist/upload \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG" Modules/MPVKit
+          ls -la dist/upload
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
+            --title "MPVKit $TAG" \
+            --notes "Vlastní sestavení MPVKit pro Fuze z edde746/mpv-build ${UPSTREAM_SHORT} (větev ${GITHUB_REF_NAME}). libmpv a FFmpeg zkompilované tímto workflow, ostatní knihovny převzaté. GPL-3.0." \
+            dist/upload/*.zip
+
+      - name: Commit Package.swift
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A Modules/MPVKit
+          git commit -q -m "MPVKit: vydání $TAG" || { echo "beze změny"; exit 0; }
+          git pull -q --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"
