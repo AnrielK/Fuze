@@ -68,7 +68,7 @@ public final class AetherHost: NSObject {
         self.engineObject = engine
         super.init()
         EngineLog.handler = { [weak self] line in
-            guard let reason = Self.routeReason(from: line) else { return }
+            guard let reason = RouteLog.shared.feed(line) else { return }
             Task { @MainActor in self?.routeReason = reason }
         }
         guard let engine else {
@@ -164,7 +164,7 @@ public final class AetherHost: NSObject {
     public func load(url: URL, headers: [String: String], start: Double?,
                      subtitles: [SubtitleFile] = [], select: Int? = nil, languages: [String] = []) async {
         guard let engine else { return }
-        routeReason = nil
+        routeReason = "čekám na rozhodnutí enginu… (když zůstane, log enginu do appky nechodí)"
         var options = LoadOptions(httpHeaders: headers)
         options.prepareNativeSubtitles = true
         options.externalSubtitles = subtitles.map(Self.track)
@@ -201,23 +201,6 @@ public final class AetherHost: NSObject {
         // Hlavičky streamu cizímu serveru titulků neposílat.
         ExternalSubtitleTrack(url: file.url, name: file.name, language: file.language,
                               httpHeaders: file.url.isFileURL ? nil : [:])
-    }
-
-    /// Řádky logu enginu, které rozhodují o cestě, česky.
-    nonisolated private static func routeReason(from line: String) -> String? {
-        if line.contains("forward-only") && line.contains("software") {
-            return "zdroj neumí skákat v souboru (server bez rozsahů), jde jen software"
-        }
-        if line.contains("not hardware-decodable") { return "VideoToolbox tenhle formát nedekóduje, dekóduje software" }
-        if line.contains("4:2:2 or 4:4:4") { return "H.264 4:2:2/4:4:4, dekóduje software" }
-        if line.lowercased().contains("interlace") && line.contains("software") { return "prokládané video, prokládání ruší software" }
-        if line.contains("dispatch: codec=") {
-            return line.contains("→ software") ? nil : "engine zvolil systémový přehrávač"
-        }
-        if line.contains("software path") || line.contains("SoftwarePlaybackHost") && line.contains("routing") {
-            return line.replacingOccurrences(of: "[AetherEngine] ", with: "")
-        }
-        return nil
     }
 
     public private(set) var rate: Float = 1
@@ -336,4 +319,29 @@ extension AetherHost {
     }
 
     public func viewUpdated() { rebuildPiP() }
+}
+
+/// Sbírá řádky logu enginu od začátku načítání; když engine ohlásí zvolenou cestu
+/// („dispatch: … → software/native“), vrátí řádky, které o ní rozhodly (pro diagnostiku).
+final class RouteLog: @unchecked Sendable {
+    static let shared = RouteLog()
+    private let lock = NSLock()
+    private var lines: [String] = []
+    private static let keywords = ["software", "routing", "route", "native", "VideoToolbox", "forward-only",
+                                   "upscale", "processing", "interlace", "sequential", "probe"]
+
+    func feed(_ line: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        let text = line.replacingOccurrences(of: "[AetherEngine] ", with: "")
+        if text.contains("dispatch: codec=") {
+            let relevant = lines.filter { l in Self.keywords.contains { l.localizedCaseInsensitiveContains($0) } }
+            lines.removeAll()
+            let decision = text.contains("→ software") ? "software" : "systém (AVPlayer)"
+            let why = relevant.suffix(3).map { String($0.prefix(160)) }
+            return why.isEmpty ? "\(decision), engine důvod nenapsal" : why.joined(separator: "\n")
+        }
+        lines.append(text)
+        if lines.count > 80 { lines.removeFirst(lines.count - 80) }
+        return nil
+    }
 }
