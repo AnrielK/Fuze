@@ -165,6 +165,7 @@ public final class AetherHost: NSObject {
                      subtitles: [SubtitleFile] = [], select: Int? = nil, languages: [String] = []) async {
         guard let engine else { return }
         routeReason = "čekám na rozhodnutí enginu… (když zůstane, log enginu do appky nechodí)"
+        RouteLog.shared.restart()
         var options = LoadOptions(httpHeaders: headers)
         options.prepareNativeSubtitles = true
         options.externalSubtitles = subtitles.map(Self.track)
@@ -323,22 +324,43 @@ extension AetherHost {
 
 /// Sbírá řádky logu enginu od začátku načítání; když engine ohlásí zvolenou cestu
 /// („dispatch: … → software/native“), vrátí řádky, které o ní rozhodly (pro diagnostiku).
-final class RouteLog: @unchecked Sendable {
+public final class RouteLog: @unchecked Sendable {
     static let shared = RouteLog()
     private let lock = NSLock()
     private var lines: [String] = []
-    private static let keywords = ["software", "routing", "route", "native", "VideoToolbox", "forward-only",
-                                   "upscale", "processing", "interlace", "sequential", "probe"]
+    private static let keywords = ["software", "routing", "route", "VideoToolbox", "forward-only", "seekable",
+                                   "upscale", "processing", "interlace", "sequential", "hardware-decodable"]
+    /// Celý log enginu posledního přehrávání (Nastavení → Diagnostika → Log AetherEngine).
+    public static let fileURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("aetherengine.log")
+    private var file: FileHandle?
+    private var written = 0
+
+    /// Nový soubor logu pro další přehrávání.
+    func restart() {
+        lock.lock(); defer { lock.unlock() }
+        try? file?.close()
+        FileManager.default.createFile(atPath: Self.fileURL.path, contents: nil)
+        file = try? FileHandle(forWritingTo: Self.fileURL)
+        written = 0
+        lines.removeAll()
+    }
 
     func feed(_ line: String) -> String? {
         lock.lock(); defer { lock.unlock() }
+        if let file, written < 8_000_000, let data = (line + "\n").data(using: .utf8) {
+            file.write(data)
+            written += data.count
+        }
         let text = line.replacingOccurrences(of: "[AetherEngine] ", with: "")
         if text.contains("dispatch: codec=") {
             let relevant = lines.filter { l in Self.keywords.contains { l.localizedCaseInsensitiveContains($0) } }
             lines.removeAll()
             let decision = text.contains("→ software") ? "software" : "systém (AVPlayer)"
             let why = relevant.suffix(3).map { String($0.prefix(160)) }
-            return why.isEmpty ? "\(decision), engine důvod nenapsal" : why.joined(separator: "\n")
+            return why.isEmpty
+                ? "\(decision), engine důvod nenapsal (celý log: Nastavení → Diagnostika → Log AetherEngine)"
+                : why.joined(separator: "\n")
         }
         lines.append(text)
         if lines.count > 80 { lines.removeFirst(lines.count - 80) }

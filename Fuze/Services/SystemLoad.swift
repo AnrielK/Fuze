@@ -342,3 +342,29 @@ struct LoadResultsView: View {
         return parts.joined(separator: " · ")
     }
 }
+
+/// Log AetherEngine z posledního přehrávání (zapisuje ho AetherBridge do Caches), ke sdílení.
+struct EngineLogView: View {
+    private let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("aetherengine.log")
+    @State private var text = ""
+
+    var body: some View {
+        ScrollView {
+            Text(text.isEmpty ? "Prázdné. Pusť video v AetherEngine (log se píše při každém přehrávání)." : text)
+                .font(.caption2.monospaced())
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+        }
+        .navigationTitle("Log AetherEngine")
+        .toolbar {
+            if !text.isEmpty { ShareLink(item: url) }
+        }
+        .task {
+            // Na obrazovku jen konec (celý soubor jde poslat tlačítkem Sdílet).
+            let all = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            text = all.count > 60_000 ? "…\n" + String(all.suffix(60_000)) : all
+        }
+    }
+}

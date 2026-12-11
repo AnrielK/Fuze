@@ -419,6 +419,9 @@ struct PlayerSettingsView: View {
             Section {
                 Toggle("Ukázat diagnostiku v přehrávači", isOn: $skipDiagnostics)
                 NavigationLink("Výsledky měření") { LoadResultsView() }
+                if PlaybackPreferences.Player.aether.isAvailable {
+                    NavigationLink("Log AetherEngine") { EngineLogView() }
+                }
             } header: {
                 Text("Diagnostika")
             } footer: {
