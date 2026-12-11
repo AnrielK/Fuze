@@ -311,6 +311,13 @@ final class MPVPlayer {
         core.set("avfoundation-osd-max-height", osdToggle ? "4320" : "0")
     }
 
+    /// Titulky v okně PiP: jen během PiP (a se zapnutým nastavením) se skládají do snímku,
+    /// rozvržené v rozměru snímku, aby okno neměnilo velikost s každým titulkem.
+    func setPiPSubtitles(_ active: Bool) {
+        guard pip.direct, let core else { return }
+        core.set("avfoundation-pip-composite-osd", active && PlaybackPreferences.pipSubtitles ? "yes" : "no")
+    }
+
     /// Co se právě přehrává a jak (pro diagnostiku): HDR / Dolby Vision, dekodér, zvuk a průchod.
     func formatDiagnostics() -> String {
         guard let core else { return "" }
@@ -330,7 +337,7 @@ final class MPVPlayer {
         if let ao = get("current-ao") { audio.append("výstup \(ao)") }
         let subtitles = translating ? "kreslí aplikace (překlad)"
             : (get("sub-text") == nil && get("current-tracks/sub/id") == nil ? "vypnuté"
-               : "kreslí mpv" + (pip.direct ? (get("avfoundation-composite-osd") == "yes" ? ", do obrazu" : ", vlastní vrstva") : ""))
+               : "kreslí mpv" + (pip.direct ? (get("avfoundation-pip-composite-osd") == "yes" ? ", do obrazu (PiP)" : ", vlastní vrstva") : ""))
         return "titulky: \(subtitles)\n"
             + "obraz: " + video.joined(separator: " · ") + " · dekodér \(get("hwdec-current") ?? "sw")"
             + "\nzvuk: " + audio.joined(separator: " · ")

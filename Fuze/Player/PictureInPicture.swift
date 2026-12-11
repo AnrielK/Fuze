@@ -730,6 +730,7 @@ extension PiPController: AVPictureInPictureControllerDelegate {
             // Během PiP je v přehrávači jen černé pozadí se systémovou hláškou (jako v iOS),
             // žádný poslední snímek pod ní.
             showUnderlay?(nil)
+            player?.setPiPSubtitles(true)
             markLayers?()
             // Okno otevřel systém sám při odchodu na plochu.
             if !isActive { beginSystemStart() }
@@ -785,6 +786,7 @@ extension PiPController: AVPictureInPictureControllerDelegate {
             // Zavření křížkem video zastaví; návrat do aplikace (tlačítkem v PiP i otevřením
             // aplikace) ho nechá hrát.
             let returned = restoring || UIApplication.shared.applicationState != .background
+            player?.setPiPSubtitles(false)
             let diagnostics = message
             finish(resume: returned, message: nil)
             if returned, direct || inlineMode {

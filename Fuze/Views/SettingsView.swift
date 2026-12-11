@@ -337,7 +337,7 @@ struct PlayerSettingsView: View {
             } header: {
                 Text("Obraz v obraze")
             } footer: {
-                Text("Při odchodu na plochu video pokračuje v malém okně, i stahování torrentu. Titulky v okně PiP se skládají přímo do obrazu; okno pak může mít trochu tmavší a jiné barvy než přehrávač. Platí od dalšího spuštění videa.")
+                Text("Při odchodu na plochu video pokračuje v malém okně, i stahování torrentu. Titulky se v okně PiP skládají přímo do obrazu (okno pak může mít trochu jiné barvy), v přehrávači zůstávají ve vlastní vrstvě.")
             }
 
             Section {

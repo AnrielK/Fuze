@@ -111,12 +111,12 @@ final class MPVCore {
             mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &wid)
             options["vo"] = "avfoundation"
             mpv_set_option_string(mpv, "vo", "avfoundation")
-            // Skládání titulků do snímku (vidět i v okně PiP) převádí každý snímek přes Core Image
-            // do 16bit float v lineárním P3: okno PiP pak má jiné barvy a jas než přehrávač.
-            // Výchozí je proto vypnuté: snímky jdou z VideoToolboxu beze změny a titulky kreslí
-            // vlastní vrstva nad videem (v okně PiP nejsou). Ve forku musí jít hned po vo.
-            mpv_set_option_string(mpv, "avfoundation-composite-osd",
-                                  PlaybackPreferences.pipSubtitles ? "yes" : "no")
+            // V přehrávači kreslí titulky vlastní vrstva nad videem (ostré, v pruhu pod obrazem,
+            // video jde z VideoToolboxu beze změny, HDR zůstane). Skládání do snímku převádí každý
+            // snímek přes Core Image (vybledlé HDR) a klade titulky do rozměru snímku, proto se
+            // zapíná jen na dobu okna PiP (`avfoundation-pip-composite-osd`, MPVPlayer.setPiPSubtitles).
+            mpv_set_option_string(mpv, "avfoundation-composite-osd", "no")
+            mpv_set_option_string(mpv, "avfoundation-pip-composite-osd", "no")
             options["hwdec"] = "videotoolbox"
             options["hwdec-codecs"] = "all"
             options["hwdec-software-fallback"] = "yes"
