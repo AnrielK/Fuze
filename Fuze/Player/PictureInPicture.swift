@@ -311,9 +311,13 @@ final class PiPController: NSObject {
     @ObservationIgnored private var restoredFromBackground = false
 
     /// Snímek, který vrstva s videem právě ukazuje (iOS 17+), převedený na obrázek.
-    private func displayedFrame() -> UIImage? {
+    private func displayedFrame(maxWidth: CGFloat? = nil) -> UIImage? {
         guard let buffer = layer.sampleBufferRenderer.displayedPixelBuffer() else { return nil }
-        let image = CIImage(cvPixelBuffer: buffer)
+        var image = CIImage(cvPixelBuffer: buffer)
+        if let maxWidth, image.extent.width > maxWidth {
+            let scale = maxWidth / image.extent.width
+            image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        }
         let context = UIApplication.shared.applicationState == .active ? ciContext : cpuContext
         guard let cgImage = context.createCGImage(image, from: image.extent) else { return nil }
         return UIImage(cgImage: cgImage)
@@ -533,6 +537,35 @@ final class PiPController: NSObject {
         layer.wantsExtendedDynamicRangeContent = true
         layoutLayer()
         setInlineHidden?(true)
+        startUnderlayKeeper()
+    }
+
+    /// U některých videí (změna parametrů obrazu během přehrávání, přepnutí dekodéru…) výstup
+    /// AVFoundation vrstvu na okamžik vyprázdní (`flushAndRemoveImage`) a probleskne černá.
+    /// Pod vrstvou proto pořád leží nedávný snímek (obnovuje se 4× za sekundu, zmenšený na
+    /// velikost vrstvy); místo černé je na okamžik vidět ten.
+    @ObservationIgnored private var underlayKeeper: Task<Void, Never>?
+    @ObservationIgnored private var emptyFrames = 0
+
+    private func startUnderlayKeeper() {
+        underlayKeeper?.cancel()
+        underlayKeeper = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, !self.isActive, !self.restoring,
+                      UIApplication.shared.applicationState == .active,
+                      self.player?.isLoaded == true else { continue }
+                if let image = self.displayedFrame(maxWidth: max(self.layer.bounds.width * UIScreen.main.scale, 640)) {
+                    self.showUnderlay?(image)
+                } else if self.player?.isPaused == false {
+                    // Vrstva nic neukazuje, i když video hraje: tohle je to probliknutí.
+                    self.emptyFrames += 1
+                    if PlaybackPreferences.skipDiagnostics {
+                        self.message = "Prázdný obraz vrstvy: \(self.emptyFrames)× (poměr \(String(format: "%.3f", self.videoAspect)))"
+                    }
+                }
+            }
+        }
     }
 
     /// Zapne kreslení z paměti (po načtení videa). Metal se nepoužívá.
@@ -633,7 +666,7 @@ final class PiPController: NSObject {
             Task {
                 try? await Task.sleep(for: .seconds(1.5))
                 guard !self.isActive else { return }
-                self.showUnderlay?(nil)
+                if !self.direct { self.showUnderlay?(nil) }
                 self.restoreLayers?()
             }
             return
