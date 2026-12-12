@@ -24,6 +24,7 @@ final class SCCAccount {
 
     struct Failure: LocalizedError {
         let message: String
+        var code: Int = 0
         var errorDescription: String? { message }
     }
 
@@ -361,34 +362,67 @@ final class SCCAccount {
 
     /// Analýza začátku souboru staženého v telefonu (MediaInfo na serveru). Server sám
     /// soubor nestahuje – u Hellspy jeho sdílená IP narážela na limit (HTTP 429).
+    /// Stahuje se nejdřív 2 MB (stačí na hlavičku MKV), až když nestačí, 6 MB; stahování
+    /// se utne i tehdy, když CDN ignoruje Range a posílá celý soubor.
     func analyzeHead(of file: FileResult) async throws -> [String: Any] {
         guard let link = file.downloadURL, let url = URL(string: link) else {
             throw Failure(message: "Soubor nemá odkaz ke stažení.")
         }
-        var download = URLRequest(url: url, timeoutInterval: 60)
-        download.setValue("bytes=0-\(6 * 1024 * 1024 - 1)", forHTTPHeaderField: "Range")
-        let (head, response) = try await URLSession.shared.data(for: download)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 429 { throw Failure(message: "Hellspy omezuje stahování (HTTP 429), zkus to za pár minut.") }
-        guard (200..<300).contains(status), !head.isEmpty else {
-            throw Failure(message: "Soubor nejde stáhnout (HTTP \(status)).")
+        var lastError: Error = Failure(message: "Analýza selhala.")
+        for limit in [2 * 1024 * 1024, 6 * 1024 * 1024] {
+            let head = try await HeadDownload.fetch(url, limit: limit)
+            do {
+                return try await mediaInfo(head)
+            } catch let error as Failure where error.code == 422 {
+                lastError = error   // málo dat → zkusit víc
+            }
         }
-        let limited = head.prefix(8 * 1024 * 1024 - 1)
+        throw lastError
+    }
 
+    private func mediaInfo(_ head: Data) async throws -> [String: Any] {
         func post() throws -> URLRequest {
             var request = try request("/admin/api/analysis/mediainfo-blob", method: "POST", body: nil, auth: true)
             request.timeoutInterval = 120
             request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-            request.httpBody = Data(limited)
+            request.httpBody = head
             return request
         }
         var (data, code) = try await perform(try post())
         if code == 401, await renew() { (data, code) = try await perform(try post()) }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         guard (200..<300).contains(code) else {
-            throw Failure(message: json["error"] as? String ?? "Analýza selhala (\(code)).")
+            throw Failure(message: json["error"] as? String ?? "Analýza selhala (\(code)).", code: code)
         }
         return json
+    }
+
+    /// Skóre jako u serverové analýzy (`compute_analysis_score` v scc-api).
+    static func analysisScore(_ info: [String: Any]) -> Int {
+        func int(_ value: Any?) -> Int? { (value as? NSNumber)?.intValue ?? Int("\(value ?? "")".prefix { $0.isNumber }) }
+        var score = 0
+        let video = info["video"] as? [String: Any] ?? [:]
+        if let width = int(video["width"]) {
+            score += width >= 3400 ? 3 : width >= 1800 ? 2 : width >= 1200 ? 1 : 0
+        }
+        let codec = ("\(video["format"] ?? video["codec"] ?? "")").uppercased()
+        if codec.contains("AV1") { score += 3 }
+        else if codec.contains("HEVC") || codec.contains("265") || codec.contains("VP9") { score += 2 }
+        else if codec.contains("AVC") || codec.contains("264") { score += 1 }
+        let hdr = "\(video["hdr"] ?? "")"
+        if !hdr.isEmpty, hdr != "0", hdr.lowercased() != "false", hdr != "<null>" { score += 1 }
+        let audio = info["audio"] as? [[String: Any]] ?? []
+        func language(_ track: [String: Any]) -> String { ("\(track["language"] ?? "")").lowercased() }
+        let czech = audio.filter { ["cs", "cz", "cze", "ces"].contains(language($0)) }
+        if !czech.isEmpty {
+            let best = czech.map { int($0["channels"]) ?? 2 }.max() ?? 2
+            score += min(4, max(1, best / 2))
+        } else if audio.contains(where: { ["sk", "slo", "slk"].contains(language($0)) }) {
+            score += 1
+        }
+        let subtitles = info["subtitles"] as? [[String: Any]] ?? []
+        if subtitles.contains(where: { ["cs", "cz", "cze", "ces"].contains(language($0)) }) { score += 1 }
+        return score
     }
 
     /// Uloží jeden stream s výsledkem analýzy (`/admin/api/<zdroj>/add-stream`).
@@ -434,6 +468,71 @@ final class SCCAccount {
             title = (i18n.first { $0["lang"] as? String == "cs" } ?? i18n.first)?["title"] as? String
                 ?? labels["title"] as? String
             streams = json["available_streams"].flatMap { ($0 as? [String: Any])?["count"] as? Int } ?? 0
+        }
+    }
+}
+
+/// Stažení začátku souboru s pevným limitem: po limitu se přenos zruší,
+/// i když server ignoruje Range a posílá celý soubor.
+private final class HeadDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let limit: Int
+    private var buffer = Data()
+    private var status = 0
+    private var continuation: CheckedContinuation<Data, Error>?
+    private let lock = NSLock()
+
+    private init(limit: Int) { self.limit = limit }
+
+    static func fetch(_ url: URL, limit: Int) async throws -> Data {
+        let download = HeadDownload(limit: limit)
+        let session = URLSession(configuration: .ephemeral, delegate: download, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        var request = URLRequest(url: url, timeoutInterval: 60)
+        request.setValue("bytes=0-\(limit - 1)", forHTTPHeaderField: "Range")
+        let task = session.dataTask(with: request)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                download.continuation = continuation
+                task.resume()
+            }
+        } onCancel: { task.cancel() }
+    }
+
+    private func finish(_ result: Result<Data, Error>) {
+        lock.lock()
+        let continuation = self.continuation
+        self.continuation = nil
+        lock.unlock()
+        continuation?.resume(with: result)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 429 {
+            finish(.failure(SCCAccount.Failure(message: "Poskytovatel omezuje stahování (HTTP 429), zkus to za pár minut.")))
+            completionHandler(.cancel)
+        } else if !(200..<300).contains(status) {
+            finish(.failure(SCCAccount.Failure(message: "Soubor nejde stáhnout (HTTP \(status)).")))
+            completionHandler(.cancel)
+        } else {
+            completionHandler(.allow)
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        buffer.append(data)
+        if buffer.count >= limit {
+            dataTask.cancel()
+            finish(.success(buffer.prefix(limit)))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error, buffer.isEmpty {
+            finish(.failure(error))
+        } else {
+            finish(.success(buffer.prefix(limit)))
         }
     }
 }

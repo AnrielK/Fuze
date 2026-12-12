@@ -788,6 +788,7 @@ struct SCCStreamReviewView: View {
                 let video = info["video"] as? [String: Any] ?? [:]
                 let audio = info["audio"] as? [[String: Any]] ?? []
                 candidates[index].fileInfo = info
+                candidates[index].score = SCCAccount.analysisScore(info)
                 candidates[index].status = "would_add"
                 apply(video: video, audioLanguages: audio.compactMap { $0["language"] as? String },
                       audioCodecs: audio.compactMap { ($0["format"] ?? $0["codec"]) as? String },
