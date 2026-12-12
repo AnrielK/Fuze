@@ -271,6 +271,8 @@ private struct SCCChildrenList: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
+        .scrollContentBackground(.hidden)
+        .containerBackground(.clear, for: .navigation)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -283,7 +285,7 @@ private struct SCCChildrenList: View {
         }
         .sheet(item: $editing) { target in
             NavigationStack { SCCMediaEditView(mediaID: target.id) }
-                .presentationBackground(.ultraThinMaterial)
+                .presentationBackground { GlassSheetBackground(url: nil) }
         }
         .task {
             do { children = try await SCCAccount.shared.children(of: parentID) }

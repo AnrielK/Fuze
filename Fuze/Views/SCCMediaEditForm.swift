@@ -62,8 +62,7 @@ struct MediaEditView: View {
         // iPad a Mac: černé pozadí jako ostatní obrazovky a vlastní hlavička
         // se zpět vlevo a Uložit vpravo místo položky v liště okna.
         .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .containerBackground(.clear, for: .navigation)
+        .sccGlassForm()
         .toolbar {
             if showsClose {
                 ToolbarItem(placement: .cancellationAction) {
@@ -302,50 +301,87 @@ struct MediaEditView: View {
 
     private var castSection: some View {
         Section {
-            ForEach($doc.cast) { $member in
-                NavigationLink {
-                    CastEditor(member: $member)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(member.name.isEmpty ? "(bez jména)" : member.name)
-                            .lineLimit(1)
-                        if !member.role.isEmpty {
-                            Text(member.role)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+            NavigationLink {
+                Form {
+                    Section {
+                        ForEach($doc.cast) { $member in
+                            NavigationLink {
+                                CastEditor(member: $member)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(member.name.isEmpty ? "(bez jména)" : member.name)
+                                        .lineLimit(1)
+                                    if !member.role.isEmpty {
+                                        Text(member.role)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
                         }
+                        .onDelete { doc.cast.remove(atOffsets: $0) }
+                        .onMove { doc.cast.move(fromOffsets: $0, toOffset: $1) }
+
+                        Button {
+                            doc.cast.append(MediaEditDocument.CastEntry(order: String(doc.cast.count)))
+                        } label: {
+                            Label("Přidat herce", systemImage: "plus")
+                        }
+                    } footer: {
+                        Text("Pořadí v seznamu se ukládá do order. Záznam bez jména se zahodí.")
                     }
                 }
-            }
-            .onDelete { doc.cast.remove(atOffsets: $0) }
-            .onMove { doc.cast.move(fromOffsets: $0, toOffset: $1) }
-
-            Button {
-                doc.cast.append(MediaEditDocument.CastEntry(order: String(doc.cast.count)))
+                .sccGlassForm()
+                .navigationTitle("Obsazení")
+                .navigationBarTitleDisplayMode(.inline)
             } label: {
-                Label("Přidat herce", systemImage: "plus")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Obsazení")
+                    Text(castSummary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
-        } header: {
-            Text("Obsazení")
-        } footer: {
-            Text("Pořadí v seznamu se ukládá do order. Záznam bez jména se zahodí.")
         }
+    }
+
+    private var castSummary: String {
+        let names = doc.cast.map(\.name).filter { !$0.isEmpty }
+        guard !names.isEmpty else { return "žádní herci" }
+        let count = names.count
+        let word = count == 1 ? "herec" : count < 5 ? "herci" : "herců"
+        return "\(count) \(word) · " + names.prefix(3).joined(separator: ", ")
     }
 
     private var thematicSection: some View {
         Section {
-            ForEach(ThematicList.all) { list in
-                Toggle(isOn: thematicBinding(list.key)) {
-                    Label(list.label, systemImage: list.symbol)
+            NavigationLink {
+                Form {
+                    Section {
+                        ForEach(ThematicList.all) { list in
+                            Toggle(isOn: thematicBinding(list.key)) {
+                                Label(list.label, systemImage: list.symbol)
+                            }
+                        }
+                    } footer: {
+                        Text("V Kodi doplňku se zobrazí pod Tematickými seznamy. "
+                             + "Sezónní seznamy (Vánoce, Podzim…) jsou vidět jen v jejich období.")
+                    }
+                }
+                .sccGlassForm()
+                .navigationTitle("Tematické seznamy")
+                .navigationBarTitleDisplayMode(.inline)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Tematické seznamy")
+                    Text(thematicSummary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-        } header: {
-            Text("Tematické seznamy")
-        } footer: {
-            Text("V Kodi doplňku se zobrazí pod Tematickými seznamy. "
-                 + "Sezónní seznamy (Vánoce, Podzim…) jsou vidět jen v jejich období.")
         }
+    }
+
+    private var thematicSummary: String {
+        let on = ThematicList.all.filter { doc.tags.contains($0.key) }.map(\.label)
+        return on.isEmpty ? "žádný" : on.joined(separator: ", ")
     }
 
     private func thematicBinding(_ key: String) -> Binding<Bool> {
@@ -534,6 +570,7 @@ private struct TranslationEditor: View {
                      + "adresou se při uložení zahodí.")
             }
         }
+        .sccGlassForm()
         .navigationTitle(translation.lang.isEmpty ? "Překlad" : translation.lang.uppercased())
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -570,6 +607,7 @@ private struct CastEditor: View {
                 Text("Nižší číslo = dřív v seznamu.")
             }
         }
+        .sccGlassForm()
         .navigationTitle(member.name.isEmpty ? "Herec" : member.name)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -713,5 +751,14 @@ extension View {
         case .words: self.textInputAutocapitalization(.words)
         case .sentences: self.textInputAutocapitalization(.sentences)
         }
+    }
+}
+
+
+extension View {
+    /// Formulář na skleněném pozadí okna (jako ostatní okna aplikace).
+    func sccGlassForm() -> some View {
+        scrollContentBackground(.hidden)
+            .containerBackground(.clear, for: .navigation)
     }
 }
