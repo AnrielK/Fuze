@@ -43,10 +43,6 @@ struct MediaEditView: View {
             if loaded {
                 identitySection
                 titlesSection
-                // Seriál a sezóna: celý strom k úpravě z jedné stránky.
-                if doc.type == .tvshow || doc.type == .season {
-                    SCCChildrenEditSection(parentID: mediaId, isShow: doc.type == .tvshow, onSaved: onSaved)
-                }
                 basicsSection
                 if doc.showsSeason || doc.showsEpisode { placementSection }
                 if !doc.dateFields.isEmpty { datesSection }
@@ -883,5 +879,116 @@ struct SCCChildrenEditSection: View {
     static func episodeName(_ child: SCCAccount.Child) -> String {
         let code = String(format: "S%02dE%02d", child.season ?? 0, child.episode ?? 0)
         return child.title.map { "\(code) \($0)" } ?? code
+    }
+}
+
+
+/// Editor seriálu s přepínačem v hlavičce: Seriál / Sezóna / Epizoda.
+/// U sezóny a epizody vybírá rozbalovací nabídka, kterou položku upravit;
+/// pod hlavičkou je vždy editor vybrané položky.
+struct SCCSeriesEditor: View {
+    let showID: String
+    var onSaved: () -> Void = {}
+
+    enum Scope: String, CaseIterable, Identifiable {
+        case show = "Seriál", season = "Sezóna", episode = "Epizoda"
+        var id: String { rawValue }
+    }
+
+    @State private var scope: Scope = .show
+    @State private var seasons: [SCCAccount.Child] = []
+    @State private var episodes: [String: [SCCAccount.Child]] = [:]
+    @State private var seasonID: String?
+    @State private var episodeID: String?
+    @State private var loadError: String?
+
+    private var editedID: String? {
+        switch scope {
+        case .show: showID
+        case .season: seasonID
+        case .episode: episodeID
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let editedID {
+                MediaEditView(mediaId: editedID, onSaved: onSaved, showsClose: true)
+                    .id(editedID)
+            } else {
+                ContentUnavailableView(loadError ?? (scope == .season ? "Seriál nemá sezóny" : "Sezóna nemá epizody"),
+                                       systemImage: "rectangle.stack")
+                    .containerBackground(.clear, for: .navigation)
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) { header }
+        .task { await loadSeasons() }
+        .onChange(of: seasonID) { _, id in Task { await loadEpisodes(id) } }
+    }
+
+    private var header: some View {
+        VStack(spacing: 10) {
+            Picker("Úprava", selection: $scope) {
+                ForEach(Scope.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+
+            if scope != .show {
+                HStack(spacing: 10) {
+                    menu(title: seasons.first { $0.id == seasonID }.map(SCCChildrenEditSection.seasonName) ?? "Sezóna",
+                         items: seasons, selection: $seasonID, name: SCCChildrenEditSection.seasonName)
+                    if scope == .episode {
+                        let list = seasonID.flatMap { episodes[$0] } ?? []
+                        menu(title: list.first { $0.id == episodeID }.map(SCCChildrenEditSection.episodeName) ?? "Epizoda",
+                             items: list, selection: $episodeID, name: SCCChildrenEditSection.episodeName)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+    }
+
+    private func menu(title: String, items: [SCCAccount.Child], selection: Binding<String?>,
+                      name: @escaping (SCCAccount.Child) -> String) -> some View {
+        Menu {
+            Picker(title, selection: selection) {
+                ForEach(items) { Text(name($0)).tag(Optional($0.id)) }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(title).lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 38)
+            .background(.white.opacity(0.07), in: .capsule)
+            .overlay(Capsule().stroke(.white.opacity(0.22)))
+        }
+        .disabled(items.isEmpty)
+    }
+
+    private func loadSeasons() async {
+        guard seasons.isEmpty else { return }
+        do {
+            seasons = try await SCCAccount.shared.children(of: showID)
+            seasonID = seasons.first { ($0.season ?? 0) > 0 }?.id ?? seasons.first?.id
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+
+    private func loadEpisodes(_ season: String?) async {
+        guard let season else { episodeID = nil; return }
+        if episodes[season] == nil {
+            episodes[season] = (try? await SCCAccount.shared.children(of: season)) ?? []
+        }
+        // Při změně sezóny vybrat její první epizodu.
+        if let list = episodes[season], !list.contains(where: { $0.id == episodeID }) {
+            episodeID = list.first?.id
+        }
     }
 }

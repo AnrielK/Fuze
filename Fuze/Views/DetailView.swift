@@ -417,9 +417,16 @@ struct DetailView: View {
         }
         .sheet(item: $editTarget) { target in
             NavigationStack {
-                SCCMediaEditView(mediaID: target.mediaID) {
-                    CatalogCache.clear()
-                    Task { await store.reload() }
+                if target.series {
+                    SCCSeriesEditor(showID: target.mediaID) {
+                        CatalogCache.clear()
+                        Task { await store.reload() }
+                    }
+                } else {
+                    SCCMediaEditView(mediaID: target.mediaID) {
+                        CatalogCache.clear()
+                        Task { await store.reload() }
+                    }
                 }
             }
             .presentationDetents([.large])
