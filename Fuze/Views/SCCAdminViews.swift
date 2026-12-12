@@ -172,7 +172,7 @@ struct SCCAddStreamsSheet: View {
                 if series {
                     SCCChildrenList(parentID: mediaID, title: title, level: .seasons)
                 } else {
-                    SCCStreamTestView(mediaID: mediaID, title: title)
+                    SCCStreamSearchView(mediaID: mediaID, title: title)
                 }
             }
             .toolbar {
@@ -214,7 +214,7 @@ private struct SCCChildrenList: View {
                         if level == .seasons {
                             SCCChildrenList(parentID: child.id, title: seasonName(child), level: .episodes)
                         } else {
-                            SCCStreamTestView(mediaID: child.id, title: "\(title) · \(episodeName(child))")
+                            SCCStreamSearchView(mediaID: child.id, title: "\(title) · \(episodeName(child))")
                         }
                     } label: {
                         HStack {
@@ -250,15 +250,193 @@ private struct SCCChildrenList: View {
     }
 }
 
-/// Test streamů na Webshare: server najde kandidáty, zanalyzuje je a navrhne nejlepší.
-/// Nic se neukládá, dokud uživatel nepotvrdí výběr.
-struct SCCStreamTestView: View {
-    @Environment(AddonStore.self) private var store
+/// Ruční hledání streamů jako v iOS-SCC: Webshare, Fastshare a Hellspy, výběr souborů,
+/// analýza na serveru a uložení vybraných. Nic se neukládá bez potvrzení.
+struct SCCStreamSearchView: View {
     let mediaID: String
     let title: String
 
+    @AppStorage("sccStreamProvider") private var providerRaw = SCCAccount.Provider.webshare.rawValue
+    @State private var query = ""
+    @State private var results: [SCCAccount.FileResult] = []
+    @State private var queries: [String] = []
+    @State private var saved = Set<String>()
+    @State private var selected = Set<String>()
+    @State private var loading = false
+    @State private var error: String?
+    @State private var manual = false
+    @State private var reviewing = false
+
+    private var provider: SCCAccount.Provider { SCCAccount.Provider(rawValue: providerRaw) ?? .webshare }
+
+    var body: some View {
+        List {
+            Section {
+                Picker("Zdroj", selection: $providerRaw) {
+                    ForEach(SCCAccount.Provider.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+            } footer: {
+                if let error {
+                    Text(error).foregroundStyle(.red)
+                } else if manual {
+                    Text("Vlastní dotaz · \(results.count) souborů")
+                } else if !queries.isEmpty {
+                    Text("Hledáno: \(queries.joined(separator: " · ")) · \(results.count) souborů")
+                }
+            }
+
+            if loading {
+                HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
+            } else if results.isEmpty && error == nil {
+                Text("Nic nenalezeno. Zkus vlastní dotaz nahoře.").foregroundStyle(.secondary)
+            } else {
+                Section {
+                    ForEach(results) { result in
+                        SCCFileRow(result: result, saved: saved.contains(result.id),
+                                   selected: selected.contains(result.id)) {
+                            guard !saved.contains(result.id) else { return }
+                            if selected.contains(result.id) { selected.remove(result.id) } else { selected.insert(result.id) }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Vlastní dotaz")
+        .onSubmit(of: .search) { Task { await load() } }
+        .onChange(of: query) { _, new in
+            if new.isEmpty && manual { Task { await load() } }
+        }
+        .onChange(of: providerRaw) { Task { await load() } }
+        .refreshable { await load() }
+        .task { if results.isEmpty { await load() } }
+        .safeAreaInset(edge: .bottom) {
+            if !selected.isEmpty {
+                Button {
+                    reviewing = true
+                } label: {
+                    Text("Analyzovat vybrané (\(selected.count))")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(.white, in: .rect(cornerRadius: 13))
+                }
+                .buttonStyle(.plain)
+                .padding()
+            }
+        }
+        .navigationDestination(isPresented: $reviewing) {
+            SCCStreamReviewView(provider: provider, mediaID: mediaID, title: title,
+                                files: results.filter { selected.contains($0.id) }) {
+                selected = []
+                Task { saved = await SCCAccount.shared.savedIdents(provider, mediaID: mediaID) }
+            }
+        }
+    }
+
+    private func load() async {
+        let provider = provider
+        loading = true
+        error = nil
+        selected = []
+        defer { loading = false }
+        do {
+            try await SCCAccount.shared.prepare(provider)
+            async let savedIdents = SCCAccount.shared.savedIdents(provider, mediaID: mediaID)
+            let trimmed = query.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                let found = try await SCCAccount.shared.smartSearch(provider, mediaID: mediaID)
+                results = found.results
+                queries = found.queries
+                manual = false
+            } else {
+                results = try await SCCAccount.shared.search(provider, query: trimmed)
+                queries = []
+                manual = true
+            }
+            saved = await savedIdents
+        } catch {
+            guard !Task.isCancelled else { return }
+            results = []
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Řádek souboru: název, velikost, rozlišení, jazyk, shoda.
+private struct SCCFileRow: View {
+    let result: SCCAccount.FileResult
+    let saved: Bool
+    let selected: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: saved ? "checkmark.seal.fill" : selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(saved ? .green : selected ? Color.accentColor : .secondary)
+                    .frame(width: 22)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(result.name).font(.subheadline).lineLimit(3)
+                        .foregroundStyle(saved ? .secondary : .primary)
+                    HStack(spacing: 6) {
+                        ForEach(badges, id: \.self) { badge in
+                            Text(badge)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(.white.opacity(0.14), in: .rect(cornerRadius: 4))
+                        }
+                        if let size = result.size, size > 0 {
+                            Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+                        }
+                        if let match = result.match {
+                            Text("shoda \(Int((match * 100).rounded())) %")
+                                .foregroundStyle(result.strong ? .green : .secondary)
+                        }
+                        if result.votes.up + result.votes.down > 0 {
+                            Text("👍 \(result.votes.up) 👎 \(result.votes.down)")
+                        }
+                        if saved { Text("uloženo").foregroundStyle(.green) }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var badges: [String] {
+        let name = result.name.lowercased()
+        func has(_ pattern: String) -> Bool { name.range(of: pattern, options: .regularExpression) != nil }
+        var out: [String] = []
+        if has("2160p|\\b4k\\b|uhd") { out.append("4K") }
+        else if has("1080p") { out.append("1080p") }
+        else if has("720p") { out.append("720p") }
+        if has("\\bdv\\b|dovi|dolby.?vision") { out.append("DV") }
+        else if has("hdr") { out.append("HDR") }
+        if has("cz.?dab|czdab|dabing|\\bcz\\b") { out.append("CZ") }
+        else if let language = result.language { out.append(language.uppercased()) }
+        if has("titulky|\\bcz.?tit|\\bsub") { out.append("tit.") }
+        return out
+    }
+}
+
+/// Analýza vybraných souborů na serveru (MediaInfo) a uložení zvolených streamů.
+struct SCCStreamReviewView: View {
+    @Environment(AddonStore.self) private var store
+    let provider: SCCAccount.Provider
+    let mediaID: String
+    let title: String
+    let files: [SCCAccount.FileResult]
+    var onSaved: () -> Void
+
     struct Candidate: Identifiable {
-        let id: String          // ident
+        let id: String
         let name: String
         let size: Int64?
         var status: String      // analyzing / would_add / skipped / failed
@@ -266,7 +444,7 @@ struct SCCStreamTestView: View {
         var score: Int?
     }
 
-    @State private var phase = "Připravuji Webshare…"
+    @State private var phase = "Analyzuji…"
     @State private var candidates: [Candidate] = []
     @State private var selected = Set<String>()
     @State private var runID: String?
@@ -274,7 +452,6 @@ struct SCCStreamTestView: View {
     @State private var saving = false
     @State private var saved: Int?
     @State private var error: String?
-    @State private var target = 3
 
     var body: some View {
         List {
@@ -285,20 +462,10 @@ struct SCCStreamTestView: View {
                     else if error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
                     Text(error ?? phase).font(.subheadline)
                 }
-                if !running && saved == nil {
-                    Stepper("Navrhnout \(target) \(target == 1 ? "stream" : target < 5 ? "streamy" : "streamů")",
-                            value: $target, in: 1...10)
-                    Button(candidates.isEmpty ? "Hledat" : "Hledat znovu") { Task { await run() } }
-                }
-            } footer: {
-                Text("Hledá na Webshare pod účtem z doplňku. Soubory se zanalyzují a ukáže se skóre; uloží se jen vybrané.")
             }
-
             if !candidates.isEmpty {
-                Section("Kandidáti") {
-                    ForEach(candidates) { candidate in
-                        row(candidate)
-                    }
+                Section("\(provider.title) · výsledek analýzy") {
+                    ForEach(candidates) { row($0) }
                 }
             }
         }
@@ -367,28 +534,19 @@ struct SCCStreamTestView: View {
     private func run() async {
         running = true
         error = nil
-        runID = nil
-        candidates = []
-        selected = []
         defer { running = false }
         do {
-            phase = "Připravuji Webshare…"
-            try await SCCAccount.shared.prepareWebshare()
-            phase = "Hledám na Webshare…"
-            for try await event in SCCAccount.shared.testStreams(mediaID: mediaID, target: target) {
+            try await SCCAccount.shared.prepare(provider)
+            for try await event in SCCAccount.shared.analyze(provider, mediaID: mediaID, files: files) {
                 let raw = event.raw
                 switch event.step {
-                case "candidates":
-                    let count = raw["count"] as? Int ?? 0
-                    let saved = raw["already_saved"] as? Int ?? 0
-                    phase = "Nalezeno \(raw["total"] as? Int ?? 0) souborů, k analýze \(count)"
-                        + (saved > 0 ? ", \(saved) už uloženo" : "")
                 case "analyzing":
                     guard let ident = raw["ident"] as? String else { break }
-                    phase = "Analyzuji \(raw["idx"] as? Int ?? 0). soubor…"
-                    candidates.append(Candidate(id: ident, name: raw["name"] as? String ?? ident,
-                                                size: (raw["size"] as? NSNumber)?.int64Value,
-                                                status: "analyzing"))
+                    phase = "Analyzuji \(raw["idx"] as? Int ?? 0). z \(raw["total"] as? Int ?? files.count)…"
+                    if !candidates.contains(where: { $0.id == ident }) {
+                        candidates.append(Candidate(id: ident, name: raw["name"] as? String ?? ident,
+                                                    size: (raw["size"] as? NSNumber)?.int64Value, status: "analyzing"))
+                    }
                 case "result":
                     guard let ident = raw["ident"] as? String,
                           let index = candidates.firstIndex(where: { $0.id == ident }) else { break }
@@ -399,9 +557,8 @@ struct SCCStreamTestView: View {
                     if status == "would_add" { selected.insert(ident) }
                 case "done":
                     runID = raw["run_id"] as? String
-                    let found = candidates.filter { $0.status == "would_add" }.count
-                    phase = found == 0 ? (raw["note"] as? String ?? "Žádný vhodný stream.")
-                        : "Hotovo – vhodných \(found). Vyber, co uložit."
+                    let ready = candidates.filter { $0.status == "would_add" }.count
+                    phase = ready == 0 ? "Žádný soubor nejde uložit." : "Hotovo – k uložení \(ready). Vyber, co uložit."
                 case "error":
                     error = event.message ?? "Neznámá chyba"
                 default:
@@ -418,11 +575,12 @@ struct SCCStreamTestView: View {
         saving = true
         defer { saving = false }
         do {
-            let count = try await SCCAccount.shared.commit(runID: runID, idents: Array(selected))
+            let count = try await SCCAccount.shared.commit(provider, runID: runID, idents: Array(selected))
             saved = count
+            phase = count == 1 ? "Uložen 1 stream." : "Uloženo \(count) streamů."
+            onSaved()
             CatalogCache.clear()
             Task { await store.reload() }
-            phase = count == 1 ? "Uložen 1 stream." : "Uloženo \(count) streamů."
         } catch {
             self.error = error.localizedDescription
         }
@@ -441,6 +599,7 @@ struct SCCStreamTestView: View {
         let langs = (raw["audio_langs"] as? [Any])?.compactMap { $0 as? String } ?? []
         if !langs.isEmpty { parts.append(langs.joined(separator: ", ")) }
         if let subs = raw["subtitles"] as? [Any], !subs.isEmpty { parts.append("titulky \(subs.count)") }
+        if let warn = raw["warn"] as? String, !warn.isEmpty { parts.append(warn) }
         if let warnings = raw["warnings"] as? [String], !warnings.isEmpty { parts.append(warnings.joined(separator: "; ")) }
         return parts.joined(separator: " · ")
     }

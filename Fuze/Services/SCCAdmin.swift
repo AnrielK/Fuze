@@ -130,17 +130,24 @@ final class SCCAccount {
     @discardableResult
     func send(_ path: String, method: String = "GET", body: [String: Any]? = nil,
               auth: Bool = true) async throws -> [String: Any] {
+        try await sendAny(path, method: method, body: body, auth: auth) as? [String: Any] ?? [:]
+    }
+
+    /// Jako `send`, ale vrací i pole (některé admin endpointy vrací JSON pole).
+    func sendAny(_ path: String, method: String = "GET", body: [String: Any]? = nil,
+                 auth: Bool = true) async throws -> Any {
         var (data, status) = try await perform(try request(path, method: method, body: body, auth: auth))
         if status == 401, auth, await renew() {
             (data, status) = try await perform(try request(path, method: method, body: body, auth: auth))
         }
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let parsed = try? JSONSerialization.jsonObject(with: data)
         guard (200..<300).contains(status) else {
             if status == 401, auth { clear() }
+            let json = parsed as? [String: Any] ?? [:]
             throw Failure(message: (json["error"] as? String) ?? (json["message"] as? String)
                           ?? "Server odpověděl chybou \(status).")
         }
-        return json
+        return parsed ?? [String: Any]()
     }
 
     private func perform(_ request: URLRequest) async throws -> (Data, Int) {
@@ -259,24 +266,95 @@ final class SCCAccount {
         return nil
     }
 
-    /// Server hledá na Webshare pod účtem z doplňku (bez hesla); přihlásí se jen když je potřeba.
-    func prepareWebshare() async throws {
-        let status = try await send("/admin/api/webshare/status")
-        if status["ready"] as? Bool == true { return }
-        guard let key = Self.addonKey(AddonStore.loadURLs()) else {
-            throw Failure(message: "Doplněk Stream Cinema nemá přihlášení k Webshare.")
+    enum Provider: String, CaseIterable, Identifiable {
+        case webshare, fastshare, hellspy
+        var id: String { rawValue }
+        var title: String { switch self { case .webshare: "Webshare"; case .fastshare: "Fastshare"; case .hellspy: "Hellspy" } }
+    }
+
+    /// Výsledek hledání souboru u poskytovatele.
+    struct FileResult: Identifiable, Hashable {
+        let id: String              // ident
+        let name: String
+        let size: Int64?
+        let downloadURL: String?
+        let match: Double?          // shoda názvu 0–1 (jen chytré hledání)
+        let strong: Bool
+        let language: String?
+        let votes: (up: Int, down: Int)
+        let locked: Bool
+
+        static func == (a: FileResult, b: FileResult) -> Bool { a.id == b.id }
+        func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+        init?(_ json: [String: Any]) {
+            guard let ident = json["ident"] as? String, !ident.isEmpty else { return nil }
+            id = ident
+            name = json["name"] as? String ?? json["filename"] as? String ?? ident
+            size = (json["size"] as? NSNumber)?.int64Value ?? Int64(json["size"] as? String ?? "")
+            downloadURL = json["download_url"] as? String
+            match = (json["match"] as? NSNumber)?.doubleValue
+            strong = json["strongMatch"] as? Bool ?? false
+            language = (json["language"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            votes = ((json["posVotes"] as? NSNumber)?.intValue ?? 0, (json["negVotes"] as? NSNumber)?.intValue ?? 0)
+            locked = json["protected"] as? Bool ?? false
         }
-        try await send("/admin/api/webshare/login-addon", method: "POST", body: ["key": key])
+
+        /// Pro analýzu na serveru (Fastshare a Hellspy potřebují i download_url).
+        var payload: [String: Any] {
+            var dict: [String: Any] = ["ident": id, "name": name]
+            if let size { dict["size"] = size }
+            if let downloadURL { dict["download_url"] = downloadURL }
+            return dict
+        }
     }
 
-    /// Test: server najde kandidáty, analyzuje je a nic neukládá (`dry_run`). Výsledek se uloží přes `commit`.
-    func testStreams(mediaID: String, target: Int) -> AsyncThrowingStream<ImportEvent, Error> {
-        events("/admin/api/webshare/auto-add", body: ["media_id": mediaID, "target": target, "dry_run": true])
+    /// Server hledá pod účtem z doplňku (bez hesla); přihlásí se jen když je potřeba. Hellspy účet nepotřebuje.
+    func prepare(_ provider: Provider) async throws {
+        let status = try await send("/admin/api/\(provider.rawValue)/status")
+        if status["ready"] as? Bool == true || provider == .hellspy { return }
+        guard let key = Self.addonKey(AddonStore.loadURLs()) else {
+            throw Failure(message: "Doplněk Stream Cinema nemá přihlášení k \(provider.title).")
+        }
+        do {
+            try await send("/admin/api/\(provider.rawValue)/login-addon", method: "POST", body: ["key": key])
+        } catch let error as Failure where error.message.contains("Neznámá API routa") {
+            throw Failure(message: "Server ještě neumí přihlášení k \(provider.title) z doplňku – chybí aktualizace scc-api.")
+        }
     }
 
-    /// Uloží vybrané streamy z testovacího běhu.
-    func commit(runID: String, idents: [String]) async throws -> Int {
-        let json = try await send("/admin/api/webshare/auto-add/commit", method: "POST",
+    /// Chytré hledání podle titulu v databázi (dotazy z názvů a roku, seřazeno podle shody).
+    func smartSearch(_ provider: Provider, mediaID: String) async throws -> (results: [FileResult], queries: [String]) {
+        let json = try await send("/admin/api/\(provider.rawValue)/smart-search-media", method: "POST",
+                                  body: ["media_id": mediaID])
+        let results = (json["results"] as? [[String: Any]] ?? []).compactMap(FileResult.init)
+        return (results, json["queries"] as? [String] ?? [])
+    }
+
+    /// Ruční hledání vlastního dotazu.
+    func search(_ provider: Provider, query: String) async throws -> [FileResult] {
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        let param = provider == .webshare ? "q" : "term"
+        let json = try await sendAny("/admin/api/\(provider.rawValue)/search?\(param)=\(encoded)")
+        let list = json as? [[String: Any]] ?? (json as? [String: Any])?["results"] as? [[String: Any]] ?? []
+        return list.compactMap(FileResult.init)
+    }
+
+    /// Identy streamů, které už u média jsou.
+    func savedIdents(_ provider: Provider, mediaID: String) async -> Set<String> {
+        let json = try? await sendAny("/admin/api/\(provider.rawValue)/saved-idents?media_id=\(mediaID)")
+        return Set((json as? [Any] ?? []).compactMap { $0 as? String })
+    }
+
+    /// Analýza vybraných souborů (MediaInfo na serveru). Nic neukládá; výsledek se uloží přes `commit`.
+    func analyze(_ provider: Provider, mediaID: String, files: [FileResult]) -> AsyncThrowingStream<ImportEvent, Error> {
+        events("/admin/api/\(provider.rawValue)/analyze-selected",
+               body: ["media_id": mediaID, "files": files.map(\.payload)])
+    }
+
+    /// Uloží vybrané streamy z analýzy.
+    func commit(_ provider: Provider, runID: String, idents: [String]) async throws -> Int {
+        let json = try await send("/admin/api/\(provider.rawValue)/auto-add/commit", method: "POST",
                                   body: ["run_id": runID, "idents": idents])
         return json["added"] as? Int ?? idents.count
     }
