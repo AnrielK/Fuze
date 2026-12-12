@@ -343,6 +343,13 @@ final class SCCAccount {
         }
     }
 
+    /// Přihlášení serveru k poskytovateli jménem a heslem (když přihlášení z doplňku propadlo).
+    /// Heslo jde jen na vlastní server, ten se přihlásí a drží jen relaci.
+    func login(_ provider: Provider, username: String, password: String) async throws {
+        try await send("/admin/api/\(provider.rawValue)/login", method: "POST",
+                       body: ["username": username, "password": password])
+    }
+
     /// Chytré hledání podle titulu v databázi (dotazy z názvů a roku, seřazeno podle shody).
     func smartSearch(_ provider: Provider, mediaID: String) async throws -> (results: [FileResult], queries: [String]) {
         let json = try await send("/admin/api/\(provider.rawValue)/smart-search-media", method: "POST",

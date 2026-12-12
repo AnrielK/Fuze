@@ -285,6 +285,10 @@ struct SCCStreamSearchView: View {
     @State private var reviewing = false
     @FocusState private var searchFocused: Bool
     @State private var searching = false
+    @State private var needsLogin = false
+    @State private var loginShown = false
+    @State private var loginName = ""
+    @State private var loginPassword = ""
 
     private func closeSearch() {
         searchFocused = false
@@ -301,6 +305,20 @@ struct SCCStreamSearchView: View {
             LazyVStack(alignment: .leading, spacing: 10) {
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
+                }
+                if needsLogin, !loading {
+                    Button {
+                        loginShown = true
+                    } label: {
+                        Text("Přihlásit k \(provider.title)")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(.white, in: .rect(cornerRadius: 13))
+                    }
+                    .buttonStyle(.plain)
+                    Text("Přihlášení z doplňku propadlo. Server se přihlásí tvým jménem a heslem, heslo neukládá. Natrvalo to spraví nové nastavení doplňku Stream Cinema.")
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
                 }
                 if loading {
@@ -352,7 +370,7 @@ struct SCCStreamSearchView: View {
             .padding(.bottom, 10)
         }
         .overlay {
-            if !loading && results.isEmpty && error == nil {
+            if !loading && results.isEmpty && error == nil && !needsLogin {
                 ContentUnavailableView(manual ? "Nic nenalezeno" : "Žádné soubory", systemImage: "magnifyingglass",
                                        description: Text("Zkus vlastní dotaz nebo jiný zdroj."))
             }
@@ -371,6 +389,14 @@ struct SCCStreamSearchView: View {
             }
         }
         .onChange(of: providerRaw) { Task { await load() } }
+        .alert("Přihlásit k \(provider.title)", isPresented: $loginShown) {
+            TextField("Uživatelské jméno", text: $loginName)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            SecureField("Heslo", text: $loginPassword)
+            Button("Přihlásit") { Task { await providerLogin() } }
+            Button("Zrušit", role: .cancel) { loginPassword = "" }
+        }
         .refreshable { await load() }
         .task { if results.isEmpty { await load() } }
         .safeAreaInset(edge: .bottom) {
@@ -397,10 +423,25 @@ struct SCCStreamSearchView: View {
         }
     }
 
+    private func providerLogin() async {
+        let provider = provider
+        loading = true
+        defer { loginPassword = "" }
+        do {
+            try await SCCAccount.shared.login(provider, username: loginName, password: loginPassword)
+            needsLogin = false
+            await load()
+        } catch {
+            loading = false
+            self.error = error.localizedDescription
+        }
+    }
+
     private func load() async {
         let provider = provider
         loading = true
         error = nil
+        needsLogin = false
         selected = []
         defer { loading = false }
         do {
@@ -420,6 +461,10 @@ struct SCCStreamSearchView: View {
             guard !Task.isCancelled else { return }
             results = []
             self.error = error.localizedDescription
+            let text = error.localizedDescription
+            needsLogin = provider != .hellspy
+                && (text.contains("neplatí") || text.contains("nemá přihlášení") || text.contains("Nepřihlášen")
+                    || text.contains("login-addon") || text.contains("neumí přihlášení"))
         }
     }
 }
