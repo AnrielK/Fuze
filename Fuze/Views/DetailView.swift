@@ -30,8 +30,15 @@ struct DetailView: View {
     /// Správa databáze Stream Cinema (jen přihlášený editor).
     @State private var account = SCCAccount.shared
     @State private var database: DatabaseState = .unknown
-    @State private var importing = false
-    @State private var addingStreams = false
+    /// Okna správy databáze visí na celé stránce, ne na tlačítku: tlačítko po importu nebo
+    /// odhlášení zmizí a okno by přišlo o místo, odkud se otevřelo.
+    @State private var importTarget: SheetTarget?
+    @State private var streamsTarget: SheetTarget?
+
+    struct SheetTarget: Identifiable {
+        let id: String
+        let series: Bool
+    }
     @State private var streamsMode: SCCAddStreamsSheet.Mode = .saved
 
     private var databaseID: String? {
@@ -372,6 +379,23 @@ struct DetailView: View {
             if extendedInfo != MetadataPreferences.extended { extendedInfo = MetadataPreferences.extended }
         }
         // Zdroje se otevírají jako skleněné okno ve stylu vyhledávání.
+        .sheet(item: $importTarget) { target in
+            SCCImportSheet(title: displayName, tmdbID: Int(target.id) ?? 0, series: target.series) { id in
+                database = .present(id)
+                // Nový titul hned i na domovské stránce (jinak až po restartu).
+                CatalogCache.clear()
+                Task { await store.reload() }
+            }
+            .presentationDetents([.medium])
+            .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
+            .interactiveDismissDisabled()
+        }
+        .sheet(item: $streamsTarget) { target in
+            SCCAddStreamsSheet(mediaID: target.id, title: displayName, series: target.series, year: current.year,
+                               mode: streamsMode)
+                .presentationDetents([.large])
+                .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
+        }
         .sheet(item: $shuffled) { context in
             NavigationStack { StreamsView(context: context, modal: true) }
                 .presentationDetents([.large])
@@ -420,7 +444,7 @@ struct DetailView: View {
                 }
             } else if account.can(.editor), database == .missing, let found = info {
                 Button {
-                    importing = true
+                    importTarget = SheetTarget(id: String(found.id), series: found.isSeries)
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "plus.circle.fill")
@@ -432,17 +456,6 @@ struct DetailView: View {
                         .background(.white, in: .rect(cornerRadius: 13))
                 }
                 .buttonStyle(.plain)
-                .sheet(isPresented: $importing) {
-                    SCCImportSheet(title: displayName, tmdbID: found.id, series: found.isSeries) { id in
-                        database = .present(id)
-                        // Nový titul hned i na domovské stránce (jinak až po restartu).
-                        CatalogCache.clear()
-                        Task { await store.reload() }
-                    }
-                    .presentationDetents([.medium])
-                    .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
-                    .interactiveDismissDisabled()
-                }
             } else if let target = playTarget {
                 Button {
                     shuffled = target.context
@@ -494,11 +507,11 @@ struct DetailView: View {
                 Menu {
                     Button {
                         streamsMode = .saved
-                        addingStreams = true
+                        streamsTarget = SheetTarget(id: id, series: current.type == "series")
                     } label: { Label("Streamy", systemImage: "film.stack") }
                     Button {
                         streamsMode = .add
-                        addingStreams = true
+                        streamsTarget = SheetTarget(id: id, series: current.type == "series")
                     } label: { Label("Přidat streamy", systemImage: "plus.rectangle.on.rectangle") }
                 } label: {
                     SquareIcon(symbol: "ellipsis")
@@ -507,12 +520,6 @@ struct DetailView: View {
                 .buttonStyle(.plain)
                 .contentShape(.rect(cornerRadius: 13))
                 .accessibilityLabel("Správa databáze")
-                .sheet(isPresented: $addingStreams) {
-                    SCCAddStreamsSheet(mediaID: id, title: displayName, series: current.type == "series", year: current.year,
-                                        mode: streamsMode)
-                        .presentationDetents([.large])
-                        .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
-                }
             }
         }
     }

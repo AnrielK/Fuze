@@ -138,12 +138,17 @@ final class SCCAccount {
     func sendAny(_ path: String, method: String = "GET", body: [String: Any]? = nil,
                  auth: Bool = true) async throws -> Any {
         var (data, status) = try await perform(try request(path, method: method, body: body, auth: auth))
-        if status == 401, auth, await renew() {
-            (data, status) = try await perform(try request(path, method: method, body: body, auth: auth))
+        if status == 401, auth {
+            switch await renew() {
+            case .renewed: (data, status) = try await perform(try request(path, method: method, body: body, auth: auth))
+            case .rejected: break
+            case .unreachable: throw Failure(message: "Server Stream Cinema neodpovídá, zkus to za chvíli.")
+            }
         }
         let parsed = try? JSONSerialization.jsonObject(with: data)
         guard (200..<300).contains(status) else {
-            if status == 401, auth { clear() }
+            // Odhlásit jen když server odmítl i obnovení (ne při výpadku spojení).
+            if status == 401, auth, token(Self.accessKey) != nil, lastRenewRejected { clear() }
             let json = parsed as? [String: Any] ?? [:]
             throw Failure(message: (json["error"] as? String) ?? (json["message"] as? String)
                           ?? "Server odpověděl chybou \(status).")
@@ -156,20 +161,34 @@ final class SCCAccount {
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
-    private var renewing: Task<Bool, Never>?
+    enum Renewal { case renewed, rejected, unreachable }
+    private var renewing: Task<Renewal, Never>?
+    private var lastRenewRejected = false
 
     /// Nový access token z refresh tokenu; souběžné požadavky čekají na jedno obnovení.
-    private func renew() async -> Bool {
+    /// `rejected` jen když server refresh token odmítl – výpadek spojení neodhlašuje.
+    private func renew() async -> Renewal {
         if let renewing { return await renewing.value }
-        let task = Task { () -> Bool in
-            guard let refresh = token(Self.refreshKey),
-                  let json = try? await send("/admin/api/auth/refresh", method: "POST",
-                                             body: ["refreshToken": refresh], auth: false) else { return false }
-            return (try? store(session: json)) != nil
+        let task = Task { () -> Renewal in
+            guard let refresh = token(Self.refreshKey) else { return .rejected }
+            guard let base = baseURL, let url = URL(string: base.absoluteString + "/admin/api/auth/refresh") else {
+                return .unreachable
+            }
+            var request = URLRequest(url: url, timeoutInterval: 90)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: ["refreshToken": refresh])
+            guard let (data, status) = try? await perform(request) else { return .unreachable }
+            if status == 401 || status == 400 { return .rejected }
+            guard (200..<300).contains(status),
+                  let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  (try? store(session: json)) != nil else { return .unreachable }
+            return .renewed
         }
         renewing = task
         let result = await task.value
         renewing = nil
+        lastRenewRejected = result == .rejected
         return result
     }
 
@@ -222,7 +241,7 @@ final class SCCAccount {
                         return (bytes, (response as? HTTPURLResponse)?.statusCode ?? 0)
                     }
                     var (bytes, status) = try await open()
-                    if status == 401, await renew() { (bytes, status) = try await open() }
+                    if status == 401, await renew() == .renewed { (bytes, status) = try await open() }
                     guard (200..<300).contains(status) else {
                         var data = Data()
                         for try await byte in bytes { data.append(byte) }
@@ -389,7 +408,7 @@ final class SCCAccount {
             return request
         }
         var (data, code) = try await perform(try post())
-        if code == 401, await renew() { (data, code) = try await perform(try post()) }
+        if code == 401, await renew() == .renewed { (data, code) = try await perform(try post()) }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         guard (200..<300).contains(code) else {
             throw Failure(message: json["error"] as? String ?? "Analýza selhala (\(code)).", code: code)
@@ -491,7 +510,7 @@ final class SCCAccount {
         var request = URLRequest(url: url)
         request.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
         var (data, status) = try await perform(request)
-        if status == 401, await renew(), let fresh = token(Self.accessKey) {
+        if status == 401, await renew() == .renewed, let fresh = token(Self.accessKey) {
             request.setValue("Bearer \(fresh)", forHTTPHeaderField: "Authorization")
             (data, status) = try await perform(request)
         }
