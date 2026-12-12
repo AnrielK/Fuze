@@ -31,6 +31,7 @@ struct StreamsView: View {
     /// Torrenty, které TorBox má v mezipaměti (hrají hned).
     @State private var cachedTorrents: Set<String> = []
     @State private var selectedSource: Source.ID?
+    @State private var menuSource: Source.ID?
     private let torbox = TorrentEngine.source == .torbox
     private let torrents = TorrentEngine.canPlay
 
@@ -51,13 +52,26 @@ struct StreamsView: View {
                         StreamCard(stream: source.stream,
                                    cached: torbox ? source.stream.infoHash.map { cachedTorrents.contains($0.lowercased()) } : nil,
                                    torrent: source.stream.infoHash != nil,
-                                   selected: selectedSource == source.id) { open(source) }
+                                   selected: selectedSource == source.id) { showPlayers(source) }
                             .onTapGesture {
                                 withAnimation(.snappy(duration: 0.2)) {
                                     selectedSource = selectedSource == source.id ? nil : source.id
                                 }
                             }
                             .contextMenu { externalPlayers(source.stream) }
+                            // ▶ zvýrazní kartu a nabídne přehrávače (jako podržení).
+                            .confirmationDialog(source.stream.name?.split(separator: "\n").first.map(String.init) ?? "Přehrát",
+                                                isPresented: Binding(get: { menuSource == source.id },
+                                                                     set: { if !$0 { menuSource = nil; selectedSource = nil } }),
+                                                titleVisibility: .hidden) {
+                                if let raw = source.stream.url {
+                                    ForEach(PlaybackPreferences.Player.available) { player in
+                                        Button(player.name) { play(raw, in: player) }
+                                    }
+                                    Button("Kopírovat odkaz") { copyLink(raw) }
+                                }
+                                Button("Zrušit", role: .cancel) {}
+                            }
                     }
                 }
                 ForEach(failed, id: \.self) {
@@ -138,6 +152,13 @@ struct StreamsView: View {
                 Label("Kopírovat odkaz", systemImage: "doc.on.doc")
             }
         }
+    }
+
+    /// ▶: u přímého odkazu nabídka přehrávačů, jinak (torrent, odkaz ven) rovnou otevřít.
+    private func showPlayers(_ source: Source) {
+        guard source.stream.url != nil else { return open(source) }
+        withAnimation(.snappy(duration: 0.2)) { selectedSource = source.id }
+        menuSource = source.id
     }
 
     private func play(_ raw: String, in player: PlaybackPreferences.Player) {
