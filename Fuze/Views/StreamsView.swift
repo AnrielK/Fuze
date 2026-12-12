@@ -113,38 +113,45 @@ struct StreamsView: View {
         }
     }
 
-    /// Předání do externího přehrávače.
+    /// Nabídka po podržení zdroje (jako ve Fusion): přehrávače z Nastavení → Přehrávač a kopírování odkazu.
     @ViewBuilder
     private func externalPlayers(_ stream: StreamItem) -> some View {
         if let raw = stream.url {
-            if PlaybackPreferences.defaultPlayer != .fuze {
-                Button("Přehrát ve Fuze") {
-                    if let source = sources.first(where: { $0.stream.url == raw }) {
-                        playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
-                    }
+            ForEach(PlaybackPreferences.Player.available) { player in
+                Button {
+                    play(raw, in: player)
+                } label: {
+                    Label(player.name, systemImage: player.isInternal ? "play.circle" : "arrow.up.forward.app")
                 }
             }
-            if PlaybackPreferences.defaultPlayer != .aether, PlaybackPreferences.Player.aether.isAvailable {
-                Button("Přehrát v AetherEngine (zkušebně)") {
-                    if let source = sources.first(where: { $0.stream.url == raw }) {
-                        playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
-                        playing?.engine = .aether
-                    }
-                }
+            Divider()
+            Button {
+                copyLink(raw)
+            } label: {
+                Label("Kopírovat odkaz", systemImage: "doc.on.doc")
             }
-            if PlaybackPreferences.defaultPlayer != .vlcKit, PlaybackPreferences.Player.vlcKit.isAvailable {
-                Button("Přehrát ve VLC (v aplikaci)") {
-                    if let source = sources.first(where: { $0.stream.url == raw }) {
-                        playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
-                        playing?.engine = .vlc
-                    }
-                }
+        }
+    }
+
+    private func play(_ raw: String, in player: PlaybackPreferences.Player) {
+        guard player.isInternal else { return openExternal(raw, in: player) }
+        guard let source = sources.first(where: { $0.stream.url == raw }) else { return }
+        playing = Playback(stream: source.stream, addonBase: source.addonBase, context: context)
+        switch player {
+        case .vlcKit: playing?.engine = .vlc
+        case .aether: playing?.engine = .aether
+        default: break
+        }
+    }
+
+    /// Kopíruje odkaz vyžádaný z telefonu (Webshare je vázaný na IP adresu).
+    private func copyLink(_ raw: String) {
+        Task {
+            var link = raw
+            if let url = URL(string: raw), let resolved = try? await StreamResolver.resolve(url) {
+                link = resolved.absoluteString
             }
-            ForEach(PlaybackPreferences.Player.allCases.filter { !$0.isInternal }) { player in
-                if player.url(for: raw) != nil {
-                    Button("Otevřít v \(player.name)") { openExternal(raw, in: player) }
-                }
-            }
+            UIPasteboard.general.string = link
         }
     }
 
@@ -271,7 +278,7 @@ private struct StreamCard: View {
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline).lineLimit(2)
-                ForEach(Array(details.prefix(4).enumerated()), id: \.offset) { _, line in
+                ForEach(Array(details.prefix(6).enumerated()), id: \.offset) { _, line in
                     Text(line).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }
                 if torrent, cached == nil {
