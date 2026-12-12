@@ -667,3 +667,51 @@ struct ReadOnlyRow: View {
             .multilineTextAlignment(stacked ? .leading : .trailing)
     }
 }
+
+// MARK: - Pomocné typy převzaté z iOS-SCC (Platform.swift, Models.swift)
+
+enum MediaType: String, Codable, Hashable {
+    case movie, tvshow, season, episode
+    case unknown
+
+    var label: String {
+        switch self {
+        case .movie: "Film"
+        case .tvshow: "Seriál"
+        case .season: "Sezóna"
+        case .episode: "Epizoda"
+        case .unknown: "Neznámý"
+        }
+    }
+}
+
+enum FieldKeyboard {
+    case `default`, URL, numberPad, decimalPad, emailAddress
+}
+
+enum FieldCapitalization {
+    case never, characters, words, sentences
+}
+
+extension View {
+    @ViewBuilder
+    func fieldKeyboard(_ keyboard: FieldKeyboard) -> some View {
+        switch keyboard {
+        case .default: self.keyboardType(.default)
+        case .URL: self.keyboardType(.URL)
+        case .numberPad: self.keyboardType(.numberPad)
+        case .decimalPad: self.keyboardType(.decimalPad)
+        case .emailAddress: self.keyboardType(.emailAddress)
+        }
+    }
+
+    @ViewBuilder
+    func fieldCapitalization(_ mode: FieldCapitalization) -> some View {
+        switch mode {
+        case .never: self.textInputAutocapitalization(.never)
+        case .characters: self.textInputAutocapitalization(.characters)
+        case .words: self.textInputAutocapitalization(.words)
+        case .sentences: self.textInputAutocapitalization(.sentences)
+        }
+    }
+}
