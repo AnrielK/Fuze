@@ -890,7 +890,6 @@ struct SCCSavedStreamsView: View {
     @State private var deleting: SCCAccount.SavedStream?
     @State private var adding = false
     @State private var selectedID: String?
-    @State private var menuID: String?
     @State private var filter: String?
 
     private var providers: [String] {
@@ -1001,42 +1000,17 @@ struct SCCSavedStreamsView: View {
         }
     }
 
-    private func menuBinding(_ stream: SCCAccount.SavedStream) -> Binding<Bool> {
-        Binding(get: { menuID == stream.id }, set: { if !$0 { menuID = nil; selectedID = nil } })
+    private func select(_ id: String) {
+        withAnimation(.snappy(duration: 0.2)) { selectedID = id }
     }
 
     private func streamRow(_ stream: SCCAccount.SavedStream) -> some View {
+        // Klepnutí, „…“ i podržení stream označí; „…“ a podržení otevřou nabídku úprav.
         SCCSavedStreamCard(stream: stream, selected: selectedID == stream.id) {
-            withAnimation(.snappy(duration: 0.2)) { selectedID = stream.id }
-            menuID = stream.id
+            actions(stream).onAppear { select(stream.id) }
         }
-        .onTapGesture {
-            withAnimation(.snappy(duration: 0.2)) {
-                selectedID = selectedID == stream.id ? nil : stream.id
-            }
-        }
-        .contextMenu { actions(stream) }
-        .confirmationDialog(stream.name,
-                            isPresented: menuBinding(stream),
-                            titleVisibility: .visible) {
-            dialogActions(stream)
-        }
-    }
-
-    /// Stejné úpravy jako v nabídce podržení, pro dialog tlačítka „…“.
-    @ViewBuilder
-    private func dialogActions(_ stream: SCCAccount.SavedStream) -> some View {
-        Button("Přejmenovat") {
-            newName = stream.name
-            renaming = stream
-        }
-        Button(stream.validated ? "Označit jako nefunkční" : "Označit jako funkční") {
-            Task { await change(stream, ["validated": !stream.validated]) }
-        }
-        if account.can(.admin) {
-            Button("Smazat", role: .destructive) { deleting = stream }
-        }
-        Button("Zrušit", role: .cancel) {}
+        .onTapGesture { select(stream.id) }
+        .contextMenu { actions(stream).onAppear { select(stream.id) } }
     }
 
     private func load() async {
@@ -1076,10 +1050,10 @@ struct SCCSavedStreamsView: View {
 
 /// Karta uloženého streamu ve stylu karet zdrojů: pod názvem souboru řádky jako v doplňku
 /// (▣ obraz, ♫ zvuk, ◈ velikost, ⚑ jazyky), úpravy v nabídce tlačítka „…“.
-struct SCCSavedStreamCard: View {
+struct SCCSavedStreamCard<Actions: View>: View {
     let stream: SCCAccount.SavedStream
     var selected = false
-    var menu: () -> Void = {}
+    @ViewBuilder var actions: () -> Actions
 
     private var quality: String {
         let height = max(stream.height ?? 0, (stream.width ?? 0) * 9 / 16)
@@ -1180,7 +1154,9 @@ struct SCCSavedStreamCard: View {
                 }
             }
             Spacer(minLength: 4)
-            Button(action: menu) {
+            Menu {
+                actions()
+            } label: {
                 Image(systemName: "ellipsis")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(selected ? .black : .white)
@@ -1189,6 +1165,7 @@ struct SCCSavedStreamCard: View {
                     .overlay(Circle().stroke(.white.opacity(0.35)))
                     .contentShape(.circle)
             }
+            .menuStyle(.button)
             .buttonStyle(.plain)
             .accessibilityLabel("Upravit stream")
             .padding(.top, 2)

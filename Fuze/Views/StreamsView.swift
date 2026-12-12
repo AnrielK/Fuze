@@ -31,7 +31,6 @@ struct StreamsView: View {
     /// Torrenty, které TorBox má v mezipaměti (hrají hned).
     @State private var cachedTorrents: Set<String> = []
     @State private var selectedSource: Source.ID?
-    @State private var menuSource: Source.ID?
     private let torbox = TorrentEngine.source == .torbox
     private let torrents = TorrentEngine.canPlay
 
@@ -131,43 +130,32 @@ struct StreamsView: View {
         }
     }
 
-    private func playersBinding(_ source: Source) -> Binding<Bool> {
-        Binding(get: { menuSource == source.id }, set: { if !$0 { menuSource = nil; selectedSource = nil } })
+    private func select(_ id: Source.ID) {
+        withAnimation(.snappy(duration: 0.2)) { selectedSource = id }
     }
 
     private func sourceRow(_ source: Source) -> some View {
         // Klepnutí kartu vybere (zvýrazní), přehrává se tlačítkem ▶.
         let hash: String? = source.stream.infoHash?.lowercased()
         let cached: Bool? = torbox ? hash.map { cachedTorrents.contains($0) } : nil
-        let title: String = source.stream.name?.split(separator: "\n").first.map(String.init) ?? "Přehrát"
         return StreamCard(stream: source.stream,
                    cached: cached,
                    torrent: source.stream.infoHash != nil,
-                   selected: selectedSource == source.id) { showPlayers(source) }
+                   selected: selectedSource == source.id) {
+                // ▶ označí stream a pustí ho přehrávačem z Nastavení.
+                select(source.id)
+                open(source)
+            }
             .onTapGesture {
                 withAnimation(.snappy(duration: 0.2)) {
-                    selectedSource = selectedSource == source.id ? nil : source.id
+                    selectedSource = source.id
                 }
             }
-            .contextMenu { externalPlayers(source.stream) }
-            // ▶ zvýrazní kartu a nabídne přehrávače (jako podržení).
-            .confirmationDialog(title, isPresented: playersBinding(source),
-                                titleVisibility: .hidden) {
-                if let raw = source.stream.url {
-                    ForEach(PlaybackPreferences.Player.available) { player in
-                        Button(player.name) { play(raw, in: player) }
-                    }
-                    Button("Kopírovat odkaz") { copyLink(raw) }
-                }
-                Button("Zrušit", role: .cancel) {}
+            // Podržení označí stream a otevře nabídku přehrávačů.
+            .contextMenu {
+                externalPlayers(source.stream)
+                    .onAppear { select(source.id) }
             }
-    }
-
-    /// ▶: u přímého odkazu nabídka přehrávačů, jinak (torrent, odkaz ven) rovnou otevřít.
-    private func showPlayers(_ source: Source) {
-        guard source.stream.url != nil else { return open(source) }
-        withAnimation(.snappy(duration: 0.2)) { selectedSource = source.id }
-        menuSource = source.id
     }
 
     private func play(_ raw: String, in player: PlaybackPreferences.Player) {
