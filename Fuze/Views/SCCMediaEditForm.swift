@@ -39,6 +39,7 @@ struct MediaEditView: View {
 
     var body: some View {
         Form {
+            Group {
             if loaded {
                 identitySection
                 titlesSection
@@ -56,6 +57,8 @@ struct MediaEditView: View {
             } else {
                 ProgressView().frame(maxWidth: .infinity)
             }
+        }
+            .listRowBackground(SCCRowBackground())
         }
         .navigationTitle("Spravovat")
         .navigationBarTitleDisplayMode(.inline)
@@ -303,6 +306,7 @@ struct MediaEditView: View {
         Section {
             NavigationLink {
                 Form {
+            Group {
                     Section {
                         ForEach($doc.cast) { $member in
                             NavigationLink {
@@ -332,6 +336,8 @@ struct MediaEditView: View {
                         Text("Pořadí v seznamu se ukládá do order. Záznam bez jména se zahodí.")
                     }
                 }
+            .listRowBackground(SCCRowBackground())
+        }
                 .sccGlassForm()
                 .navigationTitle("Obsazení")
                 .navigationBarTitleDisplayMode(.inline)
@@ -356,6 +362,7 @@ struct MediaEditView: View {
         Section {
             NavigationLink {
                 Form {
+            Group {
                     Section {
                         ForEach(ThematicList.all) { list in
                             Toggle(isOn: thematicBinding(list.key)) {
@@ -367,6 +374,8 @@ struct MediaEditView: View {
                              + "Sezónní seznamy (Vánoce, Podzim…) jsou vidět jen v jejich období.")
                     }
                 }
+            .listRowBackground(SCCRowBackground())
+        }
                 .sccGlassForm()
                 .navigationTitle("Tematické seznamy")
                 .navigationBarTitleDisplayMode(.inline)
@@ -514,6 +523,7 @@ private struct TranslationEditor: View {
 
     var body: some View {
         Form {
+            Group {
             Section("Jazyk") {
                 TextField("cs", text: $translation.lang)
                     .fieldCapitalization(.never)
@@ -570,6 +580,8 @@ private struct TranslationEditor: View {
                      + "adresou se při uložení zahodí.")
             }
         }
+            .listRowBackground(SCCRowBackground())
+        }
         .sccGlassForm()
         .navigationTitle(translation.lang.isEmpty ? "Překlad" : translation.lang.uppercased())
         .navigationBarTitleDisplayMode(.inline)
@@ -588,6 +600,7 @@ private struct CastEditor: View {
 
     var body: some View {
         Form {
+            Group {
             Section("Herec") {
                 TextField("Jméno", text: $member.name)
                 TextField("Role", text: $member.role)
@@ -606,6 +619,8 @@ private struct CastEditor: View {
             } footer: {
                 Text("Nižší číslo = dřív v seznamu.")
             }
+        }
+            .listRowBackground(SCCRowBackground())
         }
         .sccGlassForm()
         .navigationTitle(member.name.isEmpty ? "Herec" : member.name)
@@ -760,5 +775,12 @@ extension View {
     func sccGlassForm() -> some View {
         scrollContentBackground(.hidden)
             .containerBackground(.clear, for: .navigation)
+    }
+}
+
+/// Světlejší pozadí řádků formulářů a seznamů v oknech – jako karty streamů.
+struct SCCRowBackground: View {
+    var body: some View {
+        Rectangle().fill(.white.opacity(0.07))
     }
 }

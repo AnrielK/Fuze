@@ -224,6 +224,7 @@ private struct SCCChildrenList: View {
 
     var body: some View {
         List {
+            Group {
             if let error {
                 Text(error).foregroundStyle(.secondary)
             } else if let children {
@@ -270,6 +271,8 @@ private struct SCCChildrenList: View {
             } else {
                 ProgressView().frame(maxWidth: .infinity)
             }
+        }
+            .listRowBackground(SCCRowBackground())
         }
         .scrollContentBackground(.hidden)
         .containerBackground(.clear, for: .navigation)
