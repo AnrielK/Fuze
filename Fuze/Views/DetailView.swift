@@ -34,6 +34,11 @@ struct DetailView: View {
     /// odhlášení zmizí a okno by přišlo o místo, odkud se otevřelo.
     @State private var importTarget: SheetTarget?
     @State private var streamsTarget: SheetTarget?
+    @State private var checkTarget: SheetTarget?
+    @State private var editTarget: SheetTarget?
+    @State private var refreshing = false
+    @State private var deletingFromDatabase = false
+    @State private var databaseError: String?
 
     struct SheetTarget: Identifiable {
         let id: String
@@ -379,8 +384,8 @@ struct DetailView: View {
             if extendedInfo != MetadataPreferences.extended { extendedInfo = MetadataPreferences.extended }
         }
         // Zdroje se otevírají jako skleněné okno ve stylu vyhledávání.
-        .sheet(item: $importTarget) { target in
-            SCCImportSheet(title: displayName, tmdbID: Int(target.id) ?? 0, series: target.series) { id in
+        .sheet(item: $importTarget, onDismiss: { refreshing = false }) { target in
+            SCCImportSheet(title: displayName, tmdbID: Int(target.id) ?? 0, series: target.series, updating: refreshing) { id in
                 database = .present(id)
                 // Nový titul hned i na domovské stránce (jinak až po restartu).
                 CatalogCache.clear()
@@ -389,6 +394,40 @@ struct DetailView: View {
             .presentationDetents([.medium])
             .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
             .interactiveDismissDisabled()
+        }
+        .sheet(item: $checkTarget) { target in
+            NavigationStack {
+                SCCCheckStreamsView(mediaID: target.id, title: displayName)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Zavřít", systemImage: "xmark") { checkTarget = nil }
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
+        }
+        .sheet(item: $editTarget) { target in
+            NavigationStack {
+                SCCMediaEditView(mediaID: target.id) {
+                    CatalogCache.clear()
+                    Task { await store.reload() }
+                }
+            }
+            .presentationDetents([.large])
+            .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
+        }
+        .confirmationDialog("Smazat „\(displayName)“ z databáze?", isPresented: $deletingFromDatabase,
+                            titleVisibility: .visible) {
+            Button("Smazat i se streamy", role: .destructive) { Task { await deleteFromDatabase() } }
+        } message: {
+            Text(current.type == "series" ? "Smaže seriál se všemi řadami, díly a streamy. Nejde to vrátit."
+                 : "Smaže film se všemi streamy. Nejde to vrátit.")
+        }
+        .alert("Smazání se nezdařilo", isPresented: Binding(get: { databaseError != nil }, set: { if !$0 { databaseError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(databaseError ?? "")
         }
         .sheet(item: $streamsTarget) { target in
             SCCAddStreamsSheet(mediaID: target.id, title: displayName, series: target.series, year: current.year,
@@ -513,6 +552,25 @@ struct DetailView: View {
                         streamsMode = .add
                         streamsTarget = SheetTarget(id: id, series: current.type == "series")
                     } label: { Label("Přidat streamy", systemImage: "plus.rectangle.on.rectangle") }
+                    Button {
+                        checkTarget = SheetTarget(id: id, series: current.type == "series")
+                    } label: { Label("Zkontrolovat streamy", systemImage: "checkmark.shield") }
+                    Divider()
+                    Button {
+                        editTarget = SheetTarget(id: id, series: current.type == "series")
+                    } label: { Label("Upravit údaje", systemImage: "pencil") }
+                    if let found = info {
+                        Button {
+                            refreshing = true
+                            importTarget = SheetTarget(id: String(found.id), series: found.isSeries)
+                        } label: { Label("Aktualizovat z TMDB", systemImage: "arrow.clockwise") }
+                    }
+                    if account.can(.admin) {
+                        Divider()
+                        Button(role: .destructive) {
+                            deletingFromDatabase = true
+                        } label: { Label("Smazat z databáze", systemImage: "trash") }
+                    }
                 } label: {
                     SquareIcon(symbol: "ellipsis")
                 }
@@ -722,6 +780,18 @@ struct DetailView: View {
             }
         }
         .padding(.horizontal)
+    }
+
+    private func deleteFromDatabase() async {
+        guard let id = databaseID else { return }
+        do {
+            _ = try await account.deleteMedia(id)
+            database = .missing
+            CatalogCache.clear()
+            Task { await store.reload() }
+        } catch {
+            databaseError = error.localizedDescription
+        }
     }
 
     /// Je titul v databázi Stream Cinema? Zjišťuje se jen pro přihlášeného editora.

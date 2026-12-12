@@ -510,6 +510,41 @@ final class SCCAccount {
         try await send("/admin/api/streams/\(id)", method: "DELETE")
     }
 
+    // MARK: Údaje titulu a údržba
+
+    func media(_ id: String) async throws -> [String: Any] {
+        try await send("/admin/api/media/\(id)")
+    }
+
+    /// Úprava libovolných polí (kromě chráněných) – `PATCH /admin/api/media/{id}/full`.
+    func updateMedia(_ id: String, set: [String: Any]) async throws {
+        try await send("/admin/api/media/\(id)/full", method: "PATCH", body: ["set": set])
+    }
+
+    /// Smaže titul i s řadami, díly a streamy (jen admin).
+    func deleteMedia(_ id: String) async throws -> (media: Int, streams: Int) {
+        let json = try await send("/admin/api/media/\(id)", method: "DELETE")
+        return (json["deleted"] as? Int ?? 0, json["deleted_streams"] as? Int ?? 0)
+    }
+
+    func stats() async throws -> [String: Int] {
+        let json = try await send("/admin/api/stats")
+        return json.compactMapValues { $0 as? Int }
+    }
+
+    /// Přepočet agregátů streamů (dostupné kvality, jazyky…) – celá databáze, nebo jeden titul.
+    func recalc(_ mediaID: String? = nil) async throws {
+        try await send("/admin/api/recalc" + (mediaID.map { "/\($0)" } ?? ""), method: "POST")
+    }
+
+    /// Kontrola, zda soubory streamů u poskytovatele pořád existují. Chybějící se označí
+    /// jako nefunkční (nemažou se).
+    func checkStreams(_ provider: Provider, mediaID: String?) -> AsyncThrowingStream<ImportEvent, Error> {
+        var body: [String: Any] = ["delete_missing": false]
+        if let mediaID { body["media_id"] = mediaID }
+        return events("/admin/api/\(provider.rawValue)/check-streams", body: body)
+    }
+
     /// Řady seriálu, nebo díly řady (`/admin/api/media/{id}/children`).
     func children(of mediaID: String) async throws -> [Child] {
         guard let base = baseURL, let url = URL(string: base.absoluteString + "/admin/api/media/\(mediaID)/children"),

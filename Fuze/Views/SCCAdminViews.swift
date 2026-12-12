@@ -29,6 +29,9 @@ struct SCCAccountView: View {
                          ? "U titulu, který v databázi chybí, najdeš v detailu místo Přehrát tlačítko Přidat do databáze."
                          : "Přidávat do databáze může role Editor nebo Admin. Roli mění admin.")
                 }
+                if user.role >= .admin {
+                    SCCMaintenanceSection()
+                }
             } else {
                 Section {
                     TextField("Uživatelské jméno", text: $username)
@@ -79,6 +82,8 @@ struct SCCImportSheet: View {
     let title: String
     let tmdbID: Int
     let series: Bool
+    /// Aktualizace existujícího titulu z TMDB (stejný import, jiné texty).
+    var updating = false
     var onDone: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -101,7 +106,9 @@ struct SCCImportSheet: View {
                 }
                 .font(.title2)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(finished != nil ? "Přidáno do databáze" : error != nil ? "Import se nezdařil" : "Přidávám do databáze")
+                    Text(finished != nil ? (updating ? "Aktualizováno z TMDB" : "Přidáno do databáze")
+                         : error != nil ? (updating ? "Aktualizace se nezdařila" : "Import se nezdařil")
+                         : (updating ? "Aktualizuji z TMDB" : "Přidávám do databáze"))
                         .font(.headline)
                     Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -1263,6 +1270,325 @@ struct SCCSavedStreamCard<Actions: View>: View {
             .menuStyle(.button)
             .buttonStyle(.plain)
             .accessibilityLabel("Upravit stream")
+        }
+    }
+}
+
+/// Údržba databáze pro admina (Nastavení → Účty → Stream Cinema).
+struct SCCMaintenanceSection: View {
+    @State private var stats: [String: Int]?
+    @State private var recalculating = false
+    @State private var message: String?
+    @State private var confirmRecalc = false
+
+    var body: some View {
+        Section {
+            if let stats {
+                LabeledContent("Filmy", value: "\(stats["movies"] ?? 0)")
+                LabeledContent("Seriály", value: "\(stats["tvshows"] ?? 0) · \(stats["episodes"] ?? 0) dílů")
+                LabeledContent("Streamy", value: "\(stats["streams"] ?? 0)")
+            } else {
+                HStack { Text("Načítám…").foregroundStyle(.secondary); Spacer(); ProgressView() }
+            }
+            NavigationLink {
+                SCCCheckStreamsView(mediaID: nil, title: "Kontrola streamů")
+            } label: {
+                Label("Zkontrolovat streamy", systemImage: "checkmark.shield")
+            }
+            Button {
+                confirmRecalc = true
+            } label: {
+                HStack {
+                    Label("Přepočítat údaje o streamech", systemImage: "arrow.triangle.2.circlepath")
+                    if recalculating { Spacer(); ProgressView() }
+                }
+            }
+            .disabled(recalculating)
+            .confirmationDialog("Přepočítat údaje o streamech u všech titulů?", isPresented: $confirmRecalc,
+                                titleVisibility: .visible) {
+                Button("Přepočítat") { Task { await recalc() } }
+            } message: {
+                Text("Kvality, jazyky a datum posledního streamu v katalogu. U velké databáze to chvíli trvá.")
+            }
+        } header: {
+            Text("Údržba")
+        } footer: {
+            Text(message ?? "Kontrola najde streamy, jejichž soubor už u služby není, a označí je jako nefunkční.")
+        }
+        .task { stats = try? await SCCAccount.shared.stats() }
+    }
+
+    private func recalc() async {
+        recalculating = true
+        defer { recalculating = false }
+        do {
+            try await SCCAccount.shared.recalc()
+            message = "Přepočítáno."
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+}
+
+/// Kontrola streamů u Webshare, Fastshare a Hellspy: chybějící soubory se označí jako nefunkční.
+struct SCCCheckStreamsView: View {
+    @Environment(AddonStore.self) private var store
+    let mediaID: String?
+    let title: String
+
+    struct Row: Identifiable {
+        let id: SCCAccount.Provider
+        var status = "čeká"
+        var progress: Double?
+        var done = false
+        var failed = false
+    }
+
+    @State private var rows = SCCAccount.Provider.allCases.map { Row(id: $0) }
+    @State private var running = false
+    @State private var started = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(mediaID == nil
+                     ? "Projde všechny streamy v databázi. Soubory, které už u služby nejsou, se označí jako nefunkční (nemažou se). U velké databáze to trvá dlouho a server úlohu dokončí, i když okno zavřeš."
+                     : "Projde streamy tohoto titulu. Soubory, které už u služby nejsou, se označí jako nefunkční.")
+                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
+                ForEach(rows) { row in
+                    HStack(alignment: .top, spacing: 12) {
+                        Group {
+                            if row.done { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                            else if row.failed { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                            else if running && row.progress != nil { ProgressView() }
+                            else { Image(systemName: "circle.dashed").foregroundStyle(.secondary) }
+                        }
+                        .font(.title3)
+                        .frame(width: 28)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(row.id.title).font(.headline)
+                            Text(row.status).font(.footnote).foregroundStyle(.secondary)
+                            if let progress = row.progress, !row.done, !row.failed {
+                                ProgressView(value: progress).tint(.white)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(14)
+                    .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.22)))
+                }
+            }
+            .padding(.horizontal)
+            .padding(.bottom, 90)
+        }
+        .containerBackground(.clear, for: .navigation)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            if !running {
+                Button {
+                    Task { await run() }
+                } label: {
+                    Text(started ? "Zkontrolovat znovu" : "Spustit kontrolu")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(.white, in: .rect(cornerRadius: 13))
+                }
+                .buttonStyle(.plain)
+                .padding()
+            }
+        }
+        .task { if mediaID != nil && !started { await run() } }
+    }
+
+    private func run() async {
+        running = true
+        started = true
+        rows = SCCAccount.Provider.allCases.map { Row(id: $0) }
+        defer { running = false }
+        var changed = false
+        for index in rows.indices {
+            let provider = rows[index].id
+            rows[index].status = "Kontroluji…"
+            rows[index].progress = 0
+            do {
+                try await SCCAccount.shared.prepare(provider)
+                for try await event in SCCAccount.shared.checkStreams(provider, mediaID: mediaID) {
+                    let raw = event.raw
+                    switch event.step {
+                    case "loaded":
+                        rows[index].status = "Streamů: \(raw["total"] as? Int ?? 0)"
+                    case "progress":
+                        let checked = raw["checked"] as? Int ?? 0, total = max(1, raw["total"] as? Int ?? 1)
+                        rows[index].progress = Double(checked) / Double(total)
+                        rows[index].status = "Zkontrolováno \(checked) z \(total)"
+                    case "invalidated", "deleted":
+                        changed = true
+                    case "done":
+                        let checked = raw["checked"] as? Int ?? 0
+                        let missing = (raw["missing"] as? [Any])?.count ?? raw["invalidated"] as? Int ?? 0
+                        let restored = raw["restored"] as? Int ?? 0
+                        let unknown = raw["unknown"] as? Int ?? 0
+                        var parts = ["zkontrolováno \(checked)"]
+                        parts.append(missing == 0 ? "vše v pořádku" : "nefunkčních \(missing)")
+                        if restored > 0 { parts.append("obnoveno \(restored)"); changed = true }
+                        if unknown > 0 { parts.append("nejisté \(unknown)") }
+                        rows[index].status = parts.joined(separator: " · ")
+                        rows[index].done = true
+                    case "error":
+                        rows[index].status = event.message ?? "Chyba"
+                        rows[index].failed = true
+                    case "warning":
+                        if let message = event.message { rows[index].status = message }
+                    default:
+                        break
+                    }
+                }
+                if !rows[index].done && !rows[index].failed {
+                    rows[index].status = "Spojení skončilo dřív – server kontrolu dokončí sám."
+                    rows[index].failed = true
+                }
+            } catch {
+                rows[index].status = error.localizedDescription
+                rows[index].failed = true
+            }
+        }
+        if changed {
+            CatalogCache.clear()
+            Task { await store.reload() }
+        }
+    }
+}
+
+/// Úprava údajů titulu v databázi: český název a popis, originální název, rok, věk, odkazy.
+struct SCCMediaEditView: View {
+    @Environment(\.dismiss) private var dismiss
+    let mediaID: String
+    var onSaved: () -> Void = {}
+
+    @State private var doc: [String: Any]?
+    @State private var error: String?
+    @State private var saving = false
+
+    @State private var title = ""
+    @State private var plot = ""
+    @State private var originalTitle = ""
+    @State private var year = ""
+    @State private var mpaa = ""
+    @State private var tmdb = ""
+    @State private var imdb = ""
+    @State private var csfd = ""
+
+    var body: some View {
+        Form {
+            if let error {
+                Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            }
+            if doc != nil {
+                Section("Česky") {
+                    TextField("Název", text: $title)
+                    TextField("Popis", text: $plot, axis: .vertical).lineLimit(4...12)
+                }
+                Section("Údaje") {
+                    TextField("Originální název", text: $originalTitle)
+                    TextField("Rok", text: $year).keyboardType(.numberPad)
+                    TextField("Přístupnost (např. 12+)", text: $mpaa)
+                }
+                Section {
+                    TextField("TMDB", text: $tmdb).keyboardType(.numberPad)
+                    TextField("IMDb (tt…)", text: $imdb).textInputAutocapitalization(.never)
+                    TextField("ČSFD", text: $csfd).keyboardType(.numberPad)
+                } header: {
+                    Text("Odkazy")
+                } footer: {
+                    Text("Podle odkazů se titul páruje s TMDB a doplňky. Měň je, jen když jsou špatně.")
+                }
+            } else if error == nil {
+                HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .containerBackground(.clear, for: .navigation)
+        .navigationTitle("Upravit údaje")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Zrušit", systemImage: "xmark") { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                if saving { ProgressView() } else {
+                    Button("Uložit", systemImage: "checkmark") { Task { await save() } }
+                        .disabled(doc == nil)
+                }
+            }
+        }
+        .task { await load() }
+    }
+
+    private static func text(_ value: Any?) -> String {
+        guard let value, !(value is NSNull) else { return "" }
+        return "\(value)"
+    }
+
+    private func load() async {
+        do {
+            let doc = try await SCCAccount.shared.media(mediaID)
+            let labels = doc["info_labels"] as? [String: Any] ?? [:]
+            let services = doc["services"] as? [String: Any] ?? [:]
+            let czech = (doc["i18n_info_labels"] as? [[String: Any]] ?? []).first { $0["lang"] as? String == "cs" }
+            title = Self.text(czech?["title"] ?? labels["title"])
+            plot = Self.text(czech?["plot"] ?? labels["plot"])
+            originalTitle = Self.text(labels["originaltitle"])
+            year = Self.text(labels["year"])
+            mpaa = Self.text(labels["mpaa"])
+            tmdb = Self.text(services["tmdb"])
+            imdb = Self.text(services["imdb"])
+            csfd = Self.text(services["csfd"])
+            self.doc = doc
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func save() async {
+        guard let doc else { return }
+        saving = true
+        defer { saving = false }
+        let labels = doc["info_labels"] as? [String: Any] ?? [:]
+        let services = doc["services"] as? [String: Any] ?? [:]
+        var set: [String: Any] = [:]
+
+        // Český název a popis žijí v poli i18n_info_labels – upraví se jen česká položka.
+        var i18n = doc["i18n_info_labels"] as? [[String: Any]] ?? []
+        let index = i18n.firstIndex { $0["lang"] as? String == "cs" }
+        var czech = index.map { i18n[$0] } ?? ["lang": "cs"]
+        if Self.text(czech["title"]) != title || Self.text(czech["plot"]) != plot {
+            czech["title"] = title
+            czech["plot"] = plot
+            if let index { i18n[index] = czech } else { i18n.append(czech) }
+            set["i18n_info_labels"] = i18n
+        }
+        func put(_ path: String, _ value: String, old: Any?, number: Bool = false) {
+            let trimmed = value.trimmingCharacters(in: .whitespaces)
+            guard trimmed != Self.text(old) else { return }
+            set[path] = number ? (Int(trimmed) as Any? ?? trimmed) : trimmed
+        }
+        put("info_labels.originaltitle", originalTitle, old: labels["originaltitle"])
+        put("info_labels.year", year, old: labels["year"], number: true)
+        put("info_labels.mpaa", mpaa, old: labels["mpaa"])
+        put("services.tmdb", tmdb, old: services["tmdb"])
+        put("services.imdb", imdb, old: services["imdb"])
+        put("services.csfd", csfd, old: services["csfd"])
+
+        guard !set.isEmpty else { return dismiss() }
+        do {
+            try await SCCAccount.shared.updateMedia(mediaID, set: set)
+            onSaved()
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 }
