@@ -564,12 +564,11 @@ struct DetailView: View {
                     Divider()
                     Button {
                         editTarget = SheetTarget(id: id, series: current.type == "series")
-                    } label: { Label("Upravit údaje", systemImage: "pencil") }
-                    if current.type == "series" {
-                        Button {
-                            streamsTarget = SheetTarget(id: id, series: true, mode: .edit)
-                        } label: { Label("Upravit řady a díly", systemImage: "list.number") }
+                    } label: {
+                        Label(current.type == "series" ? "Upravit seriál, sezóny a epizody" : "Upravit údaje",
+                              systemImage: "pencil")
                     }
+
                     if let found = info {
                         Button {
                             refreshing = true

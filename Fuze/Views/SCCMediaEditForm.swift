@@ -43,6 +43,10 @@ struct MediaEditView: View {
             if loaded {
                 identitySection
                 titlesSection
+                // Seriál a sezóna: celý strom k úpravě z jedné stránky.
+                if doc.type == .tvshow || doc.type == .season {
+                    SCCChildrenEditSection(parentID: mediaId, isShow: doc.type == .tvshow, onSaved: onSaved)
+                }
                 basicsSection
                 if doc.showsSeason || doc.showsEpisode { placementSection }
                 if !doc.dateFields.isEmpty { datesSection }
@@ -782,5 +786,102 @@ extension View {
 struct SCCRowBackground: View {
     var body: some View {
         Rectangle().fill(.white.opacity(0.07))
+    }
+}
+
+
+/// Sezóny a epizody v editoru seriálu (u sezóny jen epizody): sezóna se rozbalí na místě
+/// a každá položka otevře svůj editor ve stejném okně.
+struct SCCChildrenEditSection: View {
+    let parentID: String
+    let isShow: Bool
+    var onSaved: () -> Void = {}
+
+    @State private var children: [SCCAccount.Child]?
+    @State private var episodes: [String: [SCCAccount.Child]] = [:]
+    @State private var expanded: Set<String> = []
+    @State private var error: String?
+
+    var body: some View {
+        Section {
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.orange)
+            } else if let children {
+                if children.isEmpty {
+                    Text(isShow ? "Seriál zatím nemá sezóny." : "Sezóna nemá epizody.").foregroundStyle(.secondary)
+                }
+                ForEach(children) { child in
+                    if isShow {
+                        season(child)
+                    } else {
+                        episodeLink(child)
+                    }
+                }
+            } else {
+                HStack { Spacer(); ProgressView(); Spacer() }
+            }
+        } header: {
+            Text(isShow ? "Sezóny a epizody" : "Epizody")
+        } footer: {
+            Text(isShow ? "Rozbal sezónu a klepni na epizodu. Úpravy každé položky se ukládají v jejím editoru."
+                 : "Klepni na epizodu. Úpravy se ukládají v jejím editoru.")
+        }
+        .task {
+            guard children == nil else { return }
+            do { children = try await SCCAccount.shared.children(of: parentID) }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func season(_ child: SCCAccount.Child) -> some View {
+        DisclosureGroup(isExpanded: Binding(
+            get: { expanded.contains(child.id) },
+            set: { open in
+                if open { expanded.insert(child.id) } else { expanded.remove(child.id) }
+            })) {
+            NavigationLink {
+                MediaEditView(mediaId: child.id, onSaved: onSaved)
+            } label: {
+                Label("Upravit sezónu", systemImage: "pencil")
+            }
+            if let list = episodes[child.id] {
+                ForEach(list) { episodeLink($0) }
+            } else {
+                HStack { Spacer(); ProgressView(); Spacer() }
+                    .task {
+                        episodes[child.id] = (try? await SCCAccount.shared.children(of: child.id)) ?? []
+                    }
+            }
+        } label: {
+            HStack {
+                Text(Self.seasonName(child))
+                Spacer()
+                if let count = episodes[child.id]?.count {
+                    Text("\(count) epizod").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func episodeLink(_ child: SCCAccount.Child) -> some View {
+        NavigationLink {
+            MediaEditView(mediaId: child.id, onSaved: onSaved)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Self.episodeName(child)).lineLimit(1)
+                Text(child.streams == 0 ? "bez streamů" : "streamů \(child.streams)")
+                    .font(.caption)
+                    .foregroundStyle(child.streams == 0 ? .orange : .secondary)
+            }
+        }
+    }
+
+    static func seasonName(_ child: SCCAccount.Child) -> String {
+        child.season.map { $0 == 0 ? "Speciály" : "\($0). sezóna" } ?? (child.title ?? "Sezóna")
+    }
+
+    static func episodeName(_ child: SCCAccount.Child) -> String {
+        let code = String(format: "S%02dE%02d", child.season ?? 0, child.episode ?? 0)
+        return child.title.map { "\(code) \($0)" } ?? code
     }
 }
