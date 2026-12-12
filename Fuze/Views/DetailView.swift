@@ -41,10 +41,18 @@ struct DetailView: View {
     @State private var databaseError: String?
 
     struct SheetTarget: Identifiable {
-        let id: String
+        let mediaID: String
         let series: Bool
+        /// Režim je součástí identity: jiný režim = nové okno, ne znovu použité staré.
+        var mode: SCCAddStreamsSheet.Mode = .saved
+        var id: String { "\(mode)|\(mediaID)" }
+
+        init(id: String, series: Bool, mode: SCCAddStreamsSheet.Mode = .saved) {
+            mediaID = id
+            self.series = series
+            self.mode = mode
+        }
     }
-    @State private var streamsMode: SCCAddStreamsSheet.Mode = .saved
 
     private var databaseID: String? {
         if case .present(let id) = database { return id }
@@ -385,7 +393,7 @@ struct DetailView: View {
         }
         // Zdroje se otevírají jako skleněné okno ve stylu vyhledávání.
         .sheet(item: $importTarget, onDismiss: { refreshing = false }) { target in
-            SCCImportSheet(title: displayName, tmdbID: Int(target.id) ?? 0, series: target.series, updating: refreshing) { id in
+            SCCImportSheet(title: displayName, tmdbID: Int(target.mediaID) ?? 0, series: target.series, updating: refreshing) { id in
                 database = .present(id)
                 // Nový titul hned i na domovské stránce (jinak až po restartu).
                 CatalogCache.clear()
@@ -397,7 +405,7 @@ struct DetailView: View {
         }
         .sheet(item: $checkTarget) { target in
             NavigationStack {
-                SCCCheckStreamsView(mediaID: target.id, title: displayName)
+                SCCCheckStreamsView(mediaID: target.mediaID, title: displayName)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Zavřít", systemImage: "xmark") { checkTarget = nil }
@@ -409,7 +417,7 @@ struct DetailView: View {
         }
         .sheet(item: $editTarget) { target in
             NavigationStack {
-                SCCMediaEditView(mediaID: target.id) {
+                SCCMediaEditView(mediaID: target.mediaID) {
                     CatalogCache.clear()
                     Task { await store.reload() }
                 }
@@ -430,8 +438,8 @@ struct DetailView: View {
             Text(databaseError ?? "")
         }
         .sheet(item: $streamsTarget) { target in
-            SCCAddStreamsSheet(mediaID: target.id, title: displayName, series: target.series, year: current.year,
-                               mode: streamsMode)
+            SCCAddStreamsSheet(mediaID: target.mediaID, title: displayName, series: target.series, year: current.year,
+                               mode: target.mode)
                 .presentationDetents([.large])
                 .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
         }
@@ -545,12 +553,10 @@ struct DetailView: View {
             if actionsReady, account.can(.editor), let id = databaseID {
                 Menu {
                     Button {
-                        streamsMode = .saved
-                        streamsTarget = SheetTarget(id: id, series: current.type == "series")
+                        streamsTarget = SheetTarget(id: id, series: current.type == "series", mode: .saved)
                     } label: { Label("Streamy", systemImage: "film.stack") }
                     Button {
-                        streamsMode = .add
-                        streamsTarget = SheetTarget(id: id, series: current.type == "series")
+                        streamsTarget = SheetTarget(id: id, series: current.type == "series", mode: .add)
                     } label: { Label("Přidat streamy", systemImage: "plus.rectangle.on.rectangle") }
                     Button {
                         checkTarget = SheetTarget(id: id, series: current.type == "series")
@@ -561,8 +567,7 @@ struct DetailView: View {
                     } label: { Label("Upravit údaje", systemImage: "pencil") }
                     if current.type == "series" {
                         Button {
-                            streamsMode = .edit
-                            streamsTarget = SheetTarget(id: id, series: true)
+                            streamsTarget = SheetTarget(id: id, series: true, mode: .edit)
                         } label: { Label("Upravit řady a díly", systemImage: "list.number") }
                     }
                     if let found = info {

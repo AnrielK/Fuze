@@ -251,7 +251,9 @@ private struct SCCChildrenList: View {
                         HStack {
                             Text(level == .seasons ? seasonName(child) : episodeName(child)).lineLimit(1)
                             Spacer()
-                            if level == .episodes {
+                            if level == .episodes && mode == .edit {
+                                Image(systemName: "pencil").foregroundStyle(.secondary)
+                            } else if level == .episodes {
                                 Text(child.streams == 0 ? "bez streamů" : "\(child.streams)")
                                     .foregroundStyle(child.streams == 0 ? .orange : .secondary)
                                     .font(.subheadline)
