@@ -559,7 +559,8 @@ struct SCCFileCard: View {
     }
 }
 
-/// Analýza vybraných souborů na serveru (MediaInfo) a uložení zvolených streamů.
+/// Analýza vybraných souborů a uložení zvolených streamů. Karty jako uložené zdroje.
+/// Webshare a Fastshare analyzuje server; Hellspy se stahuje v telefonu a server dostane jen začátek souboru.
 struct SCCStreamReviewView: View {
     @Environment(AddonStore.self) private var store
     let provider: SCCAccount.Provider
@@ -572,19 +573,26 @@ struct SCCStreamReviewView: View {
         let id: String
         let name: String
         let size: Int64?
-        var status: String      // analyzing / would_add / skipped / failed
-        var detail: String?
+        var status = "analyzing"    // analyzing / would_add / skipped / failed
+        var reason: String?
         var score: Int?
+        var height: Int?
+        var lines: [String] = []
+        var badges: [String] = []
+        var fileInfo: [String: Any]?
     }
 
     @State private var phase = "Analyzuji…"
     @State private var candidates: [Candidate] = []
     @State private var selected = Set<String>()
     @State private var runID: String?
+    @State private var finished = false
     @State private var running = false
     @State private var saving = false
     @State private var saved: Int?
     @State private var error: String?
+
+    private var local: Bool { provider == .hellspy }
 
     var body: some View {
         ScrollView {
@@ -597,7 +605,10 @@ struct SCCStreamReviewView: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.bottom, 4)
-                ForEach(candidates) { row($0) }
+                ForEach(candidates) { candidate in
+                    Button { toggle(candidate) } label: { card(candidate) }
+                        .buttonStyle(.plain)
+                }
             }
             .padding(.horizontal)
             .padding(.bottom, 90)
@@ -606,7 +617,7 @@ struct SCCStreamReviewView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            if runID != nil, saved == nil, !running {
+            if finished, saved == nil, !running, candidates.contains(where: { $0.status == "would_add" }) {
                 Button {
                     Task { await save() }
                 } label: {
@@ -627,78 +638,126 @@ struct SCCStreamReviewView: View {
         .task { if candidates.isEmpty && !running { await run() } }
     }
 
-    @ViewBuilder
-    private func row(_ candidate: Candidate) -> some View {
-        let selectable = candidate.status == "would_add" && runID != nil && saved == nil
-        Button {
-            guard selectable else { return }
-            if selected.contains(candidate.id) { selected.remove(candidate.id) } else { selected.insert(candidate.id) }
-        } label: {
-            HStack(alignment: .top, spacing: 12) {
-                Group {
-                    switch candidate.status {
-                    case "analyzing": ProgressView()
-                    case "would_add":
-                        Image(systemName: selected.contains(candidate.id) ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(selected.contains(candidate.id) ? Color.accentColor : .secondary)
-                    case "skipped": Image(systemName: "minus.circle").foregroundStyle(.secondary)
-                    default: Image(systemName: "xmark.circle").foregroundStyle(.red)
-                    }
-                }
-                .frame(width: 22)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(candidate.name).font(.headline).lineLimit(3)
-                        .foregroundStyle(candidate.status == "would_add" || candidate.status == "analyzing" ? .primary : .secondary)
-                    HStack(spacing: 6) {
-                        if let size = candidate.size {
-                            Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
-                        }
-                        if let score = candidate.score { Text("skóre \(score)") }
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
-                    if let detail = candidate.detail {
-                        Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white.opacity(selected.contains(candidate.id) ? 0.12 : 0.06), in: .rect(cornerRadius: 20))
-            .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(selected.contains(candidate.id) ? 0.3 : 0.08)))
-            .contentShape(.rect(cornerRadius: 20))
-        }
-        .buttonStyle(.plain)
+    private func toggle(_ candidate: Candidate) {
+        guard candidate.status == "would_add", finished, saved == nil else { return }
+        if selected.contains(candidate.id) { selected.remove(candidate.id) } else { selected.insert(candidate.id) }
     }
+
+    // MARK: Karta (jako StreamCard v okně zdrojů)
+
+    private func quality(_ candidate: Candidate) -> String? {
+        if let height = candidate.height {
+            switch height {
+            case 1600...: return "4K"
+            case 1300...: return "1440p"
+            case 1000...: return "1080p"
+            case 700...: return "720p"
+            default: return "SD"
+            }
+        }
+        return nil
+    }
+
+    private func card(_ candidate: Candidate) -> some View {
+        let isSelected = selected.contains(candidate.id)
+        let dimmed = candidate.status == "failed" || candidate.status == "skipped"
+        let label = quality(candidate)
+        return HStack(alignment: .top, spacing: 12) {
+            Text(label ?? "–")
+                .font(.system(size: 13, weight: .heavy, design: .rounded))
+                .frame(width: 52, height: 34)
+                .background(.white.opacity(label == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(candidate.name).font(.headline).lineLimit(2)
+                let top = [candidate.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) },
+                           candidate.score.map { "skóre \($0)" }].compactMap { $0 }.joined(separator: " · ")
+                if !top.isEmpty { Text(top).font(.footnote).foregroundStyle(.secondary) }
+                ForEach(Array(candidate.lines.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if let reason = candidate.reason {
+                    Text(reason).font(.footnote)
+                        .foregroundStyle(candidate.status == "failed" ? .red : .secondary).lineLimit(3)
+                }
+                if !candidate.badges.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(candidate.badges, id: \.self) { badge in
+                            Text(badge)
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(.white.opacity(0.1), in: .capsule)
+                                .overlay(Capsule().stroke(.white.opacity(0.15)))
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 4)
+            Group {
+                switch candidate.status {
+                case "analyzing": ProgressView()
+                case "would_add":
+                    Image(systemName: saved != nil && isSelected ? "checkmark.seal.fill" : isSelected ? "checkmark" : "plus")
+                        .foregroundStyle(saved != nil && isSelected ? .green : isSelected ? .black : .white)
+                case "skipped": Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
+                default: Image(systemName: "xmark").foregroundStyle(.red)
+                }
+            }
+            .font(.subheadline.weight(.bold))
+            .frame(width: 36, height: 36)
+            .background(isSelected && saved == nil ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.12)), in: .circle)
+            .padding(.top, 2)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white.opacity(isSelected ? 0.12 : 0.06), in: .rect(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(isSelected ? 0.3 : 0.08)))
+        .opacity(dimmed ? 0.6 : 1)
+        .contentShape(.rect(cornerRadius: 20))
+    }
+
+    // MARK: Analýza
 
     private func run() async {
         running = true
         error = nil
-        defer { running = false }
+        candidates = files.map { Candidate(id: $0.id, name: $0.name, size: $0.size) }
+        defer { running = false; finished = true }
+        if local { await runLocal() } else { await runServer() }
+        let ready = candidates.filter { $0.status == "would_add" }.count
+        if error == nil {
+            phase = ready == 0 ? "Žádný soubor nejde uložit." : "Hotovo – k uložení \(ready). Vyber, co uložit."
+        }
+    }
+
+    private func runServer() async {
         do {
             try await SCCAccount.shared.prepare(provider)
             for try await event in SCCAccount.shared.analyze(provider, mediaID: mediaID, files: files) {
                 let raw = event.raw
                 switch event.step {
                 case "analyzing":
-                    guard let ident = raw["ident"] as? String else { break }
                     phase = "Analyzuji \(raw["idx"] as? Int ?? 0). z \(raw["total"] as? Int ?? files.count)…"
-                    if !candidates.contains(where: { $0.id == ident }) {
-                        candidates.append(Candidate(id: ident, name: raw["name"] as? String ?? ident,
-                                                    size: (raw["size"] as? NSNumber)?.int64Value, status: "analyzing"))
-                    }
                 case "result":
                     guard let ident = raw["ident"] as? String,
                           let index = candidates.firstIndex(where: { $0.id == ident }) else { break }
                     let status = raw["status"] as? String ?? "failed"
                     candidates[index].status = status
                     candidates[index].score = (raw["score"] as? NSNumber)?.intValue
-                    candidates[index].detail = status == "would_add" ? Self.summary(raw) : raw["reason"] as? String
-                    if status == "would_add" { selected.insert(ident) }
+                    if status == "would_add" {
+                        let video = raw["video"] as? [String: Any] ?? [:]
+                        apply(video: video, audioLanguages: (raw["audio_langs"] as? [Any])?.compactMap { $0 as? String } ?? [],
+                              audioCodecs: [], subtitles: (raw["subtitles"] as? [Any])?.count ?? 0, to: index)
+                        let warnings = ([raw["warn"] as? String] + (raw["warnings"] as? [String] ?? []).map { Optional($0) })
+                            .compactMap { $0 }.filter { !$0.isEmpty }
+                        if !warnings.isEmpty { candidates[index].reason = warnings.joined(separator: "; ") }
+                        selected.insert(ident)
+                    } else {
+                        candidates[index].reason = Self.reason(raw["reason"] as? String)
+                    }
                 case "done":
                     runID = raw["run_id"] as? String
-                    let ready = candidates.filter { $0.status == "would_add" }.count
-                    phase = ready == 0 ? "Žádný soubor nejde uložit." : "Hotovo – k uložení \(ready). Vyber, co uložit."
                 case "error":
                     error = event.message ?? "Neznámá chyba"
                 default:
@@ -708,14 +767,90 @@ struct SCCStreamReviewView: View {
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
         }
+        for index in candidates.indices where candidates[index].status == "analyzing" {
+            candidates[index].status = "failed"
+            candidates[index].reason = "Analýza nedoběhla."
+        }
+    }
+
+    private func runLocal() async {
+        let saved = await SCCAccount.shared.savedIdents(provider, mediaID: mediaID)
+        for (number, file) in files.enumerated() {
+            guard let index = candidates.firstIndex(where: { $0.id == file.id }) else { continue }
+            phase = "Analyzuji \(number + 1). z \(files.count)…"
+            if saved.contains(file.id) {
+                candidates[index].status = "skipped"
+                candidates[index].reason = "Stream už je uložen."
+                continue
+            }
+            do {
+                let info = try await SCCAccount.shared.analyzeHead(of: file)
+                let video = info["video"] as? [String: Any] ?? [:]
+                let audio = info["audio"] as? [[String: Any]] ?? []
+                candidates[index].fileInfo = info
+                candidates[index].status = "would_add"
+                apply(video: video, audioLanguages: audio.compactMap { $0["language"] as? String },
+                      audioCodecs: audio.compactMap { ($0["format"] ?? $0["codec"]) as? String },
+                      subtitles: (info["subtitles"] as? [Any])?.count ?? 0, to: index)
+                selected.insert(file.id)
+            } catch {
+                candidates[index].status = "failed"
+                candidates[index].reason = Self.reason(error.localizedDescription)
+            }
+        }
+    }
+
+    private func apply(video: [String: Any], audioLanguages: [String], audioCodecs: [String], subtitles: Int, to index: Int) {
+        let height = (video["height"] as? NSNumber)?.intValue ?? Int(video["height"] as? String ?? "")
+        let width = (video["width"] as? NSNumber)?.intValue ?? Int(video["width"] as? String ?? "")
+        // Širokoúhlý 4K má výšku jen ~1600 px; rozhoduje i šířka.
+        candidates[index].height = max(height ?? 0, width.map { $0 * 9 / 16 } ?? 0)
+        var lines: [String] = []
+        let codec = ((video["codec"] ?? video["format"]) as? String)?.uppercased()
+        let picture = [width.flatMap { w in height.map { "\(w)×\($0)" } }, codec].compactMap { $0 }.joined(separator: " ")
+        if !picture.isEmpty { lines.append(picture) }
+        var sound = audioLanguages.isEmpty ? [] : ["zvuk " + audioLanguages.joined(separator: ", ")]
+        if subtitles > 0 { sound.append("titulky \(subtitles)") }
+        if !sound.isEmpty { lines.append(sound.joined(separator: " · ")) }
+        candidates[index].lines = lines
+
+        var badges: [String] = []
+        let hdr = "\(video["hdr"] ?? "")".lowercased()
+        if hdr.contains("dolby") || hdr.contains("dv") { badges.append("DV") }
+        if hdr.contains("hdr10+") { badges.append("HDR10+") }
+        else if hdr.contains("hdr") || hdr.contains("pq") || hdr.contains("hlg") || hdr == "1" || hdr == "true" { badges.append("HDR") }
+        if codec == "HEVC" || codec == "AV1" { badges.append(codec!) }
+        let codecs = audioCodecs.map { $0.uppercased() }
+        if codecs.contains(where: { $0.contains("TRUEHD") || $0.contains("MLP") }) { badges.append("TrueHD") }
+        else if codecs.contains(where: { $0.contains("EAC3") || $0.contains("E-AC-3") }) { badges.append("E-AC-3") }
+        if audioLanguages.contains(where: { $0.hasPrefix("cs") || $0.hasPrefix("cz") }) { badges.append("CZ") }
+        candidates[index].badges = badges
+    }
+
+    /// Srozumitelný důvod místo technické hlášky.
+    private static func reason(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        if raw.contains("File not found") { return "Soubor už na Webshare není (smazaný nebo zablokovaný)." }
+        if raw.contains("429") { return "Poskytovatel omezuje stahování (HTTP 429), zkus to za pár minut." }
+        if raw.contains("stream už je uložen") { return "Stream už je uložen." }
+        return raw.replacingOccurrences(of: "analýza selhala: ", with: "Analýza selhala: ")
     }
 
     private func save() async {
-        guard let runID else { return }
         saving = true
         defer { saving = false }
         do {
-            let count = try await SCCAccount.shared.commit(provider, runID: runID, idents: Array(selected))
+            var count = 0
+            if local {
+                for candidate in candidates where selected.contains(candidate.id) {
+                    guard let file = files.first(where: { $0.id == candidate.id }), let info = candidate.fileInfo else { continue }
+                    try await SCCAccount.shared.addStream(provider, mediaID: mediaID, file: file, fileInfo: info)
+                    count += 1
+                }
+            } else {
+                guard let runID else { throw SCCAccount.Failure(message: "Výsledky analýzy vypršely, spusť ji znovu.") }
+                count = try await SCCAccount.shared.commit(provider, runID: runID, idents: Array(selected))
+            }
             saved = count
             phase = count == 1 ? "Uložen 1 stream." : "Uloženo \(count) streamů."
             onSaved()
@@ -724,23 +859,5 @@ struct SCCStreamReviewView: View {
         } catch {
             self.error = error.localizedDescription
         }
-    }
-
-    /// „2160p HEVC HDR · cs, en · titulky 3".
-    private static func summary(_ raw: [String: Any]) -> String {
-        var parts: [String] = []
-        if let video = raw["video"] as? [String: Any] {
-            var line: [String] = []
-            if let height = (video["height"] as? NSNumber)?.intValue { line.append("\(height)p") }
-            if let codec = video["codec"] as? String { line.append(codec.uppercased()) }
-            if let hdr = video["hdr"] as? String, !hdr.isEmpty { line.append(hdr) }
-            if !line.isEmpty { parts.append(line.joined(separator: " ")) }
-        }
-        let langs = (raw["audio_langs"] as? [Any])?.compactMap { $0 as? String } ?? []
-        if !langs.isEmpty { parts.append(langs.joined(separator: ", ")) }
-        if let subs = raw["subtitles"] as? [Any], !subs.isEmpty { parts.append("titulky \(subs.count)") }
-        if let warn = raw["warn"] as? String, !warn.isEmpty { parts.append(warn) }
-        if let warnings = raw["warnings"] as? [String], !warnings.isEmpty { parts.append(warnings.joined(separator: "; ")) }
-        return parts.joined(separator: " · ")
     }
 }

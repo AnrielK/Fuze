@@ -359,6 +359,46 @@ final class SCCAccount {
         return json["added"] as? Int ?? idents.count
     }
 
+    /// Analýza začátku souboru staženého v telefonu (MediaInfo na serveru). Server sám
+    /// soubor nestahuje – u Hellspy jeho sdílená IP narážela na limit (HTTP 429).
+    func analyzeHead(of file: FileResult) async throws -> [String: Any] {
+        guard let link = file.downloadURL, let url = URL(string: link) else {
+            throw Failure(message: "Soubor nemá odkaz ke stažení.")
+        }
+        var download = URLRequest(url: url, timeoutInterval: 60)
+        download.setValue("bytes=0-\(6 * 1024 * 1024 - 1)", forHTTPHeaderField: "Range")
+        let (head, response) = try await URLSession.shared.data(for: download)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 429 { throw Failure(message: "Hellspy omezuje stahování (HTTP 429), zkus to za pár minut.") }
+        guard (200..<300).contains(status), !head.isEmpty else {
+            throw Failure(message: "Soubor nejde stáhnout (HTTP \(status)).")
+        }
+        let limited = head.prefix(8 * 1024 * 1024 - 1)
+
+        func post() throws -> URLRequest {
+            var request = try request("/admin/api/analysis/mediainfo-blob", method: "POST", body: nil, auth: true)
+            request.timeoutInterval = 120
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(limited)
+            return request
+        }
+        var (data, code) = try await perform(try post())
+        if code == 401, await renew() { (data, code) = try await perform(try post()) }
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        guard (200..<300).contains(code) else {
+            throw Failure(message: json["error"] as? String ?? "Analýza selhala (\(code)).")
+        }
+        return json
+    }
+
+    /// Uloží jeden stream s výsledkem analýzy (`/admin/api/<zdroj>/add-stream`).
+    func addStream(_ provider: Provider, mediaID: String, file: FileResult, fileInfo: [String: Any]) async throws {
+        var body = file.payload
+        body["media_id"] = mediaID
+        body["fileInfo"] = fileInfo.filter { $0.key != "debug" && $0.key != "ok" }
+        try await send("/admin/api/\(provider.rawValue)/add-stream", method: "POST", body: body)
+    }
+
     /// Řady seriálu, nebo díly řady (`/admin/api/media/{id}/children`).
     func children(of mediaID: String) async throws -> [Child] {
         guard let base = baseURL, let url = URL(string: base.absoluteString + "/admin/api/media/\(mediaID)/children"),
