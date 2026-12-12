@@ -19,6 +19,13 @@ struct AddonClient {
         return URLSession(configuration: config)
     }()
 
+    /// Zahodí odpovědi uložené podle Cache-Control (scc-api posílá u katalogů max-age=300),
+    /// aby se změna v databázi ukázala hned.
+    static func clearHTTPCache() {
+        session.configuration.urlCache?.removeAllCachedResponses()
+        URLCache.shared.removeAllCachedResponses()
+    }
+
     /// Přijme adresu manifestu, kořen addonu i odkaz `stremio://` a vrátí kořen bez koncového lomítka.
     static func baseURL(from input: String) throws -> String {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines)

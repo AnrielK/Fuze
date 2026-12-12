@@ -213,7 +213,10 @@ enum CatalogCache {
         return items
     }
 
-    static func clear() { entries = [:] }
+    static func clear() {
+        entries = [:]
+        AddonClient.clearHTTPCache()
+    }
 }
 
 /// Obrázky a údaje pro karty; každý titul se načte jen jednou.
