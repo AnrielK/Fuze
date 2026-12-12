@@ -447,6 +447,7 @@ final class SCCAccount {
         let audio: [(language: String?, codec: String?, channels: String?)]
         let subtitles: [String?]
         let score: Int?
+        let duration: Double?
 
         init?(_ json: [String: Any]) {
             guard let id = SCCAccount.objectID(json["_id"]) else { return nil }
@@ -466,6 +467,7 @@ final class SCCAccount {
             }
             subtitles = (json["subtitles"] as? [[String: Any]] ?? []).map { $0["language"] as? String }
             score = int(json["auto_score"])
+            duration = (video["duration"] as? NSNumber)?.doubleValue
         }
     }
 
