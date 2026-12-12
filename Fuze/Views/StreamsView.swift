@@ -48,30 +48,7 @@ struct StreamsView: View {
                             .padding(.top, 10)
                     }
                     ForEach(sources.filter { $0.group == group }) { source in
-                        // Klepnutí kartu vybere (zvýrazní), přehrává se tlačítkem ▶.
-                        StreamCard(stream: source.stream,
-                                   cached: torbox ? source.stream.infoHash.map { cachedTorrents.contains($0.lowercased()) } : nil,
-                                   torrent: source.stream.infoHash != nil,
-                                   selected: selectedSource == source.id) { showPlayers(source) }
-                            .onTapGesture {
-                                withAnimation(.snappy(duration: 0.2)) {
-                                    selectedSource = selectedSource == source.id ? nil : source.id
-                                }
-                            }
-                            .contextMenu { externalPlayers(source.stream) }
-                            // ▶ zvýrazní kartu a nabídne přehrávače (jako podržení).
-                            .confirmationDialog(source.stream.name?.split(separator: "\n").first.map(String.init) ?? "Přehrát",
-                                                isPresented: Binding(get: { menuSource == source.id },
-                                                                     set: { if !$0 { menuSource = nil; selectedSource = nil } }),
-                                                titleVisibility: .hidden) {
-                                if let raw = source.stream.url {
-                                    ForEach(PlaybackPreferences.Player.available) { player in
-                                        Button(player.name) { play(raw, in: player) }
-                                    }
-                                    Button("Kopírovat odkaz") { copyLink(raw) }
-                                }
-                                Button("Zrušit", role: .cancel) {}
-                            }
+                        sourceRow(source)
                     }
                 }
                 ForEach(failed, id: \.self) {
@@ -152,6 +129,38 @@ struct StreamsView: View {
                 Label("Kopírovat odkaz", systemImage: "doc.on.doc")
             }
         }
+    }
+
+    private func playersBinding(_ source: Source) -> Binding<Bool> {
+        Binding(get: { menuSource == source.id }, set: { if !$0 { menuSource = nil; selectedSource = nil } })
+    }
+
+    private func sourceRow(_ source: Source) -> some View {
+        // Klepnutí kartu vybere (zvýrazní), přehrává se tlačítkem ▶.
+        let hash: String? = source.stream.infoHash?.lowercased()
+        let cached: Bool? = torbox ? hash.map { cachedTorrents.contains($0) } : nil
+        let title: String = source.stream.name?.split(separator: "\n").first.map(String.init) ?? "Přehrát"
+        return StreamCard(stream: source.stream,
+                   cached: cached,
+                   torrent: source.stream.infoHash != nil,
+                   selected: selectedSource == source.id) { showPlayers(source) }
+            .onTapGesture {
+                withAnimation(.snappy(duration: 0.2)) {
+                    selectedSource = selectedSource == source.id ? nil : source.id
+                }
+            }
+            .contextMenu { externalPlayers(source.stream) }
+            // ▶ zvýrazní kartu a nabídne přehrávače (jako podržení).
+            .confirmationDialog(title, isPresented: playersBinding(source),
+                                titleVisibility: .hidden) {
+                if let raw = source.stream.url {
+                    ForEach(PlaybackPreferences.Player.available) { player in
+                        Button(player.name) { play(raw, in: player) }
+                    }
+                    Button("Kopírovat odkaz") { copyLink(raw) }
+                }
+                Button("Zrušit", role: .cancel) {}
+            }
     }
 
     /// ▶: u přímého odkazu nabídka přehrávačů, jinak (torrent, odkaz ven) rovnou otevřít.

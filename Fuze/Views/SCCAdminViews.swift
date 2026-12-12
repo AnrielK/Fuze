@@ -924,22 +924,7 @@ struct SCCSavedStreamsView: View {
                                 .padding(.top, 10)
                         }
                         ForEach(streams.filter { $0.provider == provider }) { stream in
-                            SCCSavedStreamCard(stream: stream, selected: selectedID == stream.id) {
-                                withAnimation(.snappy(duration: 0.2)) { selectedID = stream.id }
-                                menuID = stream.id
-                            }
-                            .onTapGesture {
-                                withAnimation(.snappy(duration: 0.2)) {
-                                    selectedID = selectedID == stream.id ? nil : stream.id
-                                }
-                            }
-                            .contextMenu { actions(stream) }
-                            .confirmationDialog(stream.name,
-                                                isPresented: Binding(get: { menuID == stream.id },
-                                                                     set: { if !$0 { menuID = nil; selectedID = nil } }),
-                                                titleVisibility: .visible) {
-                                dialogActions(stream)
-                            }
+                            streamRow(stream)
                         }
                     }
                 } else if error == nil {
@@ -1013,6 +998,28 @@ struct SCCSavedStreamsView: View {
         }
         if account.can(.admin) {
             Button(role: .destructive) { deleting = stream } label: { Label("Smazat", systemImage: "trash") }
+        }
+    }
+
+    private func menuBinding(_ stream: SCCAccount.SavedStream) -> Binding<Bool> {
+        Binding(get: { menuID == stream.id }, set: { if !$0 { menuID = nil; selectedID = nil } })
+    }
+
+    private func streamRow(_ stream: SCCAccount.SavedStream) -> some View {
+        SCCSavedStreamCard(stream: stream, selected: selectedID == stream.id) {
+            withAnimation(.snappy(duration: 0.2)) { selectedID = stream.id }
+            menuID = stream.id
+        }
+        .onTapGesture {
+            withAnimation(.snappy(duration: 0.2)) {
+                selectedID = selectedID == stream.id ? nil : stream.id
+            }
+        }
+        .contextMenu { actions(stream) }
+        .confirmationDialog(stream.name,
+                            isPresented: menuBinding(stream),
+                            titleVisibility: .visible) {
+            dialogActions(stream)
         }
     }
 
