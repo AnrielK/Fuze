@@ -161,17 +161,23 @@ struct SCCImportSheet: View {
 }
 
 /// Přidat streamy: u filmu rovnou test, u seriálu nejdřív výběr řady a dílu.
+/// Správa streamů titulu: uložené streamy, nebo rovnou hledání nových. U seriálu nejdřív díl.
 struct SCCAddStreamsSheet: View {
+    enum Mode { case saved, add }
     let mediaID: String
     let title: String
     let series: Bool
     var year: String? = nil
+    var mode: Mode = .add
 
     var body: some View {
         NavigationStack {
             Group {
                 if series {
-                    SCCChildrenList(parentID: mediaID, title: title, showTitle: title, level: .seasons)
+                    SCCChildrenList(parentID: mediaID, title: title, showTitle: title, level: .seasons, mode: mode)
+                } else if mode == .saved {
+                    SCCSavedStreamsView(mediaID: mediaID, title: title,
+                                        terms: [title] + (year.map { ["\(title) \($0)"] } ?? []))
                 } else {
                     SCCStreamSearchView(mediaID: mediaID, title: title,
                                         terms: [title] + (year.map { ["\(title) \($0)"] } ?? []))
@@ -199,6 +205,7 @@ private struct SCCChildrenList: View {
     let title: String
     let showTitle: String
     let level: Level
+    var mode: SCCAddStreamsSheet.Mode = .add
 
     @State private var children: [SCCAccount.Child]?
     @State private var error: String?
@@ -215,10 +222,15 @@ private struct SCCChildrenList: View {
                 ForEach(children) { child in
                     NavigationLink {
                         if level == .seasons {
-                            SCCChildrenList(parentID: child.id, title: seasonName(child), showTitle: showTitle, level: .episodes)
+                            SCCChildrenList(parentID: child.id, title: seasonName(child), showTitle: showTitle,
+                                            level: .episodes, mode: mode)
                         } else {
-                            SCCStreamSearchView(mediaID: child.id, title: "\(title) · \(episodeName(child))",
-                                                terms: [showTitle + String(format: " S%02dE%02d", child.season ?? 0, child.episode ?? 0)])
+                            let terms = [showTitle + String(format: " S%02dE%02d", child.season ?? 0, child.episode ?? 0)]
+                            if mode == .saved {
+                                SCCSavedStreamsView(mediaID: child.id, title: "\(title) · \(episodeName(child))", terms: terms)
+                            } else {
+                                SCCStreamSearchView(mediaID: child.id, title: "\(title) · \(episodeName(child))", terms: terms)
+                            }
                         }
                     } label: {
                         HStack {
@@ -860,5 +872,223 @@ struct SCCStreamReviewView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+/// Uložené streamy titulu: karty jako v okně zdrojů, úprava názvu, označení neplatného a smazání (admin).
+struct SCCSavedStreamsView: View {
+    @Environment(AddonStore.self) private var store
+    let mediaID: String
+    let title: String
+    let terms: [String]
+
+    @State private var account = SCCAccount.shared
+    @State private var streams: [SCCAccount.SavedStream]?
+    @State private var error: String?
+    @State private var renaming: SCCAccount.SavedStream?
+    @State private var newName = ""
+    @State private var deleting: SCCAccount.SavedStream?
+    @State private var adding = false
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
+                }
+                if let streams {
+                    ForEach(streams) { stream in
+                        SCCSavedStreamCard(stream: stream)
+                            .contextMenu { actions(stream) }
+                    }
+                } else if error == nil {
+                    ForEach(0..<3, id: \.self) { _ in SCCFileCard.placeholder }
+                }
+            }
+            .padding(.horizontal)
+            .padding(.bottom, 24)
+        }
+        .overlay {
+            if streams?.isEmpty == true {
+                ContentUnavailableView {
+                    Label("Žádné streamy", systemImage: "film.stack")
+                } description: {
+                    Text("Titul zatím nemá uložený žádný stream.")
+                } actions: {
+                    Button("Přidat streamy") { adding = true }
+                }
+            }
+        }
+        .containerBackground(.clear, for: .navigation)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Přidat streamy", systemImage: "plus") { adding = true }
+            }
+        }
+        .navigationDestination(isPresented: $adding) {
+            SCCStreamSearchView(mediaID: mediaID, title: title, terms: terms)
+        }
+        .onChange(of: adding) { _, new in if !new { Task { await load() } } }
+        .refreshable { await load() }
+        .task { if streams == nil { await load() } }
+        .alert("Přejmenovat stream", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Název", text: $newName)
+            Button("Uložit") {
+                if let stream = renaming { Task { await change(stream, ["name": newName]) } }
+            }
+            Button("Zrušit", role: .cancel) {}
+        }
+        .confirmationDialog("Smazat stream?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { stream in
+            Button("Smazat", role: .destructive) { Task { await delete(stream) } }
+        } message: { stream in
+            Text(stream.name)
+        }
+    }
+
+    @ViewBuilder
+    private func actions(_ stream: SCCAccount.SavedStream) -> some View {
+        Button {
+            newName = stream.name
+            renaming = stream
+        } label: { Label("Přejmenovat", systemImage: "pencil") }
+        Button {
+            Task { await change(stream, ["validated": !stream.validated]) }
+        } label: {
+            stream.validated
+                ? Label("Označit jako nefunkční", systemImage: "eye.slash")
+                : Label("Označit jako funkční", systemImage: "checkmark.circle")
+        }
+        if account.can(.admin) {
+            Button(role: .destructive) { deleting = stream } label: { Label("Smazat", systemImage: "trash") }
+        }
+    }
+
+    private func load() async {
+        do {
+            streams = try await account.streams(mediaID: mediaID)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func change(_ stream: SCCAccount.SavedStream, _ fields: [String: Any]) async {
+        do {
+            try await account.updateStream(stream.id, fields: fields)
+            await load()
+            refreshHome()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func delete(_ stream: SCCAccount.SavedStream) async {
+        do {
+            try await account.deleteStream(stream.id)
+            streams?.removeAll { $0.id == stream.id }
+            refreshHome()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func refreshHome() {
+        CatalogCache.clear()
+        Task { await store.reload() }
+    }
+}
+
+/// Karta uloženého streamu ve stylu karet zdrojů.
+struct SCCSavedStreamCard: View {
+    let stream: SCCAccount.SavedStream
+
+    private var quality: String {
+        let height = max(stream.height ?? 0, (stream.width ?? 0) * 9 / 16)
+        switch height {
+        case 1600...: return "4K"
+        case 1300...: return "1440p"
+        case 1000...: return "1080p"
+        case 700...: return "720p"
+        case 1...: return "SD"
+        default: return "–"
+        }
+    }
+
+    private var lines: [String] {
+        var out: [String] = []
+        let provider = ["webshare": "Webshare", "fastshare": "Fastshare", "hellspy": "Hellspy"][stream.provider] ?? stream.provider
+        out.append([provider, stream.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) },
+                    stream.score.map { "skóre \($0)" }].compactMap { $0 }.joined(separator: " · "))
+        let languages = stream.audio.compactMap(\.language)
+        var sound: [String] = []
+        if !languages.isEmpty { sound.append("zvuk " + languages.joined(separator: ", ")) }
+        let subtitleLanguages = stream.subtitles.compactMap { $0 }
+        if !stream.subtitles.isEmpty {
+            sound.append("titulky " + (subtitleLanguages.isEmpty ? "\(stream.subtitles.count)" : subtitleLanguages.joined(separator: ", ")))
+        }
+        if !sound.isEmpty { out.append(sound.joined(separator: " · ")) }
+        return out
+    }
+
+    private var badges: [String] {
+        var list: [String] = []
+        let hdr = (stream.hdr ?? "").lowercased()
+        if hdr.contains("dolby") || hdr.contains("dv") { list.append("DV") }
+        if hdr.contains("hdr10+") { list.append("HDR10+") }
+        else if hdr.contains("hdr") || hdr.contains("pq") || hdr.contains("hlg") || hdr == "1" || hdr == "true" { list.append("HDR") }
+        if let codec = stream.codec?.uppercased(), codec == "HEVC" || codec == "AV1" { list.append(codec) }
+        let codecs = stream.audio.compactMap { $0.codec?.uppercased() }
+        if codecs.contains(where: { $0.contains("TRUEHD") || $0.contains("MLP") }) { list.append("TrueHD") }
+        else if codecs.contains(where: { $0.contains("EAC3") }) { list.append("E-AC-3") }
+        if stream.audio.contains(where: { $0.language == "cs" }) { list.append("CZ") }
+        return list
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(quality)
+                .font(.system(size: 13, weight: .heavy, design: .rounded))
+                .frame(width: 52, height: 34)
+                .background(.white.opacity(quality == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(stream.name).font(.headline).lineLimit(2)
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if !stream.validated {
+                    Label("Označeno jako nefunkční – v doplňku se nezobrazuje", systemImage: "eye.slash")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                }
+                if !badges.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(badges, id: \.self) { badge in
+                            Text(badge)
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(.white.opacity(0.1), in: .capsule)
+                                .overlay(Capsule().stroke(.white.opacity(0.15)))
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "ellipsis")
+                .font(.subheadline.weight(.bold))
+                .frame(width: 36, height: 36)
+                .background(.white.opacity(0.12), in: .circle)
+                .padding(.top, 2)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.08)))
+        .opacity(stream.validated ? 1 : 0.6)
+        .contentShape(.rect(cornerRadius: 20))
     }
 }

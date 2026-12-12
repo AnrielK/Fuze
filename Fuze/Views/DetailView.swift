@@ -32,6 +32,7 @@ struct DetailView: View {
     @State private var database: DatabaseState = .unknown
     @State private var importing = false
     @State private var addingStreams = false
+    @State private var streamsMode: SCCAddStreamsSheet.Mode = .saved
 
     private var databaseID: String? {
         if case .present(let id) = database { return id }
@@ -491,7 +492,14 @@ struct DetailView: View {
             }
             if actionsReady, account.can(.editor), let id = databaseID {
                 Menu {
-                    Button { addingStreams = true } label: { Label("Přidat streamy", systemImage: "plus.rectangle.on.rectangle") }
+                    Button {
+                        streamsMode = .saved
+                        addingStreams = true
+                    } label: { Label("Streamy", systemImage: "film.stack") }
+                    Button {
+                        streamsMode = .add
+                        addingStreams = true
+                    } label: { Label("Přidat streamy", systemImage: "plus.rectangle.on.rectangle") }
                 } label: {
                     SquareIcon(symbol: "ellipsis")
                 }
@@ -500,7 +508,8 @@ struct DetailView: View {
                 .contentShape(.rect(cornerRadius: 13))
                 .accessibilityLabel("Správa databáze")
                 .sheet(isPresented: $addingStreams) {
-                    SCCAddStreamsSheet(mediaID: id, title: displayName, series: current.type == "series", year: current.year)
+                    SCCAddStreamsSheet(mediaID: id, title: displayName, series: current.type == "series", year: current.year,
+                                        mode: streamsMode)
                         .presentationDetents([.large])
                         .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
                 }

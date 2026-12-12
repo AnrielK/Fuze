@@ -433,6 +433,55 @@ final class SCCAccount {
         try await send("/admin/api/\(provider.rawValue)/add-stream", method: "POST", body: body)
     }
 
+    /// Uložený stream z databáze (`/admin/api/streams`).
+    struct SavedStream: Identifiable {
+        let id: String
+        var name: String
+        let size: Int64?
+        let provider: String
+        var validated: Bool
+        let width: Int?
+        let height: Int?
+        let codec: String?
+        let hdr: String?
+        let audio: [(language: String?, codec: String?, channels: String?)]
+        let subtitles: [String?]
+        let score: Int?
+
+        init?(_ json: [String: Any]) {
+            guard let id = SCCAccount.objectID(json["_id"]) else { return nil }
+            func int(_ value: Any?) -> Int? { (value as? NSNumber)?.intValue ?? (value as? String).flatMap { Int($0) } }
+            self.id = id
+            name = json["name"] as? String ?? "Bez názvu"
+            size = (json["size"] as? NSNumber)?.int64Value
+            provider = json["provider"] as? String ?? "webshare"
+            validated = json["validated"] as? Bool ?? true
+            let video = (json["video"] as? [[String: Any]])?.first ?? [:]
+            width = int(video["width"])
+            height = int(video["height"])
+            codec = video["codec"] as? String
+            hdr = video["hdr"].flatMap { $0 is NSNull ? nil : "\($0)" }
+            audio = (json["audio"] as? [[String: Any]] ?? []).map {
+                ($0["language"] as? String, $0["codec"] as? String, $0["channels"].flatMap { $0 is NSNull ? nil : "\($0)" })
+            }
+            subtitles = (json["subtitles"] as? [[String: Any]] ?? []).map { $0["language"] as? String }
+            score = int(json["auto_score"])
+        }
+    }
+
+    func streams(mediaID: String) async throws -> [SavedStream] {
+        let json = try await send("/admin/api/streams?media_id=\(mediaID)&limit=200")
+        return (json["docs"] as? [[String: Any]] ?? []).compactMap(SavedStream.init)
+    }
+
+    func updateStream(_ id: String, fields: [String: Any]) async throws {
+        try await send("/admin/api/streams/\(id)", method: "PATCH", body: fields)
+    }
+
+    func deleteStream(_ id: String) async throws {
+        try await send("/admin/api/streams/\(id)", method: "DELETE")
+    }
+
     /// Řady seriálu, nebo díly řady (`/admin/api/media/{id}/children`).
     func children(of mediaID: String) async throws -> [Child] {
         guard let base = baseURL, let url = URL(string: base.absoluteString + "/admin/api/media/\(mediaID)/children"),
