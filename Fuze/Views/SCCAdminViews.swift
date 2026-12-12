@@ -889,6 +889,7 @@ struct SCCSavedStreamsView: View {
     @State private var newName = ""
     @State private var deleting: SCCAccount.SavedStream?
     @State private var adding = false
+    @State private var selectedID: String?
 
     var body: some View {
         ScrollView {
@@ -899,7 +900,12 @@ struct SCCSavedStreamsView: View {
                 }
                 if let streams {
                     ForEach(streams) { stream in
-                        SCCSavedStreamCard(stream: stream)
+                        SCCSavedStreamCard(stream: stream, selected: selectedID == stream.id) { actions(stream) }
+                            .onTapGesture {
+                                withAnimation(.snappy(duration: 0.2)) {
+                                    selectedID = selectedID == stream.id ? nil : stream.id
+                                }
+                            }
                             .contextMenu { actions(stream) }
                     }
                 } else if error == nil {
@@ -1002,9 +1008,12 @@ struct SCCSavedStreamsView: View {
     }
 }
 
-/// Karta uloženého streamu ve stylu karet zdrojů.
-struct SCCSavedStreamCard: View {
+/// Karta uloženého streamu ve stylu karet zdrojů: pod názvem souboru řádky jako v doplňku
+/// (▣ obraz, ♫ zvuk, ◈ velikost, ⚑ jazyky), úpravy v nabídce tlačítka „…“.
+struct SCCSavedStreamCard<Actions: View>: View {
     let stream: SCCAccount.SavedStream
+    var selected = false
+    @ViewBuilder var actions: () -> Actions
 
     private var quality: String {
         let height = max(stream.height ?? 0, (stream.width ?? 0) * 9 / 16)
@@ -1018,34 +1027,73 @@ struct SCCSavedStreamCard: View {
         }
     }
 
-    private var lines: [String] {
-        var out: [String] = []
-        let provider = ["webshare": "Webshare", "fastshare": "Fastshare", "hellspy": "Hellspy"][stream.provider] ?? stream.provider
-        out.append([provider, stream.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) },
-                    stream.score.map { "skóre \($0)" }].compactMap { $0 }.joined(separator: " · "))
-        let languages = stream.audio.compactMap(\.language)
-        var sound: [String] = []
-        if !languages.isEmpty { sound.append("zvuk " + languages.joined(separator: ", ")) }
-        let subtitleLanguages = stream.subtitles.compactMap { $0 }
-        if !stream.subtitles.isEmpty {
-            sound.append("titulky " + (subtitleLanguages.isEmpty ? "\(stream.subtitles.count)" : subtitleLanguages.joined(separator: ", ")))
+    private static func short(_ language: String?) -> String? {
+        guard let code = language?.lowercased().prefix(2) else { return nil }
+        switch code {
+        case "cs", "cz": return "CZ"
+        case "en": return "EN"
+        case "sk": return "SK"
+        default: return nil
         }
-        if !sound.isEmpty { out.append(sound.joined(separator: " · ")) }
-        return out
     }
 
-    private var badges: [String] {
-        var list: [String] = []
+    private var hdrLabel: String {
         let hdr = (stream.hdr ?? "").lowercased()
-        if hdr.contains("dolby") || hdr.contains("dv") { list.append("DV") }
-        if hdr.contains("hdr10+") { list.append("HDR10+") }
-        else if hdr.contains("hdr") || hdr.contains("pq") || hdr.contains("hlg") || hdr == "1" || hdr == "true" { list.append("HDR") }
-        if let codec = stream.codec?.uppercased(), codec == "HEVC" || codec == "AV1" { list.append(codec) }
-        let codecs = stream.audio.compactMap { $0.codec?.uppercased() }
-        if codecs.contains(where: { $0.contains("TRUEHD") || $0.contains("MLP") }) { list.append("TrueHD") }
-        else if codecs.contains(where: { $0.contains("EAC3") }) { list.append("E-AC-3") }
-        if stream.audio.contains(where: { $0.language == "cs" }) { list.append("CZ") }
-        return list
+        if hdr.contains("dolby") || hdr.contains("dv") || hdr.contains("dovi") { return "DV" }
+        if hdr.contains("hdr10+") { return "HDR10+" }
+        if hdr.contains("hdr10") { return "HDR10" }
+        if hdr.contains("hlg") { return "HLG" }
+        if hdr.contains("hdr") || hdr.contains("pq") || hdr == "1" || hdr == "true" { return "HDR" }
+        return "SDR"
+    }
+
+    private static func audioName(_ codec: String?) -> String? {
+        guard let codec = codec?.uppercased(), !codec.isEmpty else { return nil }
+        if codec.contains("TRUEHD") || codec.contains("MLP") { return "TrueHD" }
+        if codec.contains("EAC3") || codec.contains("E-AC-3") { return "DDP" }
+        if codec.contains("AC3") || codec.contains("AC-3") { return "DD" }
+        if codec.contains("DTS") { return "DTS" }
+        if codec.contains("AAC") { return "AAC" }
+        if codec.contains("FLAC") { return "FLAC" }
+        if codec.contains("OPUS") { return "Opus" }
+        return codec
+    }
+
+    private var lines: [String] {
+        var out: [String] = []
+        let codec = stream.codec?.uppercased()
+        out.append([codec.map { "▣ \($0)" }, "◆ \(hdrLabel)"].compactMap { $0 }.joined(separator: " "))
+
+        // Zvuk jako v doplňku: kodeky české stopy (jinak anglické, jinak všech) a nejvíc kanálů.
+        let czech = stream.audio.filter { Self.short($0.language) == "CZ" }
+        let english = stream.audio.filter { Self.short($0.language) == "EN" }
+        let picked = !czech.isEmpty ? czech : !english.isEmpty ? english : stream.audio
+        var names: [String] = []
+        for track in picked { if let name = Self.audioName(track.codec), !names.contains(name) { names.append(name) } }
+        let channels = picked.compactMap { Int(($0.channels ?? "").prefix { $0.isNumber }) }.max() ?? 0
+        if !names.isEmpty {
+            let layout = channels >= 8 ? "7.1" : channels == 7 ? "6.1" : channels == 6 ? "5.1" : channels == 2 ? "2.0" : channels == 1 ? "1.0" : nil
+            out.append("♫ " + names.joined(separator: " · ") + (layout.map { " ♯ \($0)" } ?? ""))
+        }
+
+        let provider = ["webshare": "Webshare", "fastshare": "Fastshare", "hellspy": "Hellspy"][stream.provider] ?? stream.provider
+        out.append(["◈ " + (stream.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "?"),
+                    provider, stream.score.map { "skóre \($0)" }].compactMap { $0 }.joined(separator: " · "))
+
+        var languages: [String] = []
+        for track in stream.audio { if let code = Self.short(track.language), !languages.contains(code) { languages.append(code) } }
+        var subtitles: [String] = []
+        for code in stream.subtitles.compactMap({ Self.short($0) }) where !subtitles.contains(code) { subtitles.append(code) }
+        let order = ["CZ", "EN", "SK"]
+        languages.sort { order.firstIndex(of: $0)! < order.firstIndex(of: $1)! }
+        subtitles.sort { order.firstIndex(of: $0)! < order.firstIndex(of: $1)! }
+        var flag = languages.joined(separator: " • ")
+        if !subtitles.isEmpty {
+            let sub = "SUB(" + subtitles.joined(separator: " • ") + ")"
+            flag = flag.isEmpty ? sub : flag + " · " + sub
+        }
+        if !flag.isEmpty { out.append("⚑ " + flag) }
+        return out
     }
 
     var body: some View {
@@ -1064,30 +1112,28 @@ struct SCCSavedStreamCard: View {
                     Label("Označeno jako nefunkční – v doplňku se nezobrazuje", systemImage: "eye.slash")
                         .font(.caption.weight(.semibold)).foregroundStyle(.orange)
                 }
-                if !badges.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(badges, id: \.self) { badge in
-                            Text(badge)
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 7).padding(.vertical, 3)
-                                .background(.white.opacity(0.1), in: .capsule)
-                                .overlay(Capsule().stroke(.white.opacity(0.15)))
-                        }
-                    }
-                    .padding(.top, 2)
-                }
             }
             Spacer(minLength: 4)
-            Image(systemName: "ellipsis")
-                .font(.subheadline.weight(.bold))
-                .frame(width: 36, height: 36)
-                .background(.white.opacity(0.12), in: .circle)
-                .padding(.top, 2)
+            Menu {
+                actions()
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(selected ? .black : .white)
+                    .frame(width: 40, height: 40)
+                    .background(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.14)), in: .circle)
+                    .overlay(Circle().stroke(.white.opacity(0.35)))
+                    .contentShape(.circle)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Upravit stream")
+            .padding(.top, 2)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.08)))
+        .background(.white.opacity(selected ? 0.16 : 0.06), in: .rect(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(selected ? 0.7 : 0.22), lineWidth: selected ? 1.5 : 1))
         .opacity(stream.validated ? 1 : 0.6)
         .contentShape(.rect(cornerRadius: 20))
     }
