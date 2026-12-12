@@ -517,8 +517,10 @@ final class SCCAccount {
     }
 
     /// Úprava libovolných polí (kromě chráněných) – `PATCH /admin/api/media/{id}/full`.
-    func updateMedia(_ id: String, set: [String: Any]) async throws {
-        try await send("/admin/api/media/\(id)/full", method: "PATCH", body: ["set": set])
+    func updateMedia(_ id: String, set: [String: Any], unset: [String] = []) async throws {
+        var body: [String: Any] = ["set": set]
+        if !unset.isEmpty { body["unset"] = unset }
+        try await send("/admin/api/media/\(id)/full", method: "PATCH", body: body)
     }
 
     /// Smaže titul i s řadami, díly a streamy (jen admin).
