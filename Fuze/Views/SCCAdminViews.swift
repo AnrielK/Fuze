@@ -165,14 +165,16 @@ struct SCCAddStreamsSheet: View {
     let mediaID: String
     let title: String
     let series: Bool
+    var year: String? = nil
 
     var body: some View {
         NavigationStack {
             Group {
                 if series {
-                    SCCChildrenList(parentID: mediaID, title: title, level: .seasons)
+                    SCCChildrenList(parentID: mediaID, title: title, showTitle: title, level: .seasons)
                 } else {
-                    SCCStreamSearchView(mediaID: mediaID, title: title)
+                    SCCStreamSearchView(mediaID: mediaID, title: title,
+                                        terms: [title] + (year.map { ["\(title) \($0)"] } ?? []))
                 }
             }
             .toolbar {
@@ -195,6 +197,7 @@ private struct SCCChildrenList: View {
     enum Level { case seasons, episodes }
     let parentID: String
     let title: String
+    let showTitle: String
     let level: Level
 
     @State private var children: [SCCAccount.Child]?
@@ -212,9 +215,10 @@ private struct SCCChildrenList: View {
                 ForEach(children) { child in
                     NavigationLink {
                         if level == .seasons {
-                            SCCChildrenList(parentID: child.id, title: seasonName(child), level: .episodes)
+                            SCCChildrenList(parentID: child.id, title: seasonName(child), showTitle: showTitle, level: .episodes)
                         } else {
-                            SCCStreamSearchView(mediaID: child.id, title: "\(title) · \(episodeName(child))")
+                            SCCStreamSearchView(mediaID: child.id, title: "\(title) · \(episodeName(child))",
+                                                terms: [showTitle + String(format: " S%02dE%02d", child.season ?? 0, child.episode ?? 0)])
                         }
                     } label: {
                         HStack {
@@ -251,63 +255,87 @@ private struct SCCChildrenList: View {
 }
 
 /// Ruční hledání streamů jako v iOS-SCC: Webshare, Fastshare a Hellspy, výběr souborů,
-/// analýza na serveru a uložení vybraných. Nic se neukládá bez potvrzení.
+/// analýza na serveru a uložení vybraných. Vzhled jako okno zdrojů (StreamsView).
 struct SCCStreamSearchView: View {
     let mediaID: String
     let title: String
+    /// Dotazy pro Hellspy (hledá se přímo z telefonu; sdílená IP serveru narážela na limit).
+    let terms: [String]
 
     @AppStorage("sccStreamProvider") private var providerRaw = SCCAccount.Provider.webshare.rawValue
     @State private var query = ""
     @State private var results: [SCCAccount.FileResult] = []
-    @State private var queries: [String] = []
     @State private var saved = Set<String>()
     @State private var selected = Set<String>()
     @State private var loading = false
     @State private var error: String?
     @State private var manual = false
     @State private var reviewing = false
+    @FocusState private var searchFocused: Bool
 
     private var provider: SCCAccount.Provider { SCCAccount.Provider(rawValue: providerRaw) ?? .webshare }
 
     var body: some View {
-        List {
-            Section {
-                Picker("Zdroj", selection: $providerRaw) {
-                    ForEach(SCCAccount.Provider.allCases) { Text($0.title).tag($0.rawValue) }
-                }
-                .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
-            } footer: {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
                 if let error {
-                    Text(error).foregroundStyle(.red)
-                } else if manual {
-                    Text("Vlastní dotaz · \(results.count) souborů")
-                } else if !queries.isEmpty {
-                    Text("Hledáno: \(queries.joined(separator: " · ")) · \(results.count) souborů")
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
                 }
-            }
-
-            if loading {
-                HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
-            } else if results.isEmpty && error == nil {
-                Text("Nic nenalezeno. Zkus vlastní dotaz nahoře.").foregroundStyle(.secondary)
-            } else {
-                Section {
+                if loading {
+                    ForEach(0..<5, id: \.self) { _ in SCCFileCard.placeholder }
+                } else {
                     ForEach(results) { result in
-                        SCCFileRow(result: result, saved: saved.contains(result.id),
-                                   selected: selected.contains(result.id)) {
+                        Button {
                             guard !saved.contains(result.id) else { return }
                             if selected.contains(result.id) { selected.remove(result.id) } else { selected.insert(result.id) }
+                        } label: {
+                            SCCFileCard(result: result, saved: saved.contains(result.id),
+                                        selected: selected.contains(result.id))
                         }
+                        .buttonStyle(.plain)
                     }
                 }
             }
+            .padding(.horizontal)
+            .padding(.bottom, selected.isEmpty ? 24 : 90)
         }
+        .scrollDismissesKeyboard(.immediately)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 10) {
+                SegmentedCapsule(options: SCCAccount.Provider.allCases, title: \.title,
+                                 selection: Binding(get: { provider }, set: { providerRaw = $0.rawValue }))
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Vlastní dotaz", text: $query)
+                        .focused($searchFocused)
+                        .submitLabel(.search)
+                        .autocorrectionDisabled()
+                        .onSubmit { Task { await load() } }
+                    if !query.isEmpty {
+                        Button { query = ""; searchFocused = false } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 42)
+                .glassEffect(.regular, in: .capsule)
+                .overlay(Capsule().stroke(.white.opacity(0.18)))
+            }
+            .padding(.horizontal)
+            .padding(.bottom, 10)
+        }
+        .overlay {
+            if !loading && results.isEmpty && error == nil {
+                ContentUnavailableView(manual ? "Nic nenalezeno" : "Žádné soubory", systemImage: "magnifyingglass",
+                                       description: Text("Zkus vlastní dotaz nebo jiný zdroj."))
+            }
+        }
+        .containerBackground(.clear, for: .navigation)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Vlastní dotaz")
-        .onSubmit(of: .search) { Task { await load() } }
         .onChange(of: query) { _, new in
             if new.isEmpty && manual { Task { await load() } }
         }
@@ -345,18 +373,16 @@ struct SCCStreamSearchView: View {
         selected = []
         defer { loading = false }
         do {
-            try await SCCAccount.shared.prepare(provider)
-            async let savedIdents = SCCAccount.shared.savedIdents(provider, mediaID: mediaID)
             let trimmed = query.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty {
-                let found = try await SCCAccount.shared.smartSearch(provider, mediaID: mediaID)
-                results = found.results
-                queries = found.queries
-                manual = false
+            manual = !trimmed.isEmpty
+            async let savedIdents = SCCAccount.shared.savedIdents(provider, mediaID: mediaID)
+            if provider == .hellspy {
+                results = try await HellspySearch.search(manual ? [trimmed] : terms, filterBy: manual ? nil : terms.first)
             } else {
-                results = try await SCCAccount.shared.search(provider, query: trimmed)
-                queries = []
-                manual = true
+                try await SCCAccount.shared.prepare(provider)
+                results = manual
+                    ? try await SCCAccount.shared.search(provider, query: trimmed)
+                    : try await SCCAccount.shared.smartSearch(provider, mediaID: mediaID).results
             }
             saved = await savedIdents
         } catch {
@@ -367,62 +393,169 @@ struct SCCStreamSearchView: View {
     }
 }
 
-/// Řádek souboru: název, velikost, rozlišení, jazyk, shoda.
-private struct SCCFileRow: View {
+/// Hellspy hledání přímo z telefonu (veřejné API bez účtu). Dotazy jdou postupně, ne naráz,
+/// a po HTTP 429 se Hellspy chvíli nevolá.
+enum HellspySearch {
+    private static let base = "https://api.hellspy.to/gw/"
+    @MainActor private static var blockedUntil: Date?
+
+    @MainActor
+    static func search(_ terms: [String], filterBy title: String?) async throws -> [SCCAccount.FileResult] {
+        if let until = blockedUntil, until > Date() {
+            throw SCCAccount.Failure(message: "Hellspy omezuje dotazy, zkus to za \(Int(until.timeIntervalSinceNow / 60) + 1) min")
+        }
+        var seen = Set<String>()
+        var out: [SCCAccount.FileResult] = []
+        var firstError: Error?
+        for term in terms {
+            do {
+                for item in try await page(term) where seen.insert(item.id).inserted { out.append(item) }
+            } catch {
+                firstError = firstError ?? error
+                if blockedUntil != nil { break }
+            }
+        }
+        if out.isEmpty, let firstError { throw firstError }
+        if let title {
+            let words = normalized(title).split(separator: " ").filter { $0.count > 1 }
+            out = out.filter { item in
+                let name = normalized(item.name)
+                return words.allSatisfy { name.contains($0) }
+            }
+        }
+        let unwanted = [".avi", ".wmv", ".flv", ".mpg", ".mpeg", ".3gp", ".rmvb", ".vob"]
+        return out.filter { item in !unwanted.contains { item.name.lowercased().hasSuffix($0) } }
+            .sorted { ($0.size ?? 0) > ($1.size ?? 0) }
+    }
+
+    @MainActor
+    private static func page(_ term: String) async throws -> [SCCAccount.FileResult] {
+        var components = URLComponents(string: base + "search")!
+        components.queryItems = [URLQueryItem(name: "query", value: term),
+                                 URLQueryItem(name: "limit", value: "64"), URLQueryItem(name: "offset", value: "0")]
+        var request = URLRequest(url: components.url!, timeoutInterval: 20)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 429 {
+            blockedUntil = Date().addingTimeInterval(5 * 60)
+            throw SCCAccount.Failure(message: "Hellspy omezuje dotazy (HTTP 429), zkus to za pár minut")
+        }
+        guard (200..<300).contains(status) else { throw SCCAccount.Failure(message: "Hellspy odpověděl chybou \(status).") }
+        let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let items = root?["items"] as? [[String: Any]] ?? []
+        return items.compactMap { item in
+            guard item["objectType"] as? String == "GWSearchVideo",
+                  let id = item["id"].map({ "\($0)" }), let hash = item["fileHash"] as? String, !hash.isEmpty else { return nil }
+            let encode: (String) -> String = {
+                $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? $0
+            }
+            return SCCAccount.FileResult([
+                "ident": "\(id):\(hash)",
+                "name": item["title"] as? String ?? "",
+                "size": item["size"] ?? 0,
+                "download_url": base + "video/\(encode(id))/\(encode(hash))/download",
+            ])
+        }
+    }
+
+    private static func normalized(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .map { $0.isLetter || $0.isNumber ? $0 : " " }
+            .reduce(into: "") { $0.append($1) }
+    }
+}
+
+/// Karta souboru ve stylu karet zdrojů: kvalita vlevo, název, podrobnosti, výběr vpravo.
+struct SCCFileCard: View {
     let result: SCCAccount.FileResult
     let saved: Bool
     let selected: Bool
-    let toggle: () -> Void
 
-    var body: some View {
-        Button(action: toggle) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: saved ? "checkmark.seal.fill" : selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(saved ? .green : selected ? Color.accentColor : .secondary)
-                    .frame(width: 22)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(result.name).font(.subheadline).lineLimit(3)
-                        .foregroundStyle(saved ? .secondary : .primary)
-                    HStack(spacing: 6) {
-                        ForEach(badges, id: \.self) { badge in
-                            Text(badge)
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                .background(.white.opacity(0.14), in: .rect(cornerRadius: 4))
-                        }
-                        if let size = result.size, size > 0 {
-                            Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
-                        }
-                        if let match = result.match {
-                            Text("shoda \(Int((match * 100).rounded())) %")
-                                .foregroundStyle(result.strong ? .green : .secondary)
-                        }
-                        if result.votes.up + result.votes.down > 0 {
-                            Text("👍 \(result.votes.up) 👎 \(result.votes.down)")
-                        }
-                        if saved { Text("uloženo").foregroundStyle(.green) }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .buttonStyle(.plain)
+    private var lower: String { result.name.lowercased() }
+    private func has(_ pattern: String) -> Bool { lower.range(of: pattern, options: .regularExpression) != nil }
+
+    private var quality: String? {
+        if has(#"2160p|\b4k\b|uhd"#) { return "4K" }
+        for value in ["1440p", "1080p", "720p", "576p", "480p"] where lower.contains(value) { return value }
+        return nil
     }
 
     private var badges: [String] {
-        let name = result.name.lowercased()
-        func has(_ pattern: String) -> Bool { name.range(of: pattern, options: .regularExpression) != nil }
-        var out: [String] = []
-        if has("2160p|\\b4k\\b|uhd") { out.append("4K") }
-        else if has("1080p") { out.append("1080p") }
-        else if has("720p") { out.append("720p") }
-        if has("\\bdv\\b|dovi|dolby.?vision") { out.append("DV") }
-        else if has("hdr") { out.append("HDR") }
-        if has("cz.?dab|czdab|dabing|\\bcz\\b") { out.append("CZ") }
-        else if let language = result.language { out.append(language.uppercased()) }
-        if has("titulky|\\bcz.?tit|\\bsub") { out.append("tit.") }
-        return out
+        var list: [String] = []
+        if has(#"\bdv\b|dovi|dolby.?vision"#) { list.append("DV") }
+        if lower.contains("hdr10+") { list.append("HDR10+") } else if lower.contains("hdr") { list.append("HDR") }
+        if lower.contains("atmos") { list.append("Atmos") }
+        if has(#"hevc|x265|h\.?265"#) { list.append("HEVC") }
+        if has(#"cz.?tit|titulky"#) { list.append("CZ titulky") }
+        else if has(#"cz.?dab|dabing|\bcz\b|\bcze\b"#) { list.append("CZ") }
+        else if let language = result.language { list.append(language.uppercased()) }
+        return list
+    }
+
+    private var details: String {
+        var parts: [String] = []
+        if let size = result.size, size > 0 { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
+        if let match = result.match { parts.append("shoda \(Int((match * 100).rounded())) %") }
+        if result.votes.up + result.votes.down > 0 { parts.append("👍 \(result.votes.up)  👎 \(result.votes.down)") }
+        if saved { parts.append("uloženo") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(quality ?? "SD")
+                .font(.system(size: 13, weight: .heavy, design: .rounded))
+                .frame(width: 52, height: 34)
+                .background(.white.opacity(quality == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(result.name).font(.headline).lineLimit(3)
+                    .foregroundStyle(saved ? .secondary : .primary)
+                if !details.isEmpty {
+                    Text(details).font(.footnote).foregroundStyle(.secondary)
+                }
+                if !badges.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(badges, id: \.self) { badge in
+                            Text(badge)
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(.white.opacity(0.1), in: .capsule)
+                                .overlay(Capsule().stroke(.white.opacity(0.15)))
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 4)
+            Image(systemName: saved ? "checkmark.seal.fill" : selected ? "checkmark" : "plus")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(saved ? .green : selected ? .black : .white)
+                .frame(width: 36, height: 36)
+                .background(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.12)), in: .circle)
+                .padding(.top, 2)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white.opacity(selected ? 0.12 : 0.06), in: .rect(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(selected ? 0.3 : 0.08)))
+        .contentShape(.rect(cornerRadius: 20))
+    }
+
+    static var placeholder: some View {
+        HStack(alignment: .top, spacing: 12) {
+            RoundedRectangle(cornerRadius: 9).fill(.white.opacity(0.1)).frame(width: 52, height: 34)
+            VStack(alignment: .leading, spacing: 8) {
+                SkeletonLine(width: 200, height: 14)
+                SkeletonLine(width: 140, height: 10)
+                SkeletonLine(width: 90, height: 10)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.08)))
     }
 }
 
@@ -454,21 +587,22 @@ struct SCCStreamReviewView: View {
     @State private var error: String?
 
     var body: some View {
-        List {
-            Section {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     if running { ProgressView() }
                     else if saved != nil { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
                     else if error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
                     Text(error ?? phase).font(.subheadline)
                 }
+                .padding(.horizontal, 6)
+                .padding(.bottom, 4)
+                ForEach(candidates) { row($0) }
             }
-            if !candidates.isEmpty {
-                Section("\(provider.title) · výsledek analýzy") {
-                    ForEach(candidates) { row($0) }
-                }
-            }
+            .padding(.horizontal)
+            .padding(.bottom, 90)
         }
+        .containerBackground(.clear, for: .navigation)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
@@ -513,7 +647,7 @@ struct SCCStreamReviewView: View {
                 }
                 .frame(width: 22)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(candidate.name).font(.subheadline).lineLimit(2)
+                    Text(candidate.name).font(.headline).lineLimit(3)
                         .foregroundStyle(candidate.status == "would_add" || candidate.status == "analyzing" ? .primary : .secondary)
                     HStack(spacing: 6) {
                         if let size = candidate.size {
@@ -526,7 +660,13 @@ struct SCCStreamReviewView: View {
                         Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                     }
                 }
+                Spacer(minLength: 0)
             }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white.opacity(selected.contains(candidate.id) ? 0.12 : 0.06), in: .rect(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(selected.contains(candidate.id) ? 0.3 : 0.08)))
+            .contentShape(.rect(cornerRadius: 20))
         }
         .buttonStyle(.plain)
     }

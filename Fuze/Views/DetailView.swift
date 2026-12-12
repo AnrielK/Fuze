@@ -500,7 +500,8 @@ struct DetailView: View {
                 .contentShape(.rect(cornerRadius: 13))
                 .accessibilityLabel("Správa databáze")
                 .sheet(isPresented: $addingStreams) {
-                    SCCAddStreamsSheet(mediaID: id, title: displayName, series: current.type == "series")
+                    SCCAddStreamsSheet(mediaID: id, title: displayName, series: current.type == "series", year: current.year)
+                        .presentationDetents([.large])
                         .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
                 }
             }
