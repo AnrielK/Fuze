@@ -559,6 +559,12 @@ struct DetailView: View {
                     Button {
                         editTarget = SheetTarget(id: id, series: current.type == "series")
                     } label: { Label("Upravit údaje", systemImage: "pencil") }
+                    if current.type == "series" {
+                        Button {
+                            streamsMode = .edit
+                            streamsTarget = SheetTarget(id: id, series: true)
+                        } label: { Label("Upravit řady a díly", systemImage: "list.number") }
+                    }
                     if let found = info {
                         Button {
                             refreshing = true

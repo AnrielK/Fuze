@@ -170,7 +170,7 @@ struct SCCImportSheet: View {
 /// Přidat streamy: u filmu rovnou test, u seriálu nejdřív výběr řady a dílu.
 /// Správa streamů titulu: uložené streamy, nebo rovnou hledání nových. U seriálu nejdřív díl.
 struct SCCAddStreamsSheet: View {
-    enum Mode { case saved, add }
+    enum Mode { case saved, add, edit }
     let mediaID: String
     let title: String
     let series: Bool
@@ -182,6 +182,8 @@ struct SCCAddStreamsSheet: View {
             Group {
                 if series {
                     SCCChildrenList(parentID: mediaID, title: title, showTitle: title, level: .seasons, mode: mode)
+                } else if mode == .edit {
+                    SCCMediaEditView(mediaID: mediaID)
                 } else if mode == .saved {
                     SCCSavedStreamsView(mediaID: mediaID, title: title,
                                         terms: [title] + (year.map { ["\(title) \($0)"] } ?? []))
@@ -216,6 +218,9 @@ private struct SCCChildrenList: View {
 
     @State private var children: [SCCAccount.Child]?
     @State private var error: String?
+    @State private var editing: EditTarget?
+
+    struct EditTarget: Identifiable { let id: String }
 
     var body: some View {
         List {
@@ -228,7 +233,9 @@ private struct SCCChildrenList: View {
                 }
                 ForEach(children) { child in
                     NavigationLink {
-                        if level == .seasons {
+                        if level == .episodes && mode == .edit {
+                            SCCMediaEditView(mediaID: child.id, embedded: true)
+                        } else if level == .seasons {
                             SCCChildrenList(parentID: child.id, title: seasonName(child), showTitle: showTitle,
                                             level: .episodes, mode: mode)
                         } else {
@@ -250,6 +257,15 @@ private struct SCCChildrenList: View {
                             }
                         }
                     }
+                    .contextMenu {
+                        Button { editing = EditTarget(id: child.id) } label: {
+                            Label(level == .seasons ? "Upravit řadu" : "Upravit díl", systemImage: "pencil")
+                        }
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button { editing = EditTarget(id: child.id) } label: { Label("Upravit", systemImage: "pencil") }
+                            .tint(.gray)
+                    }
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
@@ -257,6 +273,18 @@ private struct SCCChildrenList: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // Na seznamu dílů jde upravit i samotná řada.
+            if level == .episodes {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Upravit řadu", systemImage: "pencil") { editing = EditTarget(id: parentID) }
+                }
+            }
+        }
+        .sheet(item: $editing) { target in
+            NavigationStack { SCCMediaEditView(mediaID: target.id) }
+                .presentationBackground(.ultraThinMaterial)
+        }
         .task {
             do { children = try await SCCAccount.shared.children(of: parentID) }
             catch { self.error = error.localizedDescription }
@@ -588,15 +616,15 @@ struct SCCFileCard: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Text(quality ?? "SD")
-                .font(.system(size: 13, weight: .heavy, design: .rounded))
+                .font(.system(size: 12, weight: .heavy, design: .rounded))
                 .frame(width: 52, height: 34)
                 .background(.white.opacity(quality == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
             VStack(alignment: .leading, spacing: 4) {
-                Text(result.name).font(.headline).lineLimit(3)
+                Text(result.name).font(.subheadline.weight(.semibold)).lineLimit(3)
                     .foregroundStyle(saved ? .secondary : .primary)
                 if !details.isEmpty {
-                    Text(details).font(.footnote).foregroundStyle(.secondary)
+                    Text(details).font(.caption).foregroundStyle(.secondary)
                 }
                 if !badges.isEmpty {
                     HStack(spacing: 6) {
@@ -1210,17 +1238,17 @@ struct SCCStreamCard<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Text(quality)
-                .font(.system(size: 13, weight: .heavy, design: .rounded))
+                .font(.system(size: 12, weight: .heavy, design: .rounded))
                 .frame(width: 52, height: 34)
                 .background(.white.opacity(quality == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
             VStack(alignment: .leading, spacing: 4) {
-                Text(info.name).font(.headline).lineLimit(2)
+                Text(info.name).font(.subheadline.weight(.semibold)).lineLimit(2)
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
-                    Text(note.text).font(.footnote).foregroundStyle(note.color).lineLimit(3)
+                    Text(note.text).font(.caption).foregroundStyle(note.color).lineLimit(3)
                 }
             }
             Spacer(minLength: 4)
@@ -1462,48 +1490,71 @@ struct SCCCheckStreamsView: View {
     }
 }
 
-/// Úprava údajů titulu v databázi: český název a popis, originální název, rok, věk, odkazy.
+/// Úprava všech údajů záznamu v databázi (film, seriál, řada i díl). Každé pole dokumentu
+/// má vlastní řádek; chráněná pole (ID, vazby, agregáty streamů, data přidání) jsou jen ke čtení.
+/// Ukládá se jen to, co se změnilo (`PATCH /admin/api/media/{id}/full`).
 struct SCCMediaEditView: View {
     @Environment(\.dismiss) private var dismiss
     let mediaID: String
+    /// Otevřeno přes NavigationLink: zpět místo Zrušit.
+    var embedded = false
     var onSaved: () -> Void = {}
 
-    @State private var doc: [String: Any]?
+    enum Kind { case text, number, bool, list, json, readOnly }
+
+    struct Field: Identifiable {
+        let id: String            // cesta, např. info_labels.year
+        let kind: Kind
+        let original: Any?
+        var text: String
+        var flag: Bool
+        let isInteger: Bool
+    }
+
+    struct FieldGroup: Identifiable {
+        let id: String
+        let title: String
+        var fields: [Field]
+    }
+
+    @State private var groups: [FieldGroup] = []
+    @State private var loaded = false
     @State private var error: String?
     @State private var saving = false
+    @State private var mediatype = ""
 
-    @State private var title = ""
-    @State private var plot = ""
-    @State private var originalTitle = ""
-    @State private var year = ""
-    @State private var mpaa = ""
-    @State private var tmdb = ""
-    @State private var imdb = ""
-    @State private var csfd = ""
+    /// Stejný seznam jako `_FULL_PROTECTED` na serveru.
+    private static let protected = ["_id", "available_streams", "stream_info", "streams_format_info", "play_count",
+                                    "info_labels.mediatype", "info_labels.dateadded",
+                                    "info_labels.last_stream_dateadded", "root_parent", "parent_id"]
+
+    private static let names: [String: String] = [
+        "title": "Název", "plot": "Popis", "originaltitle": "Originální název", "year": "Rok",
+        "mpaa": "Přístupnost", "genre": "Žánry", "director": "Režie", "writer": "Scénář", "studio": "Studio",
+        "country": "Země", "premiered": "Premiéra", "duration": "Délka (s)", "rating": "Hodnocení",
+        "votes": "Hlasy", "tagline": "Slogan", "season": "Řada", "episode": "Díl", "status": "Stav",
+        "tvshowtitle": "Název seriálu", "sorttitle": "Řadicí název", "trailer": "Trailer",
+        "tmdb": "TMDB", "imdb": "IMDb", "csfd": "ČSFD", "trakt": "Trakt", "tvdb": "TVDB",
+        "tags": "Štítky", "popularity": "Popularita", "is_concert": "Koncert",
+        "original_language": "Původní jazyk", "poster": "Plakát", "fanart": "Pozadí", "thumb": "Náhled",
+        "clearlogo": "Logo", "banner": "Banner", "cast": "Herci", "aired": "Vysíláno",
+    ]
+
+    private static let groupNames: [String: String] = [
+        "info_labels": "Údaje", "services": "Odkazy", "art": "Obrázky", "ratings": "Hodnocení",
+        "cast": "Herci",
+    ]
 
     var body: some View {
         Form {
             if let error {
                 Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
             }
-            if doc != nil {
-                Section("Česky") {
-                    TextField("Název", text: $title)
-                    TextField("Popis", text: $plot, axis: .vertical).lineLimit(4...12)
-                }
-                Section("Údaje") {
-                    TextField("Originální název", text: $originalTitle)
-                    TextField("Rok", text: $year).keyboardType(.numberPad)
-                    TextField("Přístupnost (např. 12+)", text: $mpaa)
-                }
-                Section {
-                    TextField("TMDB", text: $tmdb).keyboardType(.numberPad)
-                    TextField("IMDb (tt…)", text: $imdb).textInputAutocapitalization(.never)
-                    TextField("ČSFD", text: $csfd).keyboardType(.numberPad)
-                } header: {
-                    Text("Odkazy")
-                } footer: {
-                    Text("Podle odkazů se titul páruje s TMDB a doplňky. Měň je, jen když jsou špatně.")
+            if loaded {
+                ForEach($groups) { $group in
+                    Section(group.title) {
+                        ForEach($group.fields) { $field in row($field) }
+                    }
                 }
             } else if error == nil {
                 HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
@@ -1511,78 +1562,172 @@ struct SCCMediaEditView: View {
         }
         .scrollContentBackground(.hidden)
         .containerBackground(.clear, for: .navigation)
-        .navigationTitle("Upravit údaje")
+        .navigationTitle(mediatype.isEmpty ? "Upravit údaje" : "Upravit · \(mediatype)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Zrušit", systemImage: "xmark") { dismiss() }
+            if !embedded {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Zrušit", systemImage: "xmark") { dismiss() }
+                }
             }
             ToolbarItem(placement: .confirmationAction) {
                 if saving { ProgressView() } else {
                     Button("Uložit", systemImage: "checkmark") { Task { await save() } }
-                        .disabled(doc == nil)
+                        .disabled(!loaded)
                 }
             }
         }
-        .task { await load() }
+        .task { if !loaded { await load() } }
     }
 
-    private static func text(_ value: Any?) -> String {
+    private func label(_ path: String) -> String {
+        let key = String(path.split(separator: ".").last ?? Substring(path))
+        if let index = Int(key) { return "#\(index + 1)" }
+        return Self.names[key] ?? key
+    }
+
+    @ViewBuilder
+    private func row(_ field: Binding<Field>) -> some View {
+        let name = label(field.wrappedValue.id)
+        switch field.wrappedValue.kind {
+        case .bool:
+            Toggle(name, isOn: field.flag)
+        case .number:
+            LabeledContent(name) {
+                TextField(name, text: field.text).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+            }
+        case .readOnly:
+            LabeledContent(name) {
+                Text(field.wrappedValue.text).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+            }
+        case .json:
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).font(.caption).foregroundStyle(.secondary)
+                TextField(name, text: field.text, axis: .vertical)
+                    .font(.system(.caption, design: .monospaced))
+                    .lineLimit(3...14)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+        case .list:
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name + " (oddělené čárkou)").font(.caption).foregroundStyle(.secondary)
+                TextField(name, text: field.text, axis: .vertical).lineLimit(1...6)
+            }
+        case .text:
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).font(.caption).foregroundStyle(.secondary)
+                TextField(name, text: field.text, axis: .vertical)
+                    .lineLimit(field.wrappedValue.text.count > 60 ? 3...12 : 1...4)
+            }
+        }
+    }
+
+    // MARK: Načtení a rozložení dokumentu na pole
+
+    private static func isProtected(_ path: String) -> Bool {
+        protected.contains { path == $0 || path.hasPrefix($0 + ".") }
+    }
+
+    private static func display(_ value: Any?) -> String {
         guard let value, !(value is NSNull) else { return "" }
+        if let string = value as? String { return string }
+        if let number = value as? NSNumber { return number.stringValue }
+        if let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes]),
+           let text = String(data: data, encoding: .utf8) { return text }
         return "\(value)"
+    }
+
+    /// Hodnoty, které JSON ztrácí (ObjectId, datum z BSON) – úprava by změnila typ v databázi.
+    private static func isOpaque(_ value: Any?) -> Bool {
+        if let dict = value as? [String: Any], dict.keys.contains(where: { $0.hasPrefix("$") }) { return true }
+        if let string = value as? String,
+           string.range(of: #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}"#, options: .regularExpression) != nil { return true }
+        return false
+    }
+
+    private static func field(_ path: String, _ value: Any?) -> Field {
+        let text = display(value)
+        if isProtected(path) || isOpaque(value) {
+            return Field(id: path, kind: .readOnly, original: value, text: text, flag: false, isInteger: false)
+        }
+        if let number = value as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                return Field(id: path, kind: .bool, original: value, text: text, flag: number.boolValue, isInteger: false)
+            }
+            let integer = number.doubleValue == number.doubleValue.rounded() && !text.contains(".")
+            return Field(id: path, kind: .number, original: value, text: text, flag: false, isInteger: integer)
+        }
+        if let array = value as? [Any], array.allSatisfy({ $0 is String }) {
+            return Field(id: path, kind: .list, original: value,
+                         text: (array as? [String] ?? []).joined(separator: ", "), flag: false, isInteger: false)
+        }
+        if value is [Any] || value is [String: Any] {
+            return Field(id: path, kind: .json, original: value, text: text, flag: false, isInteger: false)
+        }
+        return Field(id: path, kind: .text, original: value, text: text, flag: false, isInteger: false)
     }
 
     private func load() async {
         do {
             let doc = try await SCCAccount.shared.media(mediaID)
-            let labels = doc["info_labels"] as? [String: Any] ?? [:]
-            let services = doc["services"] as? [String: Any] ?? [:]
-            let czech = (doc["i18n_info_labels"] as? [[String: Any]] ?? []).first { $0["lang"] as? String == "cs" }
-            title = Self.text(czech?["title"] ?? labels["title"])
-            plot = Self.text(czech?["plot"] ?? labels["plot"])
-            originalTitle = Self.text(labels["originaltitle"])
-            year = Self.text(labels["year"])
-            mpaa = Self.text(labels["mpaa"])
-            tmdb = Self.text(services["tmdb"])
-            imdb = Self.text(services["imdb"])
-            csfd = Self.text(services["csfd"])
-            self.doc = doc
+            let type = (doc["info_labels"] as? [String: Any])?["mediatype"] as? String ?? ""
+            mediatype = ["movie": "film", "tvshow": "seriál", "season": "řada", "episode": "díl"][type] ?? type
+            var built: [FieldGroup] = []
+            var general: [Field] = []
+
+            // Překlady: každý jazyk vlastní sekce (title, plot…), cesta i18n_info_labels.<index>.<klíč>.
+            for (index, entry) in (doc["i18n_info_labels"] as? [[String: Any]] ?? []).enumerated() {
+                let lang = entry["lang"] as? String ?? "?"
+                let fields = entry.keys.sorted { ($0 == "title" ? 0 : $0 == "plot" ? 1 : 2, $0) < ($1 == "title" ? 0 : $1 == "plot" ? 1 : 2, $1) }
+                    .filter { $0 != "lang" }
+                    .map { Self.field("i18n_info_labels.\(index).\($0)", entry[$0]) }
+                built.append(FieldGroup(id: "i18n.\(index)", title: "Jazyk \(lang)", fields: fields))
+            }
+            built.sort { a, b in a.title == "Jazyk cs" || (b.title != "Jazyk cs" && a.title < b.title) }
+
+            let order = ["info_labels", "services", "art"]
+            let keys = doc.keys.filter { $0 != "i18n_info_labels" }.sorted { a, b in
+                (order.firstIndex(of: a) ?? 99, a) < (order.firstIndex(of: b) ?? 99, b)
+            }
+            for key in keys {
+                let value = doc[key]
+                if let dict = value as? [String: Any], !Self.isOpaque(dict), !Self.isProtected(key) {
+                    let preferred = ["title", "originaltitle", "year", "plot", "season", "episode"]
+                    let fields = dict.keys.sorted { a, b in
+                        (preferred.firstIndex(of: a) ?? 99, a) < (preferred.firstIndex(of: b) ?? 99, b)
+                    }.map { Self.field("\(key).\($0)", dict[$0]) }
+                    built.append(FieldGroup(id: key, title: Self.groupNames[key] ?? key, fields: fields))
+                } else {
+                    general.append(Self.field(key, value))
+                }
+            }
+            // Jen ke čtení až na konec, ať nepřekáží.
+            general.sort { ($0.kind == .readOnly ? 1 : 0, $0.id) < ($1.kind == .readOnly ? 1 : 0, $1.id) }
+            if !general.isEmpty { built.append(FieldGroup(id: "_general", title: "Ostatní", fields: general)) }
+            groups = built
+            loaded = true
         } catch {
             self.error = error.localizedDescription
         }
     }
 
+    // MARK: Uložení
+
     private func save() async {
-        guard let doc else { return }
+        var set: [String: Any] = [:]
+        for group in groups {
+            for field in group.fields where field.kind != .readOnly {
+                guard let value = parsed(field) else {
+                    error = "„\(label(field.id))“: neplatný JSON."
+                    return
+                }
+                if !Self.same(value, field.original) { set[field.id] = value }
+            }
+        }
+        guard !set.isEmpty else { return dismiss() }
         saving = true
         defer { saving = false }
-        let labels = doc["info_labels"] as? [String: Any] ?? [:]
-        let services = doc["services"] as? [String: Any] ?? [:]
-        var set: [String: Any] = [:]
-
-        // Český název a popis žijí v poli i18n_info_labels – upraví se jen česká položka.
-        var i18n = doc["i18n_info_labels"] as? [[String: Any]] ?? []
-        let index = i18n.firstIndex { $0["lang"] as? String == "cs" }
-        var czech = index.map { i18n[$0] } ?? ["lang": "cs"]
-        if Self.text(czech["title"]) != title || Self.text(czech["plot"]) != plot {
-            czech["title"] = title
-            czech["plot"] = plot
-            if let index { i18n[index] = czech } else { i18n.append(czech) }
-            set["i18n_info_labels"] = i18n
-        }
-        func put(_ path: String, _ value: String, old: Any?, number: Bool = false) {
-            let trimmed = value.trimmingCharacters(in: .whitespaces)
-            guard trimmed != Self.text(old) else { return }
-            set[path] = number ? (Int(trimmed) as Any? ?? trimmed) : trimmed
-        }
-        put("info_labels.originaltitle", originalTitle, old: labels["originaltitle"])
-        put("info_labels.year", year, old: labels["year"], number: true)
-        put("info_labels.mpaa", mpaa, old: labels["mpaa"])
-        put("services.tmdb", tmdb, old: services["tmdb"])
-        put("services.imdb", imdb, old: services["imdb"])
-        put("services.csfd", csfd, old: services["csfd"])
-
-        guard !set.isEmpty else { return dismiss() }
         do {
             try await SCCAccount.shared.updateMedia(mediaID, set: set)
             onSaved()
@@ -1590,5 +1735,29 @@ struct SCCMediaEditView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    private func parsed(_ field: Field) -> Any? {
+        let trimmed = field.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch field.kind {
+        case .bool: return field.flag
+        case .number:
+            if trimmed.isEmpty { return NSNull() }
+            let normalized = trimmed.replacingOccurrences(of: ",", with: ".")
+            if field.isInteger, let value = Int(normalized) { return value }
+            return Double(normalized) ?? trimmed
+        case .list:
+            return trimmed.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        case .json:
+            guard let data = trimmed.data(using: .utf8),
+                  let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return nil }
+            return value
+        case .text: return field.text
+        case .readOnly: return field.original
+        }
+    }
+
+    private static func same(_ a: Any?, _ b: Any?) -> Bool {
+        display(a) == display(b) && ((a == nil || a is NSNull) == (b == nil || b is NSNull) || display(a).isEmpty)
     }
 }
