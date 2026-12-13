@@ -1318,6 +1318,13 @@ struct AppearanceSettingsView: View {
             } footer: {
                 Text("Barevné bere jemné barvy z plakátu nebo banneru. Tmavé je jednolitě šedé, černé se hodí pro OLED displej a šetří baterii.")
             }
+            Section {
+                NavigationLink { PosterStyleSettingsView() } label: {
+                    Label("Styl karty plakátu", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                }
+            } header: {
+                Text("Karty")
+            }
         }
         .navigationTitle("Vzhled")
         .navigationBarTitleDisplayMode(.inline)

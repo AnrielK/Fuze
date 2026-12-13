@@ -2,28 +2,41 @@ import SwiftUI
 
 struct PosterCard: View {
     let item: MetaPreview
-    /// Bez šířky se karta přizpůsobí buňce mřížky.
-    var width: CGFloat? = 125
+    /// Bez šířky se karta přizpůsobí buňce mřížky; výchozí šířka je ze stylu karty plakátu.
+    var width: CGFloat? = PosterCard.styled
     var progress: Double? = nil
 
+    /// Značka „šířka podle nastavení“ (Nastavení → Vzhled → Styl karty plakátu).
+    static let styled: CGFloat = -1
+    @State private var style = PosterStyle.shared
+
+    private var image: URL? {
+        let path = style.landscape ? (item.background ?? item.poster) : item.poster
+        return path.flatMap(URL.init(string:))
+    }
+
     var body: some View {
+        let corner = CGFloat(style.corner)
         VStack(alignment: .leading, spacing: 4) {
             Color.clear
-                .aspectRatio(2 / 3, contentMode: .fit)
+                .aspectRatio(style.aspect, contentMode: .fit)
                 .overlay {
-                    CachedImage(url: item.poster.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: {
+                    CachedImage(url: image) { $0.resizable().scaledToFill() } placeholder: {
                         Rectangle().fill(.white.opacity(0.08))
                             .overlay(Image(systemName: "film").foregroundStyle(.secondary))
                     }
                 }
+                .overlay { PosterDepthOverlay(corner: corner) }
                 .overlay(alignment: .bottom) {
                     if let progress { ProgressView(value: progress).tint(.white).padding(8) }
                 }
-                .clipShape(.rect(cornerRadius: 14))
-            Text(item.name).font(.footnote.weight(.medium)).lineLimit(1)
-            Text(item.year ?? " ").font(.caption2).foregroundStyle(.secondary)
+                .clipShape(.rect(cornerRadius: corner, style: .continuous))
+            if !style.hideLabels {
+                Text(item.name).font(.footnote.weight(.medium)).lineLimit(1)
+                Text(item.year ?? " ").font(.caption2).foregroundStyle(.secondary)
+            }
         }
-        .frame(width: width)
+        .frame(width: width == PosterCard.styled ? style.cardWidth : width)
     }
 }
 
