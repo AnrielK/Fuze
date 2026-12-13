@@ -497,7 +497,8 @@ struct SCCStreamSearchView: View {
             } else {
                 try await SCCAccount.shared.prepare(provider)
                 results = manual
-                    ? try await SCCAccount.shared.search(provider, query: trimmed)
+                    // Vlastní dotaz: od největších souborů.
+                    ? try await SCCAccount.shared.search(provider, query: trimmed).sorted { ($0.size ?? 0) > ($1.size ?? 0) }
                     : try await SCCAccount.shared.smartSearch(provider, mediaID: mediaID).results
             }
             saved = await savedIdents
@@ -651,13 +652,8 @@ struct SCCFileCard: View {
             Spacer(minLength: 4)
             Group {
                 if saved {
-                    // Jako zhlédnutá epizoda: zelená fajfka v tmavém kolečku.
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(.green)
-                        .padding(6)
-                        .background(.black.opacity(0.35), in: .circle)
-                        .frame(width: 40, height: 40)
+                    // Už v databázi: zelená fajfka v kulatém tlačítku jako po uložení streamu.
+                    SCCCircleIcon(symbol: "checkmark", tint: .green)
                         .accessibilityLabel("Už v databázi")
                 } else {
                     SCCCircleIcon(symbol: selected ? "checkmark" : "plus", selected: selected)
