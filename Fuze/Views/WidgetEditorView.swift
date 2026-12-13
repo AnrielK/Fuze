@@ -297,6 +297,7 @@ private struct ChooseSourceView: View {
         case .catalog?: 0
         case .watchlist?: 1
         case .continueWatching?: 2
+        case .thematic?: 3
         case nil: nil
         }
     }
@@ -314,6 +315,13 @@ private struct ChooseSourceView: View {
                 option("Pokračovat ve sledování", "Rozkoukané filmy a díly", "play.circle.fill", on: currentKind == 2) {
                     onPick(.continueWatching)
                 }
+                NavigationLink {
+                    ThematicPickerView(current: current, onPick: onPick)
+                } label: {
+                    optionLabel("Tematický seznam", "Pohádky, Vánoce, Zlatý fond… ze Stream Cinema", "sparkles.rectangle.stack",
+                                on: currentKind == 3)
+                }
+                .buttonStyle(.plain)
             }
             .padding()
         }
@@ -324,7 +332,11 @@ private struct ChooseSourceView: View {
 
     private func option(_ title: String, _ detail: String, _ symbol: String, on: Bool = false,
                         action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button(action: action) { optionLabel(title, detail, symbol, on: on) }
+            .buttonStyle(.plain)
+    }
+
+    private func optionLabel(_ title: String, _ detail: String, _ symbol: String, on: Bool) -> some View {
             HStack(spacing: 14) {
                 Image(systemName: symbol)
                     .font(.title3)
@@ -340,8 +352,44 @@ private struct ChooseSourceView: View {
             .padding(12)
             .background(.white.opacity(0.07), in: .capsule)
             .overlay(Capsule().stroke(.white.opacity(on ? 0.5 : 0.15), lineWidth: on ? 1.5 : 1))
+    }
+}
+
+/// Výběr tematického seznamu Stream Cinema jako zdroje widgetu.
+private struct ThematicPickerView: View {
+    var current: WidgetSource?
+    let onPick: (WidgetSource?) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("TEMATICKÝ SEZNAM").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                ForEach(ThematicCatalog.all, id: \.key) { list in
+                    let on = current == .thematic(key: list.key)
+                    Button { onPick(.thematic(key: list.key)) } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: list.symbol)
+                                .font(.body)
+                                .frame(width: 38, height: 38)
+                                .background(.white.opacity(0.1), in: .circle)
+                            Text(list.label).font(.headline)
+                            Spacer(minLength: 0)
+                            if on { RadioMark(on: true).padding(.trailing, 8) }
+                        }
+                        .padding(10)
+                        .background(.white.opacity(0.07), in: .capsule)
+                        .overlay(Capsule().stroke(.white.opacity(on ? 0.5 : 0.15), lineWidth: on ? 1.5 : 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Text("Filmy a seriály se štítkem seznamu, od nejnověji přidaných. Potřebuje doplněk Stream Cinema.")
+                    .font(.footnote).foregroundStyle(.secondary).padding(.top, 4)
+            }
+            .padding()
         }
-        .buttonStyle(.plain)
+        .containerBackground(.clear, for: .navigation)
+        .navigationTitle("Tematický seznam")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

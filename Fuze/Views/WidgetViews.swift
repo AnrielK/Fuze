@@ -40,18 +40,32 @@ struct WidgetData<Content: View>: View {
             }
         case .watchlist:
             watchlist.items.map { WidgetItem(preview: $0) }
-        case .catalog:
+        case .catalog, .thematic:
             (loaded ?? []).map { WidgetItem(preview: $0) }
         }
     }
 
+    private var thematicKey: String? {
+        if case let .thematic(key) = source { return key }
+        return nil
+    }
+
     var body: some View {
         let row = row
-        content(WidgetState(items: items, loading: row != nil && loaded == nil && error == nil, error: error, row: row))
-            .task(id: row?.id) {
-                guard let row else { return }
+        let thematicBase = thematicKey.flatMap { _ in ThematicCatalog.addon(in: store.addons)?.base }
+        let loads = row != nil || thematicBase != nil
+        content(WidgetState(items: items, loading: loads && loaded == nil && error == nil,
+                            error: thematicKey != nil && thematicBase == nil ? "Chybí doplněk Stream Cinema." : error,
+                            row: row))
+            .task(id: row?.id ?? thematicKey.map { "\($0)|\(thematicBase ?? "")" }) {
                 do {
-                    loaded = try await CatalogCache.items(row)
+                    if let row {
+                        loaded = try await CatalogCache.items(row)
+                    } else if let key = thematicKey, let base = thematicBase {
+                        loaded = try await ThematicCatalog.items(key, base: base)
+                    } else {
+                        return
+                    }
                     error = nil
                 } catch {
                     if Task.isCancelled { return }
@@ -124,7 +138,8 @@ struct FramedImage: View {
         Color.clear
             .aspectRatio(ratio, contentMode: .fit)
             .overlay { RemoteImage(url: url) }
-            .clipShape(.rect(cornerRadius: corner))
+            .overlay { PosterDepthOverlay(corner: PosterStyle.shared.scaled(corner)) }
+            .clipShape(.rect(cornerRadius: PosterStyle.shared.scaled(corner), style: .continuous))
     }
 }
 
@@ -221,7 +236,7 @@ private struct ContinueSection: View {
 
             if items.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    RoundedRectangle(cornerRadius: 16)
+                    RoundedRectangle(cornerRadius: PosterStyle.shared.scaled(16))
                         .fill(.white.opacity(0.08))
                         .frame(width: 260, height: 146)
                         .overlay {
@@ -302,7 +317,7 @@ struct NumberedRow: View {
         Rail {
             ForEach(Array(items.prefix(10).enumerated()), id: \.offset) { index, item in
                 ItemLink(item: item) {
-                    PosterCard(item: item.preview, width: 135, progress: item.progress)
+                    PosterCard(item: item.preview, width: PosterStyle.shared.cardWidth * 1.08, progress: item.progress)
                         .overlay(alignment: .topLeading) {
                             Text("\(index + 1)")
                                 .font(.system(size: 46, weight: .black, design: .rounded))
@@ -337,8 +352,10 @@ struct WideCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 FramedImage(url: art.backdrop ?? art.image, ratio: 16 / 9, corner: 14)
                     .overlay(alignment: .bottom) { ProgressOverlay(progress: item.progress) }
-                ArtTitle(label: item.label, art: art, skeletonWidth: 160)
-                ArtYear(year: item.preview.year, art: art)
+                if !PosterStyle.shared.hideLabels {
+                    ArtTitle(label: item.label, art: art, skeletonWidth: 160)
+                    ArtYear(year: item.preview.year, art: art)
+                }
             }
         }
     }
@@ -376,7 +393,7 @@ struct CinematicRow: View {
                                     .padding(16)
                                 }
                                 .overlay(alignment: .bottom) { ProgressOverlay(progress: item.progress) }
-                                .clipShape(.rect(cornerRadius: 22))
+                                .clipShape(.rect(cornerRadius: PosterStyle.shared.scaled(22)))
                         }
                     }
                     .containerRelativeFrame(.horizontal) { width, _ in width - 48 }
@@ -478,7 +495,7 @@ struct SpotlightCard: View {
                         .overlay(Color.black.opacity(0.45))
                 }
             }
-            .clipShape(.rect(cornerRadius: 24))
+            .clipShape(.rect(cornerRadius: PosterStyle.shared.scaled(24)))
             .padding(.horizontal)
         }
     }

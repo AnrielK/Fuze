@@ -83,6 +83,9 @@ final class PosterStyle {
     var cardWidth: CGFloat { CGFloat(width) * (landscape ? 1.6 : 1) }
     var aspect: CGFloat { landscape ? 16 / 9 : 2 / 3 }
 
+    /// Poloměr rohů jiných karet (široké, hero…) ve stejném poměru jako plakát (výchozí 14 pt).
+    func scaled(_ base: CGFloat) -> CGFloat { base * CGFloat(corner) / 14 }
+
     func reset() {
         width = 125; corner = 14; landscape = false; hideLabels = false
         depth = false; glow = 0.18; sheen = 0.12; coverage = .top

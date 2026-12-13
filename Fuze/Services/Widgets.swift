@@ -36,6 +36,43 @@ enum WidgetSource: Codable, Hashable {
     case catalog(addon: String, type: String, catalog: String)
     case watchlist
     case continueWatching
+    /// Tematický seznam Stream Cinema (Pohádky, Vánoce…) – filmy i seriály s daným tagem.
+    case thematic(key: String)
+}
+
+/// Tematické seznamy Stream Cinema (stejné klíče jako `admin/tags.py` a editor údajů).
+enum ThematicCatalog {
+    static let all: [(key: String, label: String, symbol: String)] = [
+        ("fairy_tales", "Pohádky", "wand.and.stars"), ("golden_fund_cz_sk", "Zlatý fond", "rosette"),
+        ("cz_sk", "České a slovenské", "house"), ("club", "Filmový klub", "film.stack"),
+        ("religious", "Náboženské", "building.columns"), ("christmas", "Vánoce", "gift"),
+        ("winter", "Zima", "snowflake"), ("spring_holiday", "Jarní prázdniny", "figure.skiing.downhill"),
+        ("valentine", "Valentýn", "heart"), ("iwd", "MDŽ", "figure.dress.line.vertical.figure"),
+        ("spring", "Jaro", "leaf"), ("easter", "Velikonoce", "oval.portrait"), ("summer", "Léto", "sun.max"),
+        ("autumn", "Podzim", "wind"), ("pride_month", "Pride", "rainbow"), ("disney", "Disney", "sparkles"),
+    ]
+
+    static func label(_ key: String) -> String { all.first { $0.key == key }?.label ?? key }
+
+    /// Doplněk Stream Cinema (adresa …/stremio/<klíč>).
+    @MainActor
+    static func addon(in addons: [Addon]) -> Addon? {
+        addons.first { $0.base.contains("/stremio/") && $0.manifest.catalogs.contains { $0.id.hasPrefix("scc-") } }
+            ?? addons.first { $0.base.contains("/stremio/") }
+    }
+
+    /// Filmy a seriály seznamu, střídavě (oba katalogy řadí od nejnověji přidaných).
+    static func items(_ key: String, base: String) async throws -> [MetaPreview] {
+        async let movies = AddonClient.catalog(base: base, type: "movie", id: "scc-movies", tag: key)
+        async let series = AddonClient.catalog(base: base, type: "series", id: "scc-series", tag: key)
+        let (a, b) = (try await movies, (try? await series) ?? [])
+        var merged: [MetaPreview] = []
+        for index in 0..<max(a.count, b.count) {
+            if index < a.count { merged.append(a[index]) }
+            if index < b.count { merged.append(b[index]) }
+        }
+        return merged
+    }
 }
 
 struct HomeWidget: Codable, Identifiable, Hashable {
@@ -95,6 +132,7 @@ final class WidgetStore {
         case .watchlist: "Můj seznam"
         case .continueWatching: "Pokračovat ve sledování"
         case .catalog: HomeRow.find(source, in: addons)?.title ?? "Nedostupný katalog"
+        case let .thematic(key): ThematicCatalog.label(key)
         }
     }
 
