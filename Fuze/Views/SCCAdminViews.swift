@@ -176,6 +176,10 @@ struct SCCAddStreamsSheet: View {
     let series: Bool
     var year: String? = nil
     var mode: Mode = .add
+    /// Dotazy pro Hellspy (epizoda: „Seriál S01E04“); jinak název a rok.
+    var terms: [String]? = nil
+
+    private var searchTerms: [String] { terms ?? ([title] + (year.map { ["\(title) \($0)"] } ?? [])) }
 
     var body: some View {
         NavigationStack {
@@ -185,11 +189,9 @@ struct SCCAddStreamsSheet: View {
                 } else if mode == .edit {
                     SCCMediaEditView(mediaID: mediaID)
                 } else if mode == .saved {
-                    SCCSavedStreamsView(mediaID: mediaID, title: title,
-                                        terms: [title] + (year.map { ["\(title) \($0)"] } ?? []))
+                    SCCSavedStreamsView(mediaID: mediaID, title: title, terms: searchTerms)
                 } else {
-                    SCCStreamSearchView(mediaID: mediaID, title: title,
-                                        terms: [title] + (year.map { ["\(title) \($0)"] } ?? []))
+                    SCCStreamSearchView(mediaID: mediaID, title: title, terms: searchTerms)
                 }
             }
             .toolbar {

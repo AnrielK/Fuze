@@ -45,6 +45,9 @@ struct DetailView: View {
         let series: Bool
         /// Režim je součástí identity: jiný režim = nové okno, ne znovu použité staré.
         var mode: SCCAddStreamsSheet.Mode = .saved
+        /// Epizoda: vlastní název okna a dotazy pro Hellspy.
+        var title: String?
+        var terms: [String]?
         var id: String { "\(mode)|\(mediaID)" }
 
         init(id: String, series: Bool, mode: SCCAddStreamsSheet.Mode = .saved) {
@@ -438,8 +441,8 @@ struct DetailView: View {
             Text(databaseError ?? "")
         }
         .sheet(item: $streamsTarget) { target in
-            SCCAddStreamsSheet(mediaID: target.mediaID, title: displayName, series: target.series, year: current.year,
-                               mode: target.mode)
+            SCCAddStreamsSheet(mediaID: target.mediaID, title: target.title ?? displayName, series: target.series,
+                               year: current.year, mode: target.mode, terms: target.terms)
                 .presentationDetents([.large])
                 .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
         }
@@ -711,9 +714,23 @@ struct DetailView: View {
                    systemImage: seen ? "eye.slash" : "eye") {
                 watch.setWatched(!seen, context)
             }
+            let earlier = previousEpisodes(before: video)
+            if !earlier.isEmpty, earlier.contains(where: { !watch.isWatched(self.context(for: $0)) }) {
+                Button("Označit předchozí jako zhlédnuté", systemImage: "checkmark.circle") {
+                    for previous in earlier { watch.setWatched(true, self.context(for: previous)) }
+                }
+            }
             if account.can(.editor), databaseID != nil {
-                Button("Upravit údaje epizody", systemImage: "pencil") {
-                    Task { await editChild(season: video.season ?? 0, episode: number) }
+                Section {
+                    Button("Streamy", systemImage: "film.stack") {
+                        Task { await openEpisodeStreams(video, mode: .saved) }
+                    }
+                    Button("Přidat streamy", systemImage: "plus.rectangle.on.rectangle") {
+                        Task { await openEpisodeStreams(video, mode: .add) }
+                    }
+                    Button("Upravit údaje epizody", systemImage: "pencil") {
+                        Task { await editChild(season: video.season ?? 0, episode: number) }
+                    }
                 }
             }
         }
@@ -812,9 +829,33 @@ struct DetailView: View {
     @State private var dbSeasons: [Int: String] = [:]
     @State private var dbEpisodes: [String: [Int: String]] = [:]
 
-    /// Otevře editor sezóny nebo epizody podle čísel z detailu (ID dohledá v databázi).
-    private func editChild(season: Int, episode: Int?) async {
-        guard let showID = databaseID else { return }
+    /// Díly před daným dílem v pořadí seriálu (bez speciálů, pokud díl sám není speciál).
+    private func previousEpisodes(before video: MetaDetail.Video) -> [MetaDetail.Video] {
+        let season = video.season ?? 0
+        let number = video.episode ?? video.number ?? 0
+        return videos.filter { other in
+            let otherSeason = other.season ?? 0
+            let otherNumber = other.episode ?? other.number ?? 0
+            if season == 0 { return otherSeason == 0 && otherNumber < number }
+            return otherSeason > 0 && (otherSeason < season || (otherSeason == season && otherNumber < number))
+        }
+    }
+
+    /// Streamy / Přidat streamy jedné epizody (ID dílu dohledá v databázi).
+    private func openEpisodeStreams(_ video: MetaDetail.Video, mode: SCCAddStreamsSheet.Mode) async {
+        let season = video.season ?? 0
+        let number = video.episode ?? video.number ?? 0
+        guard let id = await databaseChildID(season: season, episode: number) else { return }
+        let code = String(format: "S%02dE%02d", season, number)
+        var target = SheetTarget(id: id, series: false, mode: mode)
+        target.title = "\(displayName) · \(code)"
+        target.terms = ["\(current.name) \(code)"]
+        streamsTarget = target
+    }
+
+    /// ID sezóny (episode nil) nebo epizody v databázi podle čísel z detailu.
+    private func databaseChildID(season: Int, episode: Int?) async -> String? {
+        guard let showID = databaseID else { return nil }
         do {
             if dbSeasons.isEmpty {
                 let list = try await account.children(of: showID)
@@ -823,12 +864,9 @@ struct DetailView: View {
             }
             guard let seasonID = dbSeasons[season] else {
                 databaseError = "Sezóna \(season) v databázi není."
-                return
+                return nil
             }
-            guard let episode else {
-                editTarget = SheetTarget(id: seasonID, series: false)
-                return
-            }
+            guard let episode else { return seasonID }
             if dbEpisodes[seasonID] == nil {
                 let list = try await account.children(of: seasonID)
                 dbEpisodes[seasonID] = Dictionary(list.compactMap { child in child.episode.map { ($0, child.id) } },
@@ -836,11 +874,19 @@ struct DetailView: View {
             }
             guard let episodeID = dbEpisodes[seasonID]?[episode] else {
                 databaseError = "Epizoda S\(season)E\(episode) v databázi není."
-                return
+                return nil
             }
-            editTarget = SheetTarget(id: episodeID, series: false)
+            return episodeID
         } catch {
             databaseError = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Otevře editor sezóny nebo epizody podle čísel z detailu (ID dohledá v databázi).
+    private func editChild(season: Int, episode: Int?) async {
+        if let id = await databaseChildID(season: season, episode: episode) {
+            editTarget = SheetTarget(id: id, series: false)
         }
     }
 
