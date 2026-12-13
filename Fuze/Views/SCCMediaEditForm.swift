@@ -775,8 +775,9 @@ extension View {
     func sccGlassForm() -> some View {
         scrollContentBackground(.hidden)
             .containerBackground(.clear, for: .navigation)
-            // Hlavička stejná i bez posunutí (jinak se pruh objeví až při rolování).
-            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+            // Hlavička bez pruhu, ani při rolování (jako detail a domovská stránka).
+            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+            .scrollEdgeEffectHidden(true, for: .top)
     }
 }
 
