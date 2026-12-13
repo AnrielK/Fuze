@@ -417,16 +417,9 @@ struct DetailView: View {
         }
         .sheet(item: $editTarget) { target in
             NavigationStack {
-                if target.series {
-                    SCCSeriesEditor(showID: target.mediaID) {
-                        CatalogCache.clear()
-                        Task { await store.reload() }
-                    }
-                } else {
-                    SCCMediaEditView(mediaID: target.mediaID) {
-                        CatalogCache.clear()
-                        Task { await store.reload() }
-                    }
+                SCCMediaEditView(mediaID: target.mediaID) {
+                    CatalogCache.clear()
+                    Task { await store.reload() }
                 }
             }
             .presentationDetents([.large])
@@ -439,7 +432,7 @@ struct DetailView: View {
             Text(current.type == "series" ? "Smaže seriál se všemi řadami, díly a streamy. Nejde to vrátit."
                  : "Smaže film se všemi streamy. Nejde to vrátit.")
         }
-        .alert("Smazání se nezdařilo", isPresented: Binding(get: { databaseError != nil }, set: { if !$0 { databaseError = nil } })) {
+        .alert("Databáze Stream Cinema", isPresented: Binding(get: { databaseError != nil }, set: { if !$0 { databaseError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(databaseError ?? "")
@@ -572,8 +565,7 @@ struct DetailView: View {
                     Button {
                         editTarget = SheetTarget(id: id, series: current.type == "series")
                     } label: {
-                        Label(current.type == "series" ? "Upravit seriál, sezóny a epizody" : "Upravit údaje",
-                              systemImage: "pencil")
+                        Label(current.type == "series" ? "Upravit údaje seriálu" : "Upravit údaje", systemImage: "pencil")
                     }
 
                     if let found = info {
@@ -623,15 +615,27 @@ struct DetailView: View {
         let current = season ?? seasons.first(where: { $0 > 0 }) ?? seasons.first ?? 0
         let list = videos.filter { ($0.season ?? 0) == current }.sorted { $0.order < $1.order }
         return VStack(alignment: .leading, spacing: 14) {
-            Menu {
-                Picker("Série", selection: Binding(get: { current }, set: { season = $0 })) {
-                    ForEach(seasons, id: \.self) { Text(seasonName($0)).tag($0) }
+            HStack(spacing: 10) {
+                Menu {
+                    Picker("Série", selection: Binding(get: { current }, set: { season = $0 })) {
+                        ForEach(seasons, id: \.self) { Text(seasonName($0)).tag($0) }
+                    }
+                } label: {
+                    PillLabel(title: seasonName(current), wide: true)
                 }
-            } label: {
-                PillLabel(title: seasonName(current), wide: true)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                // Editor: úprava údajů vybrané sezóny v databázi.
+                if account.can(.editor), databaseID != nil {
+                    Button {
+                        Task { await editChild(season: current, episode: nil) }
+                    } label: {
+                        SCCCircleIcon(symbol: "pencil")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Upravit údaje sezóny")
+                }
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
             .padding(.horizontal)
 
             ScrollViewReader { proxy in
@@ -706,6 +710,11 @@ struct DetailView: View {
             Button(seen ? "Označit jako nezhlédnuté" : "Označit jako zhlédnuté",
                    systemImage: seen ? "eye.slash" : "eye") {
                 watch.setWatched(!seen, context)
+            }
+            if account.can(.editor), databaseID != nil {
+                Button("Upravit údaje epizody", systemImage: "pencil") {
+                    Task { await editChild(season: video.season ?? 0, episode: number) }
+                }
             }
         }
     }
@@ -797,6 +806,42 @@ struct DetailView: View {
             }
         }
         .padding(.horizontal)
+    }
+
+    /// Sezóny a epizody titulu v databázi (číslo → ID), načtené až při první úpravě.
+    @State private var dbSeasons: [Int: String] = [:]
+    @State private var dbEpisodes: [String: [Int: String]] = [:]
+
+    /// Otevře editor sezóny nebo epizody podle čísel z detailu (ID dohledá v databázi).
+    private func editChild(season: Int, episode: Int?) async {
+        guard let showID = databaseID else { return }
+        do {
+            if dbSeasons.isEmpty {
+                let list = try await account.children(of: showID)
+                dbSeasons = Dictionary(list.compactMap { child in child.season.map { ($0, child.id) } },
+                                       uniquingKeysWith: { first, _ in first })
+            }
+            guard let seasonID = dbSeasons[season] else {
+                databaseError = "Sezóna \(season) v databázi není."
+                return
+            }
+            guard let episode else {
+                editTarget = SheetTarget(id: seasonID, series: false)
+                return
+            }
+            if dbEpisodes[seasonID] == nil {
+                let list = try await account.children(of: seasonID)
+                dbEpisodes[seasonID] = Dictionary(list.compactMap { child in child.episode.map { ($0, child.id) } },
+                                                  uniquingKeysWith: { first, _ in first })
+            }
+            guard let episodeID = dbEpisodes[seasonID]?[episode] else {
+                databaseError = "Epizoda S\(season)E\(episode) v databázi není."
+                return
+            }
+            editTarget = SheetTarget(id: episodeID, series: false)
+        } catch {
+            databaseError = error.localizedDescription
+        }
     }
 
     private func deleteFromDatabase() async {
