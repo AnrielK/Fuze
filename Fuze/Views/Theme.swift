@@ -1,7 +1,10 @@
 import SwiftUI
 
 extension Color {
-    static let fuzeBackground = Color(white: 0.13)
+    /// Základ pozadí podle Nastavení → Vzhled (černé, jinak tmavě šedé).
+    static var fuzeBackground: Color {
+        AppBackground.current == .black ? .black : Color(white: 0.13)
+    }
 }
 
 /// Jedna řada katalogu na domovské obrazovce.
@@ -75,14 +78,45 @@ final class Ambient {
     var url: URL?
 }
 
-/// Tmavé pozadí s rozmazanými barvami obrázku.
+/// Pozadí aplikace (Nastavení → Vzhled).
+enum AppBackground: String, CaseIterable, Identifiable {
+    /// Tmavé s rozmazanými barvami právě zobrazeného obrázku.
+    case ambient
+    /// Jednolité tmavě šedé.
+    case dark
+    /// Černé (OLED).
+    case black
+
+    static let key = "appBackground"
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .ambient: "Barevné podle obrázku"
+        case .dark: "Tmavé"
+        case .black: "Černé"
+        }
+    }
+
+    static var current: AppBackground {
+        AppBackground(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .ambient
+    }
+}
+
+/// Tmavé pozadí s rozmazanými barvami obrázku (podle Nastavení → Vzhled i bez nich).
 struct AmbientBackground: View {
     let url: URL?
     /// Jak moc barvy obrázku prosvítají (0–1).
     var strength: Double = 0.28
-    var base: Color = .fuzeBackground
+    /// nil = základ podle nastavení (tmavě šedé / černé).
+    var base: Color? = nil
+    @AppStorage(AppBackground.key) private var mode = AppBackground.ambient.rawValue
+
+    private var style: AppBackground { AppBackground(rawValue: mode) ?? .ambient }
 
     var body: some View {
+        let base = self.base ?? (style == .black ? Color.black : Color(white: 0.13))
+        let url = style == .ambient ? self.url : nil
         ZStack {
             base
             Color.clear
@@ -153,10 +187,13 @@ struct CircleIcon: View {
 /// Pozadí modálních oken: rozmazané sklo, jemné barvy z banneru a světlý okraj.
 struct GlassSheetBackground: View {
     let url: URL?
+    @AppStorage(AppBackground.key) private var mode = AppBackground.ambient.rawValue
 
     var body: some View {
         ZStack {
             Rectangle().fill(.ultraThinMaterial)
+            // Černé pozadí: okno skoro černé, jen s náznakem skla.
+            if mode == AppBackground.black.rawValue { Color.black.opacity(0.85) }
             AmbientBackground(url: url, strength: 0.22, base: .clear)
             Color(white: 0.15).opacity(0.1)
             // Lesk skla: světlejší horní okraj, který k dolu mizí.

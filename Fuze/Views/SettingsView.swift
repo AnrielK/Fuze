@@ -25,6 +25,7 @@ struct SettingsView: View {
     @Environment(ProfileStore.self) private var profiles
     @Environment(AddonStore.self) private var store
     @State private var editingWidgets = false
+    @AppStorage(AppBackground.key) private var background = AppBackground.ambient.rawValue
 
     var body: some View {
         NavigationStack {
@@ -39,6 +40,10 @@ struct SettingsView: View {
                     }
                     NavigationLink { MetadataSettingsView() } label: {
                         SettingsRow(title: "Metadata", symbol: "doc.text.magnifyingglass")
+                    }
+                    NavigationLink { AppearanceSettingsView() } label: {
+                        SettingsRow(title: "Vzhled", symbol: "paintpalette",
+                                    value: AppBackground(rawValue: background)?.title)
                     }
                     Button { editingWidgets = true } label: {
                         HStack {
@@ -1292,5 +1297,29 @@ struct LLMSettingsView: View {
                 ? " Klíč se uloží, ověří se při překladu." : "")
             return false
         }
+    }
+}
+
+
+/// Nastavení → Vzhled: pozadí aplikace.
+struct AppearanceSettingsView: View {
+    @AppStorage(AppBackground.key) private var background = AppBackground.ambient.rawValue
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Pozadí", selection: $background) {
+                    ForEach(AppBackground.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } header: {
+                Text("Pozadí")
+            } footer: {
+                Text("Barevné bere jemné barvy z plakátu nebo banneru. Tmavé je jednolitě šedé, černé se hodí pro OLED displej a šetří baterii.")
+            }
+        }
+        .navigationTitle("Vzhled")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
