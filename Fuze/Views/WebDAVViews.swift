@@ -16,7 +16,7 @@ struct WebDAVView: View {
                 NavigationLink(value: Folder(server: server, url: server.url, title: server.name)) {
                     VStack(alignment: .leading) {
                         Text(server.name)
-                        Text(server.url.host() ?? "").font(.caption).foregroundStyle(.secondary)
+                        Text(server.url.host() ?? "").font(.fuzeMeta).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -119,7 +119,7 @@ struct WebDAVFolderView: View {
                         VStack(alignment: .leading) {
                             Text(file.name)
                             if let size = file.size {
-                                Text(size.formatted(.byteCount(style: .file))).font(.caption).foregroundStyle(.secondary)
+                                Text(size.formatted(.byteCount(style: .file))).font(.fuzeMeta).foregroundStyle(.secondary)
                             }
                         }
                     } icon: {

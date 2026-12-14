@@ -94,7 +94,7 @@ struct MediaEditView: View {
             // Stejný tvar jako „Přidat N" a „Hotovo": `subheadline`,
             // polotučné, odsazení **uvnitř** popisku.
             Text("Uložit")
-                .font(.subheadline.weight(.semibold))
+                .font(.fuzeCardTitle)
                 .padding(.horizontal, 5)
         }
         .disabled(isSaving || !loaded || !isDirty)
@@ -127,7 +127,7 @@ struct MediaEditView: View {
                         Text(translation.title.isEmpty ? "(bez názvu)" : translation.title)
                             .lineLimit(1)
                         Text(subtitle(for: translation))
-                            .font(.caption)
+                            .font(.fuzeMeta)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -164,7 +164,7 @@ struct MediaEditView: View {
             }
             if doc.showsClassification {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Žánry").font(.caption).foregroundStyle(.secondary)
+                    Text("Žánry").font(.fuzeMeta).foregroundStyle(.secondary)
                     TextField("Sci-Fi, Drama", text: $doc.genre, axis: .vertical)
                         .lineLimit(1...4)
                 }
@@ -247,14 +247,14 @@ struct MediaEditView: View {
     private var crewSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Režisér").font(.caption).foregroundStyle(.secondary)
+                Text("Režisér").font(.fuzeMeta).foregroundStyle(.secondary)
                 TextField("Jon Watts", text: $doc.director, axis: .vertical)
                     .lineLimit(1...3)
             }
             .padding(.vertical, 1)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Scénárista").font(.caption).foregroundStyle(.secondary)
+                Text("Scénárista").font(.fuzeMeta).foregroundStyle(.secondary)
                 TextField("Chris McKenna, Erik Sommers", text: $doc.writer, axis: .vertical)
                     .lineLimit(1...4)
             }
@@ -317,7 +317,7 @@ struct MediaEditView: View {
                                         .lineLimit(1)
                                     if !member.role.isEmpty {
                                         Text(member.role)
-                                            .font(.caption)
+                                            .font(.fuzeMeta)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
@@ -344,7 +344,7 @@ struct MediaEditView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Obsazení")
-                    Text(castSummary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(castSummary).font(.fuzeMeta).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
         }
@@ -382,7 +382,7 @@ struct MediaEditView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tematické seznamy")
-                    Text(thematicSummary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(thematicSummary).font(.fuzeMeta).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
         }
@@ -442,7 +442,7 @@ struct MediaEditView: View {
                  + "u seriálu nebo sezóny. available_streams se přepočítá "
                  + "při každé změně streamů.")
         }
-        .font(.caption)
+        .font(.fuzeMeta)
     }
 
     // MARK: - Akce
@@ -549,7 +549,7 @@ private struct TranslationEditor: View {
                             .autocorrectionDisabled()
                         TextField("https://…", text: $entry.url, axis: .vertical)
                             .lineLimit(1...3)
-                            .font(.caption)
+                            .font(.fuzeMeta)
                             .fieldCapitalization(.never)
                             .autocorrectionDisabled()
                             .fieldKeyboard(.URL)
@@ -608,7 +608,7 @@ private struct CastEditor: View {
             Section("Fotka") {
                 TextField("https://…", text: $member.thumbnail, axis: .vertical)
                     .lineLimit(1...3)
-                    .font(.caption)
+                    .font(.fuzeMeta)
                     .fieldCapitalization(.never)
                     .autocorrectionDisabled()
                     .fieldKeyboard(.URL)
@@ -654,7 +654,7 @@ struct LabeledField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
-                .font(.caption)
+                .font(.fuzeMeta)
                 .foregroundStyle(.secondary)
             TextField(placeholder.isEmpty ? label : placeholder, text: $text)
                 .fieldKeyboard(keyboard)
@@ -687,7 +687,7 @@ struct ReadOnlyRow: View {
         Group {
             if stacked {
                 VStack(alignment: .leading, spacing: 4) {
-                    labelView.font(.caption)
+                    labelView.font(.fuzeMeta)
                     valueView
                 }
                 .padding(.vertical, 1)
@@ -775,6 +775,9 @@ extension View {
     func sccGlassForm() -> some View {
         scrollContentBackground(.hidden)
             .containerBackground(.clear, for: .navigation)
+            // Hlavička bez pruhu, ani při rolování (jako detail a domovská stránka).
+            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+            .scrollEdgeEffectHidden(true, for: .top)
     }
 }
 

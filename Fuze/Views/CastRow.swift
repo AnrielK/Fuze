@@ -14,8 +14,10 @@ struct CastRow: View {
                         Color.clear
                             .frame(width: 96, height: 128)
                             .overlay { RemoteImage(url: person.photo, symbol: "person.fill") }
-                            .clipShape(.rect(cornerRadius: 14))
-                        Text(person.name).font(.caption.weight(.medium)).lineLimit(1)
+                            .clipShape(.rect(cornerRadius: PosterStyle.shared.scaled(14), style: .continuous))
+                            // Hloubka a lesk podle Nastavení → Vzhled → Styl karty plakátu.
+                            .overlay { PosterDepthOverlay(corner: PosterStyle.shared.scaled(14)) }
+                        Text(person.name).font(.fuzePosterTitle).lineLimit(1)
                         if let role = person.role {
                             Text(role).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
@@ -44,21 +46,19 @@ struct CollapsibleSection<Content: View>: View {
             Button {
                 withAnimation(.snappy) { open.toggle() }
             } label: {
-                HStack(spacing: 8) {
-                    Text(title).font(.headline)
+                HStack(spacing: 6) {
+                    Text(title).font(.fuzeSection)
                     Image(systemName: "chevron.down")
-                        .font(.subheadline.bold())
+                        .font(.fuzeCardTitle)
+                        .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(open ? 0 : -90))
                     if let note {
-                        Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(note).font(.fuzeMeta).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .background(.white.opacity(0.1), in: .capsule)
-                .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
-                .contentShape(.capsule)
+                .padding(.vertical, 4)
+                .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .padding(.horizontal)
@@ -82,17 +82,7 @@ struct PickerSection<Content: View>: View {
                     ForEach(options, id: \.id) { Text($0.title).tag($0.id) }
                 }
             } label: {
-                HStack(spacing: 8) {
-                    Text(title).font(.headline)
-                    Image(systemName: "chevron.down").font(.subheadline.bold())
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .background(.white.opacity(0.1), in: .capsule)
-                .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
-                .contentShape(.capsule)
+                PillLabel(title: title, wide: true)
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
@@ -112,8 +102,8 @@ struct PlainSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).font(.title3.bold())
-                if let note { Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                Text(title).font(.fuzeSection)
+                if let note { Text(note).font(.fuzeMeta).foregroundStyle(.secondary).lineLimit(1) }
             }
             .padding(.horizontal)
             content()

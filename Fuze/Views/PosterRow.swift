@@ -2,28 +2,41 @@ import SwiftUI
 
 struct PosterCard: View {
     let item: MetaPreview
-    /// Bez šířky se karta přizpůsobí buňce mřížky.
-    var width: CGFloat? = 125
+    /// Bez šířky se karta přizpůsobí buňce mřížky; výchozí šířka je ze stylu karty plakátu.
+    var width: CGFloat? = PosterCard.styled
     var progress: Double? = nil
 
+    /// Značka „šířka podle nastavení“ (Nastavení → Vzhled → Styl karty plakátu).
+    static let styled: CGFloat = -1
+    @State private var style = PosterStyle.shared
+
+    private var image: URL? {
+        let path = style.landscape ? (item.background ?? item.poster) : item.poster
+        return path.flatMap(URL.init(string:))
+    }
+
     var body: some View {
+        let corner = CGFloat(style.corner)
         VStack(alignment: .leading, spacing: 4) {
             Color.clear
-                .aspectRatio(2 / 3, contentMode: .fit)
+                .aspectRatio(style.aspect, contentMode: .fit)
                 .overlay {
-                    CachedImage(url: item.poster.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: {
+                    CachedImage(url: image) { $0.resizable().scaledToFill() } placeholder: {
                         Rectangle().fill(.white.opacity(0.08))
                             .overlay(Image(systemName: "film").foregroundStyle(.secondary))
                     }
                 }
+                .overlay { PosterDepthOverlay(corner: corner) }
                 .overlay(alignment: .bottom) {
                     if let progress { ProgressView(value: progress).tint(.white).padding(8) }
                 }
-                .clipShape(.rect(cornerRadius: 14))
-            Text(item.name).font(.footnote.weight(.medium)).lineLimit(1)
-            Text(item.year ?? " ").font(.caption2).foregroundStyle(.secondary)
+                .clipShape(.rect(cornerRadius: corner, style: .continuous))
+            if !style.hideLabels {
+                Text(item.name).font(.fuzePosterTitle).lineLimit(1)
+                Text(item.year ?? " ").font(.caption2).foregroundStyle(.secondary)
+            }
         }
-        .frame(width: width)
+        .frame(width: width == PosterCard.styled ? style.cardWidth : width)
     }
 }
 
@@ -41,7 +54,7 @@ struct CatalogRow: View {
                 SectionHeader(title: row.title, subtitle: row.subtitle,
                               route: items.isEmpty ? nil : CatalogRoute(row: row, search: search))
                 if let error {
-                    Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                    Text(error).font(.fuzeMeta).foregroundStyle(.secondary).padding(.horizontal)
                 } else if !loaded {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 250)
                 } else {
@@ -79,6 +92,26 @@ struct CatalogRow: View {
 /// Celý katalog v mřížce, další stránky se načítají při posunu. Filtry řadí a třídí načtené tituly.
 struct CatalogGridView: View {
     let route: CatalogRoute
+
+    init(route: CatalogRoute) {
+        self.route = route
+        // Uložené řazení a filtry tohoto katalogu.
+        let store = UserDefaults.standard
+        let prefix = "grid.\(route.storageKey)."
+        _sort = State(initialValue: Sort(rawValue: store.string(forKey: prefix + "sort") ?? "") ?? .original)
+        _years = State(initialValue: Years(rawValue: store.string(forKey: prefix + "years") ?? "") ?? .all)
+        _letters = State(initialValue: Letters(rawValue: store.string(forKey: prefix + "letters") ?? "") ?? .all)
+        _hideWithoutPoster = State(initialValue: store.bool(forKey: prefix + "noPoster"))
+    }
+
+    private func savePreferences() {
+        let store = UserDefaults.standard
+        let prefix = "grid.\(route.storageKey)."
+        store.set(sort.rawValue, forKey: prefix + "sort")
+        store.set(years.rawValue, forKey: prefix + "years")
+        store.set(letters.rawValue, forKey: prefix + "letters")
+        store.set(hideWithoutPoster, forKey: prefix + "noPoster")
+    }
 
     private enum Sort: String, CaseIterable {
         case original = "Původní pořadí", random = "Náhodně", titleAZ = "Název A→Z", titleZA = "Název Z→A"
@@ -128,6 +161,8 @@ struct CatalogGridView: View {
     @State private var letters = Letters.all
     @State private var hideWithoutPoster = false
     @State private var shuffled: [String] = []
+    @State private var skipMovies = 0
+    @State private var skipSeries = 0
 
     private var filtering: Bool {
         sort != .original || years != .all || letters != .all || hideWithoutPoster
@@ -157,10 +192,10 @@ struct CatalogGridView: View {
             if filtering {
                 HStack {
                     Label("\(list.count) výsledků", systemImage: "line.3.horizontal.decrease.circle.fill")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.fuzeSubtitle).foregroundStyle(.secondary)
                     if loading { ProgressView().controlSize(.small) }
                     Spacer()
-                    Button("Zrušit") { clearFilters() }.font(.subheadline).foregroundStyle(.secondary)
+                    Button("Zrušit") { clearFilters() }.font(.fuzeSubtitle).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal)
                 .padding(.top, 8)
@@ -185,18 +220,34 @@ struct CatalogGridView: View {
             }
         }
         .background(Color.fuzeBackground)
-        .navigationTitle(route.row.title)
+        .navigationTitle(route.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { filterMenu }
         }
         .task { if items.isEmpty { await loadMore() } }
+        .onChange(of: sort) { savePreferences() }
+        .onChange(of: years) { savePreferences() }
+        .onChange(of: letters) { savePreferences() }
+        .onChange(of: hideWithoutPoster) { savePreferences() }
         // S filtrem se načte celý katalog (nejvýš 600 titulů), aby výsledky nebyly jen z první stránky.
         .task(id: filtering) {
             guard filtering else { return }
-            while !exhausted && items.count < 600 && !Task.isCancelled {
+            // Pozor: když právě běží jiné načítání, loadMore hned skončí bez čekání – bez pauzy
+            // by smyčka zablokovala hlavní vlákno (zaseknutí po uloženém řazení hned při otevření).
+            var rounds = 0
+            while !exhausted && items.count < 600 && !Task.isCancelled && rounds < 200 {
+                rounds += 1
+                if loading {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    continue
+                }
+                let before = items.count
                 await loadMore()
+                if items.count == before && !exhausted {
+                    try? await Task.sleep(for: .milliseconds(300))
+                }
             }
         }
     }
@@ -242,12 +293,21 @@ struct CatalogGridView: View {
         loading = true
         defer { loading = false }
         do {
-            let page = try await AddonClient.catalog(base: route.row.addon.base, type: route.row.catalog.type,
+            let page: [MetaPreview]
+            if let tag = route.tag {
+                let result = try await ThematicCatalog.page(tag, base: route.row.addon.base,
+                                                            skipMovies: skipMovies, skipSeries: skipSeries)
+                skipMovies += result.movies
+                skipSeries += result.series
+                page = result.items
+            } else {
+                page = try await AddonClient.catalog(base: route.row.addon.base, type: route.row.catalog.type,
                                                      id: route.row.catalog.id, search: route.search,
                                                      skip: items.isEmpty ? nil : items.count)
+            }
             let known = Set(items.map(\.id))
             let fresh = page.filter { !known.contains($0.id) }
-            if fresh.isEmpty || !route.row.catalog.supportsSkip { exhausted = true }
+            if fresh.isEmpty || (route.tag == nil && !route.row.catalog.supportsSkip) { exhausted = true }
             items += fresh
             if sort == .random { shuffled += fresh.map(\.id).shuffled() }
         } catch {

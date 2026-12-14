@@ -71,9 +71,10 @@ struct AddonClient {
     }
 
     static func catalog(base: String, type: String, id: String,
-                        search: String? = nil, skip: Int? = nil) async throws -> [MetaPreview] {
+                        search: String? = nil, skip: Int? = nil, tag: String? = nil) async throws -> [MetaPreview] {
         var path = "\(base)/catalog/\(encode(type))/\(encode(id))"
         var extras: [String] = []
+        if let tag { extras.append("tag=\(encode(tag))") }
         if let search { extras.append("search=\(encode(search))") }
         if let skip { extras.append("skip=\(skip)") }
         if !extras.isEmpty { path += "/" + extras.joined(separator: "&") }

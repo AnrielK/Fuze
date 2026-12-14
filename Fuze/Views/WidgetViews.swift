@@ -40,18 +40,32 @@ struct WidgetData<Content: View>: View {
             }
         case .watchlist:
             watchlist.items.map { WidgetItem(preview: $0) }
-        case .catalog:
+        case .catalog, .thematic:
             (loaded ?? []).map { WidgetItem(preview: $0) }
         }
     }
 
+    private var thematicKey: String? {
+        if case let .thematic(key) = source { return key }
+        return nil
+    }
+
     var body: some View {
         let row = row
-        content(WidgetState(items: items, loading: row != nil && loaded == nil && error == nil, error: error, row: row))
-            .task(id: row?.id) {
-                guard let row else { return }
+        let thematicBase = thematicKey.flatMap { _ in ThematicCatalog.addon(in: store.addons)?.base }
+        let loads = row != nil || thematicBase != nil
+        content(WidgetState(items: items, loading: loads && loaded == nil && error == nil,
+                            error: thematicKey != nil && thematicBase == nil ? "Chybí doplněk Stream Cinema." : error,
+                            row: row))
+            .task(id: row?.id ?? thematicKey.map { "\($0)|\(thematicBase ?? "")" }) {
                 do {
-                    loaded = try await CatalogCache.items(row)
+                    if let row {
+                        loaded = try await CatalogCache.items(row)
+                    } else if let key = thematicKey, let base = thematicBase {
+                        loaded = try await ThematicCatalog.items(key, base: base)
+                    } else {
+                        return
+                    }
                     error = nil
                 } catch {
                     if Task.isCancelled { return }
@@ -124,7 +138,8 @@ struct FramedImage: View {
         Color.clear
             .aspectRatio(ratio, contentMode: .fit)
             .overlay { RemoteImage(url: url) }
-            .clipShape(.rect(cornerRadius: corner))
+            .overlay { PosterDepthOverlay(corner: PosterStyle.shared.scaled(corner)) }
+            .clipShape(.rect(cornerRadius: PosterStyle.shared.scaled(corner), style: .continuous))
     }
 }
 
@@ -155,10 +170,14 @@ struct WidgetView: View {
                 ContinueSection(title: widgets.title(widget, addons: store.addons), style: widget.style, items: state.items)
             } else if !state.items.isEmpty || state.loading || state.error != nil {
                 VStack(alignment: .leading, spacing: 12) {
-                    SectionHeader(title: widgets.title(widget, addons: store.addons),
-                                  route: state.row.map { CatalogRoute(row: $0, search: nil) })
+                    if case let .thematic(key) = widget.source {
+                        ThematicHeader(widget: widget, key: key)
+                    } else {
+                        SectionHeader(title: widgets.title(widget, addons: store.addons),
+                                      route: state.row.map { CatalogRoute(row: $0, search: nil) })
+                    }
                     if let error = state.error {
-                        Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                        Text(error).font(.fuzeMeta).foregroundStyle(.secondary).padding(.horizontal)
                     } else if state.items.isEmpty {
                         ProgressView().frame(maxWidth: .infinity, minHeight: 220)
                     } else {
@@ -166,6 +185,45 @@ struct WidgetView: View {
                     }
                 }
             }
+    }
+}
+
+/// Nadpis widgetu tematického seznamu: přepínání seznamů v nabídce a šipka na celý seznam.
+private struct ThematicHeader: View {
+    @Environment(AddonStore.self) private var store
+    @Environment(WidgetStore.self) private var widgets
+    let widget: HomeWidget
+    let key: String
+
+    var body: some View {
+        HStack {
+            Menu {
+                Picker("Tematický seznam", selection: Binding(get: { key }, set: { switchTo($0) })) {
+                    ForEach(ThematicCatalog.all, id: \.key) { list in
+                        Label(list.label, systemImage: list.symbol).tag(list.key)
+                    }
+                }
+            } label: {
+                PillLabel(title: widget.title.flatMap { $0.isEmpty ? nil : $0 } ?? ThematicCatalog.label(key))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            Spacer()
+            if let route = CatalogRoute.thematic(key, addons: store.addons) {
+                NavigationLink(value: route) { CircleIcon(symbol: "arrow.right") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Zobrazit celý seznam")
+            }
+        }
+        .padding(.horizontal)
+    }
+
+    /// Přepnutí se uloží do widgetu (zůstane i po restartu).
+    private func switchTo(_ newKey: String) {
+        widgets.edit(store.addons) { list in
+            guard let index = list.firstIndex(where: { $0.id == widget.id }) else { return }
+            list[index].source = .thematic(key: newKey)
+        }
     }
 }
 
@@ -221,14 +279,14 @@ private struct ContinueSection: View {
 
             if items.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    RoundedRectangle(cornerRadius: 16)
+                    RoundedRectangle(cornerRadius: PosterStyle.shared.scaled(16))
                         .fill(.white.opacity(0.08))
                         .frame(width: 260, height: 146)
                         .overlay {
                             VStack(spacing: 4) {
-                                Text("Zatím nic").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                                Text("Zatím nic").font(.fuzeCardTitle).foregroundStyle(.secondary)
                                 Text("Rozkoukané filmy a díly se objeví tady")
-                                    .font(.caption).foregroundStyle(.tertiary).multilineTextAlignment(.center)
+                                    .font(.fuzeMeta).foregroundStyle(.tertiary).multilineTextAlignment(.center)
                             }
                             .padding()
                         }
@@ -302,7 +360,7 @@ struct NumberedRow: View {
         Rail {
             ForEach(Array(items.prefix(10).enumerated()), id: \.offset) { index, item in
                 ItemLink(item: item) {
-                    PosterCard(item: item.preview, width: 135, progress: item.progress)
+                    PosterCard(item: item.preview, width: PosterStyle.shared.cardWidth * 1.08, progress: item.progress)
                         .overlay(alignment: .topLeading) {
                             Text("\(index + 1)")
                                 .font(.system(size: 46, weight: .black, design: .rounded))
@@ -337,8 +395,10 @@ struct WideCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 FramedImage(url: art.backdrop ?? art.image, ratio: 16 / 9, corner: 14)
                     .overlay(alignment: .bottom) { ProgressOverlay(progress: item.progress) }
-                ArtTitle(label: item.label, art: art, skeletonWidth: 160)
-                ArtYear(year: item.preview.year, art: art)
+                if !PosterStyle.shared.hideLabels {
+                    ArtTitle(label: item.label, art: art, skeletonWidth: 160)
+                    ArtYear(year: item.preview.year, art: art)
+                }
             }
         }
     }
@@ -367,16 +427,16 @@ struct CinematicRow: View {
                                             SkeletonLine(width: 170, height: 20)
                                             SkeletonLine(width: 60, height: 12)
                                         } else {
-                                            Text(item.label ?? art.title).font(.title3.bold()).lineLimit(1)
+                                            Text(item.label ?? art.title).font(.fuzeSection).lineLimit(1)
                                             if let year = item.preview.year ?? art.facts.first {
-                                                Text(year).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                                                Text(year).font(.fuzeSubtitle).foregroundStyle(.white.opacity(0.8))
                                             }
                                         }
                                     }
                                     .padding(16)
                                 }
                                 .overlay(alignment: .bottom) { ProgressOverlay(progress: item.progress) }
-                                .clipShape(.rect(cornerRadius: 22))
+                                .clipShape(.rect(cornerRadius: PosterStyle.shared.scaled(22)))
                         }
                     }
                     .containerRelativeFrame(.horizontal) { width, _ in width - 48 }
@@ -435,7 +495,14 @@ struct SpotlightCard: View {
                             .aspectRatio(4 / 3, contentMode: .fit)
                             .overlay { RemoteImage(url: art.backdrop ?? art.image) }
                             .overlay {
-                                LinearGradient(colors: [.black.opacity(0.6), .clear, .clear, .black.opacity(0.5)],
+                                LinearGradient(colors: [.black.opacity(0.6), .clear, .clear],
+                                               startPoint: .top, endPoint: .bottom)
+                            }
+                            // Spodek banneru plynule přechází do rozmazaného pozadí (jako karta dílu).
+                            .mask {
+                                LinearGradient(stops: [.init(color: .black, location: 0),
+                                                       .init(color: .black, location: 0.7),
+                                                       .init(color: .clear, location: 1)],
                                                startPoint: .top, endPoint: .bottom)
                             }
                             .overlay(alignment: .topLeading) {
@@ -443,7 +510,7 @@ struct SpotlightCard: View {
                                     ArtTitle(label: first.label, art: art, font: .title2.bold(), lines: 2,
                                              skeletonWidth: 180, skeletonHeight: 22)
                                     if let year = first.preview.year ?? art.facts.first {
-                                        Text(year).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                                        Text(year).font(.fuzeSubtitle).foregroundStyle(.white.opacity(0.8))
                                     }
                                 }
                                 .padding(20)
@@ -460,7 +527,7 @@ struct SpotlightCard: View {
                                         FramedImage(url: art.backdrop ?? art.image, ratio: 16 / 9, corner: 10)
                                         ArtTitle(label: item.label, art: art, font: .subheadline.weight(.medium),
                                                  skeletonWidth: 110)
-                                        Text(item.preview.year ?? " ").font(.caption).foregroundStyle(.secondary)
+                                        Text(item.preview.year ?? " ").font(.fuzeMeta).foregroundStyle(.secondary)
                                     }
                                     .frame(width: 150)
                                 }
@@ -472,13 +539,21 @@ struct SpotlightCard: View {
                 .contentMargins(16, for: .scrollContent)
             }
             .background {
+                // Stejný obrázek přes celou kartu, rozmazaný: pod banner plynule navazuje matné sklo.
                 ArtLoader(preview: first.preview) { art in
-                    RemoteImage(url: art.backdrop ?? art.image)
-                        .blur(radius: 40)
-                        .overlay(Color.black.opacity(0.45))
+                    GeometryReader { proxy in
+                        RemoteImage(url: art.backdrop ?? art.image)
+                            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                            .blur(radius: 28)
+                            .overlay(Color.black.opacity(0.3))
+                            .overlay {
+                                LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .center, endPoint: .bottom)
+                            }
+                    }
                 }
             }
-            .clipShape(.rect(cornerRadius: 24))
+            .overlay { PosterDepthOverlay(corner: PosterStyle.shared.scaled(24)) }
+            .clipShape(.rect(cornerRadius: PosterStyle.shared.scaled(24), style: .continuous))
             .padding(.horizontal)
         }
     }
@@ -581,7 +656,7 @@ struct StylePreview: View {
                         .overlay(alignment: .topLeading) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(name(0)).font(.title2.bold()).lineLimit(1)
-                                Text(year(0)).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                                Text(year(0)).font(.fuzeSubtitle).foregroundStyle(.white.opacity(0.8))
                             }
                             .padding(16)
                         }
@@ -608,7 +683,7 @@ struct StylePreview: View {
                     .overlay(alignment: .bottom) {
                         VStack(spacing: 2) {
                             Text(name(0)).font(.title.bold()).lineLimit(1)
-                            Text(year(0)).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                            Text(year(0)).font(.fuzeSubtitle).foregroundStyle(.white.opacity(0.8))
                         }
                         .padding(14)
                     }
@@ -623,8 +698,8 @@ struct StylePreview: View {
                                     ProgressView(value: 0.35 + Double(index) * 0.3).tint(.white).padding(8)
                                 }
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(name(index)).font(.subheadline.weight(.semibold)).lineLimit(2)
-                                Text(year(index)).font(.caption).foregroundStyle(.secondary)
+                                Text(name(index)).font(.fuzeCardTitle).lineLimit(2)
+                                Text(year(index)).font(.fuzeMeta).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 0)
                         }
@@ -643,7 +718,7 @@ struct StylePreview: View {
                                             .padding(.leading, 8)
                                     }
                                 }
-                            Text(name(index)).font(.caption).lineLimit(1)
+                            Text(name(index)).font(.fuzeMeta).lineLimit(1)
                         }
                     }
                 }

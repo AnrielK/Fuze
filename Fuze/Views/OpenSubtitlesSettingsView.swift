@@ -51,7 +51,7 @@ struct OpenSubtitlesSettingsView: View {
                 }
                 Button(loading ? "Ověřuji…" : "Ověřit a uložit") { Task { await save() } }
                     .disabled(loading || (!connected && keyInput.trimmingCharacters(in: .whitespaces).isEmpty))
-                if let message { Text(message).font(.caption).foregroundStyle(.red) }
+                if let message { Text(message).font(.fuzeMeta).foregroundStyle(.red) }
             } header: {
                 Text("Účet")
             } footer: {
@@ -84,7 +84,7 @@ struct OpenSubtitlesSettingsView: View {
                     NavigationLink("Stáhnout offline model") { SubtitleLanguageSettingsView() }
                 } else if let variant = model.installedVariant, !variant.languages.contains(S.language) {
                     Text("Stažený offline model neumí \(PlaybackPreferences.language(S.language)?.name ?? S.language).")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.fuzeMeta).foregroundStyle(.secondary)
                 }
             } header: {
                 Text("Překlad")

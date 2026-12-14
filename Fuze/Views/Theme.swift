@@ -1,7 +1,38 @@
 import SwiftUI
 
 extension Color {
-    static let fuzeBackground = Color(white: 0.13)
+    /// Základ pozadí podle Nastavení → Vzhled (černé, jinak tmavě šedé).
+    static var fuzeBackground: Color {
+        AppBackground.current == .black ? .black : Color(white: 0.13)
+    }
+}
+
+/// Jednotné písmo aplikace. Jen systémové textové styly: písmo iOS (SF) a velikost
+/// podle Nastavení → Zobrazení a jas → Velikost textu (Dynamic Type), i tučné písmo.
+extension Font {
+    /// Nadpis sekce: Obsazení, Trailery, řady, widgety na domovské stránce.
+    static let fuzeSection = Font.title3.bold()
+    /// Název řádku v seznamu (nastavení, editory, výběry).
+    static let fuzeRowTitle = Font.subheadline.weight(.semibold)
+    /// Název na kartě: díl, stream, soubor.
+    static let fuzeCardTitle = Font.footnote.weight(.semibold)
+    /// Název pod plakátem.
+    static let fuzePosterTitle = Font.caption.weight(.medium)
+    /// Druhý řádek, popis.
+    static let fuzeSubtitle = Font.footnote
+    /// Drobné údaje: rok, délka, počet streamů.
+    static let fuzeMeta = Font.caption2
+    /// Popisek skupiny („VYBER ZDROJ OBSAHU“, služba u streamů).
+    static let fuzeGroup = Font.caption.weight(.semibold)
+    /// Odznak skóre/kvality na kartě.
+    static let fuzeBadge = Font.system(.caption, design: .rounded, weight: .heavy)
+}
+
+extension View {
+    /// Popisek skupiny: malé verzálky v šedé, všude stejně.
+    func fuzeGroupLabel() -> some View {
+        font(.fuzeGroup).foregroundStyle(.secondary).textCase(.uppercase)
+    }
 }
 
 /// Jedna řada katalogu na domovské obrazovce.
@@ -42,6 +73,21 @@ struct HomeRow: Identifiable, Hashable {
 struct CatalogRoute: Hashable {
     let row: HomeRow
     let search: String?
+    /// Tematický seznam Stream Cinema (filmy i seriály s tímto tagem).
+    var tag: String? = nil
+
+    var title: String { tag.map(ThematicCatalog.label) ?? row.title }
+    /// Klíč pro uložené filtry a řazení mřížky.
+    var storageKey: String { tag.map { "tag:\($0)" } ?? row.id }
+
+    /// Celý tematický seznam v mřížce (přes doplněk Stream Cinema).
+    @MainActor
+    static func thematic(_ key: String, addons: [Addon]) -> CatalogRoute? {
+        guard let addon = ThematicCatalog.addon(in: addons),
+              let catalog = addon.manifest.catalogs.first(where: { $0.id == "scc-movies" }) ?? addon.manifest.catalogs.first
+        else { return nil }
+        return CatalogRoute(row: HomeRow(addon: addon, catalog: catalog), search: nil, tag: key)
+    }
 }
 
 struct SectionHeader: View {
@@ -52,9 +98,9 @@ struct SectionHeader: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.title3.bold()).lineLimit(1)
+                Text(title).font(.fuzeSection).lineLimit(1)
                 if let subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(.fuzeMeta).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer()
@@ -75,14 +121,45 @@ final class Ambient {
     var url: URL?
 }
 
-/// Tmavé pozadí s rozmazanými barvami obrázku.
+/// Pozadí aplikace (Nastavení → Vzhled).
+enum AppBackground: String, CaseIterable, Identifiable {
+    /// Tmavé s rozmazanými barvami právě zobrazeného obrázku.
+    case ambient
+    /// Jednolité tmavě šedé.
+    case dark
+    /// Černé (OLED).
+    case black
+
+    static let key = "appBackground"
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .ambient: "Barevné podle obrázku"
+        case .dark: "Tmavé"
+        case .black: "Černé"
+        }
+    }
+
+    static var current: AppBackground {
+        AppBackground(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .ambient
+    }
+}
+
+/// Tmavé pozadí s rozmazanými barvami obrázku (podle Nastavení → Vzhled i bez nich).
 struct AmbientBackground: View {
     let url: URL?
     /// Jak moc barvy obrázku prosvítají (0–1).
     var strength: Double = 0.28
-    var base: Color = .fuzeBackground
+    /// nil = základ podle nastavení (tmavě šedé / černé).
+    var base: Color? = nil
+    @AppStorage(AppBackground.key) private var mode = AppBackground.ambient.rawValue
+
+    private var style: AppBackground { AppBackground(rawValue: mode) ?? .ambient }
 
     var body: some View {
+        let base = self.base ?? (style == .black ? Color.black : Color(white: 0.13))
+        let url = style == .ambient ? self.url : nil
         ZStack {
             base
             Color.clear
@@ -118,19 +195,19 @@ struct PillLabel: View {
     /// Přes celou šířku jako nadpisy sekcí Trailery a Obsazení.
     var wide = false
 
+    /// Nadpis s šipkami nahoru a dolů bez rámečku (jako výběr řady v aplikaci TV).
     var body: some View {
-        HStack(spacing: 8) {
-            Text(title).font(wide ? .headline : .title3.bold()).lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
+        HStack(spacing: 6) {
+            Text(title).font(.fuzeSection).lineLimit(1)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.fuzeCardTitle)
+                .foregroundStyle(.secondary)
             if wide { Spacer(minLength: 0) }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 16)
-        .padding(.vertical, wide ? 9 : 8)
+        .padding(.vertical, 4)
         .frame(maxWidth: wide ? .infinity : nil, alignment: .leading)
-        .background(.white.opacity(0.1), in: .capsule)
-        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
-        .contentShape(.capsule)
+        .contentShape(.rect)
     }
 }
 
@@ -153,10 +230,13 @@ struct CircleIcon: View {
 /// Pozadí modálních oken: rozmazané sklo, jemné barvy z banneru a světlý okraj.
 struct GlassSheetBackground: View {
     let url: URL?
+    @AppStorage(AppBackground.key) private var mode = AppBackground.ambient.rawValue
 
     var body: some View {
         ZStack {
             Rectangle().fill(.ultraThinMaterial)
+            // Černé pozadí: okno skoro černé, jen s náznakem skla.
+            if mode == AppBackground.black.rawValue { Color.black.opacity(0.85) }
             AmbientBackground(url: url, strength: 0.22, base: .clear)
             Color(white: 0.15).opacity(0.1)
             // Lesk skla: světlejší horní okraj, který k dolu mizí.

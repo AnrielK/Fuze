@@ -71,6 +71,8 @@ struct FuzeApp: App {
             .environment(tmdb)
             .environment(ambient)
             .preferredColorScheme(.dark)
+            // Velikost textu podle iOS; největší přístupnostní velikosti by rozbily řady plakátů.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
     }
 }

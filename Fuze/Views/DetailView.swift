@@ -45,6 +45,9 @@ struct DetailView: View {
         let series: Bool
         /// Režim je součástí identity: jiný režim = nové okno, ne znovu použité staré.
         var mode: SCCAddStreamsSheet.Mode = .saved
+        /// Epizoda: vlastní název okna a dotazy pro Hellspy.
+        var title: String?
+        var terms: [String]?
         var id: String { "\(mode)|\(mediaID)" }
 
         init(id: String, series: Bool, mode: SCCAddStreamsSheet.Mode = .saved) {
@@ -306,11 +309,11 @@ struct DetailView: View {
                     }
                 }
                 if let tmdbError {
-                    Text(tmdbError).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                    Text(tmdbError).font(.fuzeMeta).foregroundStyle(.secondary).padding(.horizontal)
                 } else if tmdb.client == nil && loaded && usesTMDB {
                     Label("Obsazení, trailery, komentáře a podobné tituly doplní TMDB. Klíč zadáš v Nastavení.",
                           systemImage: "info.circle")
-                        .font(.caption)
+                        .font(.fuzeMeta)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal)
                 }
@@ -355,7 +358,7 @@ struct DetailView: View {
         .sheet(isPresented: $showingOverview) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(displayName).font(.headline)
+                    Text(displayName).font(.fuzeRowTitle)
                     if let overview = art.overview { Text(overview).font(.body) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -369,8 +372,8 @@ struct DetailView: View {
         .sheet(item: $episodeOverview) { episode in
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(episode.subtitle).font(.caption).foregroundStyle(.secondary)
-                    Text(episode.title).font(.headline)
+                    Text(episode.subtitle).font(.fuzeMeta).foregroundStyle(.secondary)
+                    Text(episode.title).font(.fuzeRowTitle)
                     Text(episode.text).font(.body).padding(.top, 8)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -407,7 +410,7 @@ struct DetailView: View {
             NavigationStack {
                 SCCCheckStreamsView(mediaID: target.mediaID, title: displayName)
                     .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
+                        ToolbarItem(placement: .topBarTrailing) {
                             Button("Zavřít", systemImage: "xmark") { checkTarget = nil }
                         }
                     }
@@ -416,6 +419,16 @@ struct DetailView: View {
             .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
         }
         .sheet(item: $editTarget) { target in
+            if target.series {
+                // Seriál: stejné okno jako streamy – údaje seriálu, řady a díly.
+                SCCAddStreamsSheet(mediaID: target.mediaID, title: displayName, series: true, mode: .edit,
+                                   poster: (current.poster ?? meta?.poster).flatMap(URL.init(string:))) {
+                    CatalogCache.clear()
+                    Task { await store.reload() }
+                }
+                .presentationDetents([.large])
+                .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
+            } else {
             NavigationStack {
                 SCCMediaEditView(mediaID: target.mediaID) {
                     CatalogCache.clear()
@@ -424,6 +437,7 @@ struct DetailView: View {
             }
             .presentationDetents([.large])
             .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
+            }
         }
         .confirmationDialog("Smazat „\(displayName)“ z databáze?", isPresented: $deletingFromDatabase,
                             titleVisibility: .visible) {
@@ -432,14 +446,14 @@ struct DetailView: View {
             Text(current.type == "series" ? "Smaže seriál se všemi řadami, díly a streamy. Nejde to vrátit."
                  : "Smaže film se všemi streamy. Nejde to vrátit.")
         }
-        .alert("Smazání se nezdařilo", isPresented: Binding(get: { databaseError != nil }, set: { if !$0 { databaseError = nil } })) {
+        .alert("Databáze Stream Cinema", isPresented: Binding(get: { databaseError != nil }, set: { if !$0 { databaseError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(databaseError ?? "")
         }
         .sheet(item: $streamsTarget) { target in
-            SCCAddStreamsSheet(mediaID: target.mediaID, title: displayName, series: target.series, year: current.year,
-                               mode: target.mode)
+            SCCAddStreamsSheet(mediaID: target.mediaID, title: target.title ?? displayName, series: target.series,
+                               year: current.year, mode: target.mode, terms: target.terms)
                 .presentationDetents([.large])
                 .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
         }
@@ -497,7 +511,7 @@ struct DetailView: View {
                         Image(systemName: "plus.circle.fill")
                         Text("Přidat do databáze")
                     }
-                        .font(.subheadline.weight(.semibold))
+                        .font(.fuzeCardTitle)
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity, minHeight: 42)
                         .background(.white, in: .rect(cornerRadius: 13))
@@ -512,7 +526,7 @@ struct DetailView: View {
                         Text(target.label)
                         if let episode = target.episode { Text(episode).foregroundStyle(.black.opacity(0.45)) }
                     }
-                        .font(.subheadline.weight(.semibold))
+                        .font(.fuzeCardTitle)
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity, minHeight: 42)
                         .background(.white, in: .rect(cornerRadius: 13))
@@ -564,12 +578,10 @@ struct DetailView: View {
                     Divider()
                     Button {
                         editTarget = SheetTarget(id: id, series: current.type == "series")
-                    } label: { Label("Upravit údaje", systemImage: "pencil") }
-                    if current.type == "series" {
-                        Button {
-                            streamsTarget = SheetTarget(id: id, series: true, mode: .edit)
-                        } label: { Label("Upravit řady a díly", systemImage: "list.number") }
+                    } label: {
+                        Label(current.type == "series" ? "Upravit seriál" : "Upravit údaje", systemImage: "pencil")
                     }
+
                     if let found = info {
                         Button {
                             refreshing = true
@@ -617,15 +629,17 @@ struct DetailView: View {
         let current = season ?? seasons.first(where: { $0 > 0 }) ?? seasons.first ?? 0
         let list = videos.filter { ($0.season ?? 0) == current }.sorted { $0.order < $1.order }
         return VStack(alignment: .leading, spacing: 14) {
-            Menu {
-                Picker("Série", selection: Binding(get: { current }, set: { season = $0 })) {
-                    ForEach(seasons, id: \.self) { Text(seasonName($0)).tag($0) }
+            HStack(spacing: 10) {
+                Menu {
+                    Picker("Série", selection: Binding(get: { current }, set: { season = $0 })) {
+                        ForEach(seasons, id: \.self) { Text(seasonName($0)).tag($0) }
+                    }
+                } label: {
+                    PillLabel(title: seasonName(current), wide: true)
                 }
-            } label: {
-                PillLabel(title: seasonName(current), wide: true)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
             .padding(.horizontal)
 
             ScrollViewReader { proxy in
@@ -669,11 +683,11 @@ struct DetailView: View {
                             .padding(8)
                             .accessibilityLabel(seen ? "Zhlédnuto" : "Nezhlédnuto")
                     }
-                Text("Epizoda \(number)").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+                Text("Epizoda \(number)").font(.fuzeMeta).foregroundStyle(.secondary).padding(.top, 4)
                 Text(extra?.name ?? video.title ?? video.name ?? "Epizoda \(number)")
-                    .font(.subheadline.weight(.semibold)).lineLimit(1)
+                    .font(.fuzeCardTitle).lineLimit(1)
                 if let overview = extra?.overview ?? video.overview {
-                    Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                    Text(overview).font(.fuzeMeta).foregroundStyle(.secondary).lineLimit(3)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                         .contentShape(.rect)
                         // Klepnutí na děj otevře celý popis (jako u filmu), ne přehrávání.
@@ -701,6 +715,37 @@ struct DetailView: View {
                    systemImage: seen ? "eye.slash" : "eye") {
                 watch.setWatched(!seen, context)
             }
+            let earlier = previousEpisodes(before: video)
+            if !earlier.isEmpty, earlier.contains(where: { !watch.isWatched(self.context(for: $0)) }) {
+                Button("Označit předchozí jako zhlédnuté", systemImage: "checkmark.circle") {
+                    for previous in earlier { watch.setWatched(true, self.context(for: previous)) }
+                }
+            }
+            if account.can(.editor), databaseID != nil {
+                Section {
+                    Button("Streamy", systemImage: "film.stack") {
+                        Task { await openEpisodeStreams(video, mode: .saved) }
+                    }
+                    Button("Přidat streamy", systemImage: "plus.rectangle.on.rectangle") {
+                        Task { await openEpisodeStreams(video, mode: .add) }
+                    }
+                    Button("Upravit údaje epizody", systemImage: "pencil") {
+                        Task { await editChild(season: video.season ?? 0, episode: number) }
+                    }
+                }
+            }
+        } preview: {
+            // Náhled po podržení: díl na tmavé kartě s rámečkem (jako aplikace TV).
+            VStack(alignment: .leading, spacing: 6) {
+                FramedImage(url: extra?.still ?? video.thumbnail.flatMap(URL.init(string:)), ratio: 16 / 9, corner: 14)
+                Text("DÍL \(number)").font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.top, 4)
+                Text(extra?.name ?? video.title ?? video.name ?? "Epizoda \(number)")
+                    .font(.fuzeRowTitle).lineLimit(2)
+            }
+            .padding(16)
+            .frame(width: 320, alignment: .leading)
+            .background(Color(white: 0.14), in: .rect(cornerRadius: 28, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(.white.opacity(0.15)))
         }
     }
 
@@ -716,7 +761,7 @@ struct DetailView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             FramedImage(url: video.thumbnail, ratio: 16 / 9, corner: 16)
                                 .overlay { Image(systemName: "play.fill").font(.largeTitle).shadow(radius: 6) }
-                            Text(video.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text(video.name).font(.fuzeCardTitle).lineLimit(1)
                         }
                         .frame(width: 280)
                     }
@@ -737,7 +782,7 @@ struct DetailView: View {
                     } label: {
                         VStack(spacing: 4) {
                             FramedImage(url: provider.logo, ratio: 1, corner: 16).frame(width: 72)
-                            Text(provider.name).font(.caption).lineLimit(1)
+                            Text(provider.name).font(.fuzeMeta).lineLimit(1)
                             Text(provider.kind).font(.caption2).foregroundStyle(.secondary)
                         }
                         .frame(width: 80)
@@ -755,14 +800,14 @@ struct DetailView: View {
             LazyHStack(alignment: .top, spacing: 14) {
                 ForEach(reviews) { review in
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(review.content).font(.subheadline).lineLimit(5)
+                        Text(review.content).font(.fuzeSubtitle).lineLimit(5)
                         Spacer(minLength: 0)
                         Divider()
                         HStack {
                             Text(review.author).font(.caption.weight(.semibold)).lineLimit(1)
                             Spacer()
                             if let date = review.date {
-                                Text(date, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
+                                Text(date, format: .relative(presentation: .named)).font(.fuzeMeta).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -785,12 +830,77 @@ struct DetailView: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Divider() }
                     LabeledContent(row.0, value: row.1)
-                        .font(.subheadline)
+                        .font(.fuzeSubtitle)
                         .padding(.vertical, 10)
                 }
             }
         }
         .padding(.horizontal)
+    }
+
+    /// Sezóny a epizody titulu v databázi (číslo → ID), načtené až při první úpravě.
+    @State private var dbSeasons: [Int: String] = [:]
+    @State private var dbEpisodes: [String: [Int: String]] = [:]
+
+    /// Díly před daným dílem v pořadí seriálu (bez speciálů, pokud díl sám není speciál).
+    private func previousEpisodes(before video: MetaDetail.Video) -> [MetaDetail.Video] {
+        let season = video.season ?? 0
+        let number = video.episode ?? video.number ?? 0
+        return videos.filter { other in
+            let otherSeason = other.season ?? 0
+            let otherNumber = other.episode ?? other.number ?? 0
+            if season == 0 { return otherSeason == 0 && otherNumber < number }
+            return otherSeason > 0 && (otherSeason < season || (otherSeason == season && otherNumber < number))
+        }
+    }
+
+    /// Streamy / Přidat streamy jedné epizody (ID dílu dohledá v databázi).
+    private func openEpisodeStreams(_ video: MetaDetail.Video, mode: SCCAddStreamsSheet.Mode) async {
+        let season = video.season ?? 0
+        let number = video.episode ?? video.number ?? 0
+        guard let id = await databaseChildID(season: season, episode: number) else { return }
+        let code = String(format: "S%02dE%02d", season, number)
+        var target = SheetTarget(id: id, series: false, mode: mode)
+        target.title = "\(displayName) · \(code)"
+        target.terms = ["\(current.name) \(code)"]
+        streamsTarget = target
+    }
+
+    /// ID sezóny (episode nil) nebo epizody v databázi podle čísel z detailu.
+    private func databaseChildID(season: Int, episode: Int?) async -> String? {
+        guard let showID = databaseID else { return nil }
+        do {
+            if dbSeasons.isEmpty {
+                let list = try await account.children(of: showID)
+                dbSeasons = Dictionary(list.compactMap { child in child.season.map { ($0, child.id) } },
+                                       uniquingKeysWith: { first, _ in first })
+            }
+            guard let seasonID = dbSeasons[season] else {
+                databaseError = "Sezóna \(season) v databázi není."
+                return nil
+            }
+            guard let episode else { return seasonID }
+            if dbEpisodes[seasonID] == nil {
+                let list = try await account.children(of: seasonID)
+                dbEpisodes[seasonID] = Dictionary(list.compactMap { child in child.episode.map { ($0, child.id) } },
+                                                  uniquingKeysWith: { first, _ in first })
+            }
+            guard let episodeID = dbEpisodes[seasonID]?[episode] else {
+                databaseError = "Epizoda S\(season)E\(episode) v databázi není."
+                return nil
+            }
+            return episodeID
+        } catch {
+            databaseError = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Otevře editor sezóny nebo epizody podle čísel z detailu (ID dohledá v databázi).
+    private func editChild(season: Int, episode: Int?) async {
+        if let id = await databaseChildID(season: season, episode: episode) {
+            editTarget = SheetTarget(id: id, series: false)
+        }
     }
 
     private func deleteFromDatabase() async {

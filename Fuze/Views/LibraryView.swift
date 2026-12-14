@@ -45,7 +45,7 @@ struct LibraryView: View {
 
     private var files: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Soubory").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal)
+            Text("Soubory").font(.fuzeSection).padding(.horizontal)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(servers.servers) { server in
@@ -69,7 +69,7 @@ struct LibraryView: View {
                 .fill(.white.opacity(0.07))
                 .frame(width: 110, height: 150)
                 .overlay { Image(systemName: symbol).font(.title).foregroundStyle(.secondary) }
-            Text(title).font(.footnote.weight(.medium)).lineLimit(1)
+            Text(title).font(.fuzePosterTitle).lineLimit(1)
             if let detail { Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
         }
         .frame(width: 110)
@@ -83,7 +83,7 @@ struct LibraryView: View {
                         withAnimation(.snappy) { shelf = item }
                     } label: {
                         Label(item.rawValue, systemImage: item.symbol)
-                            .font(.subheadline.weight(.semibold))
+                            .font(.fuzeCardTitle)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                             .foregroundStyle(shelf == item ? .black : .white)
@@ -144,7 +144,7 @@ struct LibraryView: View {
     private func empty(_ title: String, symbol: String, detail: String) -> some View {
         VStack(spacing: 10) {
             Image(systemName: symbol).font(.system(size: 40)).foregroundStyle(.tertiary)
-            Text(title).font(.headline)
+            Text(title).font(.fuzeRowTitle)
             Text(detail).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)

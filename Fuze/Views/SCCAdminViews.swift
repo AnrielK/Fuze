@@ -109,8 +109,8 @@ struct SCCImportSheet: View {
                     Text(finished != nil ? (updating ? "Aktualizováno z TMDB" : "Přidáno do databáze")
                          : error != nil ? (updating ? "Aktualizace se nezdařila" : "Import se nezdařil")
                          : (updating ? "Aktualizuji z TMDB" : "Přidávám do databáze"))
-                        .font(.headline)
-                    Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.fuzeRowTitle)
+                    Text(title).font(.fuzeSubtitle).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             if let progress, finished == nil, error == nil {
@@ -127,7 +127,7 @@ struct SCCImportSheet: View {
                 dismiss()
             } label: {
                 Text(finished != nil || error != nil ? "Hotovo" : "Zavřít")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.fuzeCardTitle)
                     .foregroundStyle(.black)
                     .frame(maxWidth: .infinity, minHeight: 42)
                     .background(.white, in: .rect(cornerRadius: 13))
@@ -170,39 +170,62 @@ struct SCCImportSheet: View {
 /// Přidat streamy: u filmu rovnou test, u seriálu nejdřív výběr řady a dílu.
 /// Správa streamů titulu: uložené streamy, nebo rovnou hledání nových. U seriálu nejdřív díl.
 struct SCCAddStreamsSheet: View {
+    @Environment(\.dismiss) private var dismiss
     enum Mode { case saved, add, edit }
     let mediaID: String
     let title: String
     let series: Bool
     var year: String? = nil
     var mode: Mode = .add
+    /// Dotazy pro Hellspy (epizoda: „Seriál S01E04“); jinak název a rok.
+    var terms: [String]? = nil
+    /// Úprava seriálu: plakát v hlavičce „Údaje seriálu“ a obnovení po uložení.
+    var poster: URL? = nil
+    var onSaved: () -> Void = {}
+
+    private var searchTerms: [String] { terms ?? ([title] + (year.map { ["\(title) \($0)"] } ?? [])) }
 
     var body: some View {
         NavigationStack {
             Group {
                 if series {
-                    SCCChildrenList(parentID: mediaID, title: title, showTitle: title, level: .seasons, mode: mode)
+                    SCCChildrenList(parentID: mediaID, title: title, showTitle: title, level: .seasons, mode: mode,
+                                    seriesPoster: poster, onSaved: onSaved)
                 } else if mode == .edit {
                     SCCMediaEditView(mediaID: mediaID)
                 } else if mode == .saved {
-                    SCCSavedStreamsView(mediaID: mediaID, title: title,
-                                        terms: [title] + (year.map { ["\(title) \($0)"] } ?? []))
+                    SCCSavedStreamsView(mediaID: mediaID, title: title, terms: searchTerms)
                 } else {
-                    SCCStreamSearchView(mediaID: mediaID, title: title,
-                                        terms: [title] + (year.map { ["\(title) \($0)"] } ?? []))
+                    SCCStreamSearchView(mediaID: mediaID, title: title, terms: searchTerms)
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { SCCCloseButton() }
+                // Streamy a hledání mají vlastní křížek (i když jsou otevřené o úroveň níž).
+                if series || mode == .edit {
+                    ToolbarItem(placement: .topBarTrailing) { SCCCloseButton() }
+                }
             }
         }
+        // Na celém zásobníku: křížek zavře okno i z vnořených stránek (řady, díly, hledání).
+        .environment(\.sccCloseSheet, SCCCloseAction { dismiss() })
     }
+}
+
+/// Zavření celého okna správy streamů i z vnořené stránky (dismiss by jen vrátil o krok zpět).
+struct SCCCloseAction {
+    let run: () -> Void
+    func callAsFunction() { run() }
+}
+
+extension EnvironmentValues {
+    @Entry var sccCloseSheet: SCCCloseAction? = nil
 }
 
 private struct SCCCloseButton: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.sccCloseSheet) private var close
     var body: some View {
-        Button { dismiss() } label: { Image(systemName: "xmark") }
+        Button { if let close { close() } else { dismiss() } } label: { Image(systemName: "xmark") }
             .accessibilityLabel("Zavřít")
     }
 }
@@ -215,6 +238,11 @@ private struct SCCChildrenList: View {
     let showTitle: String
     let level: Level
     var mode: SCCAddStreamsSheet.Mode = .add
+    /// Hlavička seznamu dílů: plakát a počet dílů řady.
+    var header: SCCAccount.Child? = nil
+    /// Úprava seriálu: hlavička seznamu řad vede na údaje seriálu.
+    var seriesPoster: URL? = nil
+    var onSaved: () -> Void = {}
 
     @State private var children: [SCCAccount.Child]?
     @State private var error: String?
@@ -225,67 +253,71 @@ private struct SCCChildrenList: View {
     var body: some View {
         List {
             Group {
-            if let error {
-                Text(error).foregroundStyle(.secondary)
-            } else if let children {
-                if children.isEmpty {
-                    Text(level == .seasons ? "Seriál zatím nemá v databázi žádné řady." : "Řada nemá žádné díly.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(children) { child in
-                    NavigationLink {
-                        if level == .episodes && mode == .edit {
-                            SCCMediaEditView(mediaID: child.id, embedded: true)
-                        } else if level == .seasons {
-                            SCCChildrenList(parentID: child.id, title: seasonName(child), showTitle: showTitle,
-                                            level: .episodes, mode: mode)
-                        } else {
-                            let terms = [showTitle + String(format: " S%02dE%02d", child.season ?? 0, child.episode ?? 0)]
-                            if mode == .saved {
-                                SCCSavedStreamsView(mediaID: child.id, title: "\(title) · \(episodeName(child))", terms: terms)
-                            } else {
-                                SCCStreamSearchView(mediaID: child.id, title: "\(title) · \(episodeName(child))", terms: terms)
-                            }
-                        }
-                    } label: {
-                        HStack {
-                            Text(level == .seasons ? seasonName(child) : episodeName(child)).lineLimit(1)
-                            Spacer()
-                            if level == .episodes && mode == .edit {
-                                Image(systemName: "pencil").foregroundStyle(.secondary)
-                            } else if level == .episodes {
-                                Text(child.streams == 0 ? "bez streamů" : "\(child.streams)")
-                                    .foregroundStyle(child.streams == 0 ? .orange : .secondary)
-                                    .font(.subheadline)
-                            }
-                        }
+                if level == .seasons && mode == .edit {
+                    // Úprava: nahoře údaje celého seriálu, pod nimi řady.
+                    ZStack {
+                        NavigationLink {
+                            SCCMediaEditView(mediaID: parentID, embedded: true, onSaved: onSaved)
+                        } label: { EmptyView() }.opacity(0)
+                        headerRow(poster: seriesPoster, title: "Údaje seriálu", subtitle: title, link: true)
                     }
-                    .contextMenu {
-                        Button { editing = EditTarget(id: child.id) } label: {
-                            Label(level == .seasons ? "Upravit řadu" : "Upravit díl", systemImage: "pencil")
+                } else if level == .episodes, let header {
+                    if mode == .edit {
+                        // Úprava řady přímo na stránce s díly.
+                        ZStack {
+                            NavigationLink {
+                                SCCMediaEditView(mediaID: parentID, embedded: true, onSaved: onSaved)
+                            } label: { EmptyView() }.opacity(0)
+                            headerRow(poster: header.poster, title: "Údaje řady",
+                                      subtitle: "\(title) · \(countText(children?.count ?? header.count))", link: true)
                         }
-                    }
-                    .swipeActions(edge: .trailing) {
-                        Button { editing = EditTarget(id: child.id) } label: { Label("Upravit", systemImage: "pencil") }
-                            .tint(.gray)
+                    } else {
+                        headerRow(poster: header.poster, title: title,
+                                  subtitle: countText(children?.count ?? header.count), link: false)
+                            .contextMenu {
+                                Button { editing = EditTarget(id: parentID) } label: { Label("Upravit řadu", systemImage: "pencil") }
+                            }
                     }
                 }
-            } else {
-                ProgressView().frame(maxWidth: .infinity)
+                if let error {
+                    Text(error).foregroundStyle(.secondary)
+                } else if let children {
+                    if children.isEmpty {
+                        Text(level == .seasons ? "Seriál zatím nemá v databázi žádné řady." : "Řada nemá žádné díly.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(children) { child in
+                        // Neviditelný odkaz pod řádkem: bez systémové šipky, vpravo vlastní kulaté tlačítko.
+                        ZStack {
+                            NavigationLink { destination(child) } label: { EmptyView() }.opacity(0)
+                            row(child)
+                        }
+                        .contextMenu {
+                            Button { editing = EditTarget(id: child.id) } label: {
+                                Label(level == .seasons ? "Upravit řadu" : "Upravit díl", systemImage: "pencil")
+                            }
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button { editing = EditTarget(id: child.id) } label: { Label("Upravit", systemImage: "pencil") }
+                                .tint(.gray)
+                        }
+                    }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity)
+                }
             }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
         }
-            .listRowBackground(SCCRowBackground())
-        }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .containerBackground(.clear, for: .navigation)
-        .navigationTitle(title)
+        .navigationTitle(level == .episodes ? "\(showTitle), \(title)" : title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // Na seznamu dílů jde upravit i samotná řada.
+            // Seznam dílů: vpravo zavřít celé okno (řadu jde upravit podržením hlavičky).
             if level == .episodes {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Upravit řadu", systemImage: "pencil") { editing = EditTarget(id: parentID) }
-                }
+                ToolbarItem(placement: .topBarTrailing) { SCCCloseButton() }
             }
         }
         .sheet(item: $editing) { target in
@@ -296,6 +328,79 @@ private struct SCCChildrenList: View {
             do { children = try await SCCAccount.shared.children(of: parentID) }
             catch { self.error = error.localizedDescription }
         }
+    }
+
+    @ViewBuilder
+    private func destination(_ child: SCCAccount.Child) -> some View {
+        if level == .episodes && mode == .edit {
+            SCCMediaEditView(mediaID: child.id, embedded: true, onSaved: onSaved)
+        } else if level == .seasons {
+            SCCChildrenList(parentID: child.id, title: seasonName(child), showTitle: showTitle,
+                            level: .episodes, mode: mode, header: child, onSaved: onSaved)
+        } else {
+            let terms = [showTitle + String(format: " S%02dE%02d", child.season ?? 0, child.episode ?? 0)]
+            if mode == .saved {
+                SCCSavedStreamsView(mediaID: child.id, title: "\(title) · \(episodeName(child))", terms: terms)
+            } else {
+                SCCStreamSearchView(mediaID: child.id, title: "\(title) · \(episodeName(child))", terms: terms)
+            }
+        }
+    }
+
+    /// Řádek jako seznam dílů v aplikaci TV: náhled, „DÍL 1“, název a kulaté tlačítko.
+    @ViewBuilder
+    private func row(_ child: SCCAccount.Child) -> some View {
+        HStack(spacing: 14) {
+            if level == .seasons {
+                thumb(child.poster, width: 56, ratio: 2 / 3, corner: 8)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(seasonName(child)).font(.fuzeRowTitle)
+                    Text(countText(child.count)).font(.fuzeSubtitle).foregroundStyle(.secondary)
+                }
+            } else {
+                thumb(child.thumb, width: 128, ratio: 16 / 9, corner: 10)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("DÍL \(child.episode ?? 0)").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                    Text(child.title ?? String(format: "S%02dE%02d", child.season ?? 0, child.episode ?? 0))
+                        .font(.fuzeCardTitle).lineLimit(2)
+                    if mode != .edit {
+                        Text(child.streams == 0 ? "bez streamů" : "streamů \(child.streams)")
+                            .font(.fuzeMeta).foregroundStyle(child.streams == 0 ? .orange : .secondary)
+                    }
+                }
+            }
+            Spacer(minLength: 4)
+            SCCCircleIcon(symbol: "chevron.right")
+        }
+        .contentShape(.rect)
+    }
+
+    /// Hlavička: plakát, nadpis a podtitulek; u úprav se šipkou (vede do editoru).
+    private func headerRow(poster: URL?, title: String, subtitle: String, link: Bool) -> some View {
+        HStack(spacing: 14) {
+            thumb(poster, width: 56, ratio: 2 / 3, corner: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.fuzeRowTitle)
+                Text(subtitle).font(.fuzeSubtitle).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if link { SCCCircleIcon(symbol: "chevron.right") }
+        }
+        .padding(.vertical, 4)
+        .contentShape(.rect)
+    }
+
+    private func thumb(_ url: URL?, width: CGFloat, ratio: CGFloat, corner: CGFloat) -> some View {
+        Color.clear
+            .frame(width: width, height: width / ratio)
+            .overlay { RemoteImage(url: url, symbol: "tv") }
+            .clipShape(.rect(cornerRadius: corner, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).stroke(.white.opacity(0.15)))
+    }
+
+    private func countText(_ count: Int?) -> String {
+        guard let count else { return " " }
+        return count == 1 ? "1 díl" : count < 5 ? "\(count) díly" : "\(count) dílů"
     }
 
     private func seasonName(_ child: SCCAccount.Child) -> String {
@@ -344,24 +449,24 @@ struct SCCStreamSearchView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 6)
                 }
                 if needsLogin, !loading {
                     Button {
                         loginShown = true
                     } label: {
                         Text("Přihlásit k \(provider.title)")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.fuzeCardTitle)
                             .foregroundStyle(.black)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background(.white, in: .rect(cornerRadius: 13))
                     }
                     .buttonStyle(.plain)
                     Text("Přihlášení z doplňku propadlo. Server se přihlásí tvým jménem a heslem, heslo neukládá. Natrvalo to spraví nové nastavení doplňku Stream Cinema.")
-                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 6)
                 }
                 if loading {
                     ForEach(0..<5, id: \.self) { _ in SCCFileCard.placeholder }
@@ -429,6 +534,7 @@ struct SCCStreamSearchView: View {
                     }
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) { SCCCloseButton() }
         }
         .onChange(of: providerRaw) { Task { await load() } }
         .alert("Přihlásit k \(provider.title)", isPresented: $loginShown) {
@@ -447,7 +553,7 @@ struct SCCStreamSearchView: View {
                     reviewing = true
                 } label: {
                     Text("Analyzovat vybrané (\(selected.count))")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.fuzeCardTitle)
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity, minHeight: 46)
                         .background(.white, in: .rect(cornerRadius: 13))
@@ -495,7 +601,8 @@ struct SCCStreamSearchView: View {
             } else {
                 try await SCCAccount.shared.prepare(provider)
                 results = manual
-                    ? try await SCCAccount.shared.search(provider, query: trimmed)
+                    // Vlastní dotaz: od největších souborů.
+                    ? try await SCCAccount.shared.search(provider, query: trimmed).sorted { ($0.size ?? 0) > ($1.size ?? 0) }
                     : try await SCCAccount.shared.smartSearch(provider, mediaID: mediaID).results
             }
             saved = await savedIdents
@@ -590,100 +697,19 @@ struct SCCFileCard: View {
     let saved: Bool
     let selected: Bool
 
-    private var lower: String { result.name.lowercased() }
-    private func has(_ pattern: String) -> Bool { lower.range(of: pattern, options: .regularExpression) != nil }
-
-    private var quality: String? {
-        if has(#"2160p|\b4k\b|uhd"#) { return "4K" }
-        for value in ["1440p", "1080p", "720p", "576p", "480p"] where lower.contains(value) { return value }
-        return nil
-    }
-
-    private var badges: [String] {
-        var list: [String] = []
-        if has(#"\bdv\b|dovi|dolby.?vision"#) { list.append("DV") }
-        if lower.contains("hdr10+") { list.append("HDR10+") } else if lower.contains("hdr") { list.append("HDR") }
-        if lower.contains("atmos") { list.append("Atmos") }
-        if has(#"hevc|x265|h\.?265"#) { list.append("HEVC") }
-        if has(#"cz.?tit|titulky"#) { list.append("CZ titulky") }
-        else if has(#"cz.?dab|dabing|\bcz\b|\bcze\b"#) { list.append("CZ") }
-        else if let language = result.language { list.append(language.uppercased()) }
-        return list
-    }
-
-    private var details: String {
-        var parts: [String] = []
-        if let size = result.size, size > 0 { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
-        if let match = result.match { parts.append("shoda \(Int((match * 100).rounded())) %") }
-        if result.votes.up + result.votes.down > 0 { parts.append("👍 \(result.votes.up)  👎 \(result.votes.down)") }
-        if saved { parts.append("uloženo") }
-        return parts.joined(separator: " · ")
-    }
-
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(quality ?? "SD")
-                .font(.system(size: 12, weight: .heavy, design: .rounded))
-                .frame(width: 52, height: 34)
-                .background(.white.opacity(quality == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(result.name).font(.subheadline.weight(.semibold)).lineLimit(3)
-                    .foregroundStyle(saved ? .secondary : .primary)
-                if !details.isEmpty {
-                    Text(details).font(.caption).foregroundStyle(.secondary)
-                }
-                if !badges.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(badges, id: \.self) { badge in
-                            Text(badge)
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 7).padding(.vertical, 3)
-                                .background(.white.opacity(0.1), in: .capsule)
-                                .overlay(Capsule().stroke(.white.opacity(0.15)))
-                        }
-                    }
-                    .padding(.top, 2)
-                }
+        StreamRow(info: StreamRowInfo(file: result, saved: saved), selected: selected, dimmed: saved) {
+            if saved {
+                // Už v databázi: zelená fajfka v kulatém tlačítku jako po uložení streamu.
+                SCCCircleIcon(symbol: "checkmark", tint: .green)
+                    .accessibilityLabel("Už v databázi")
+            } else {
+                SCCCircleIcon(symbol: selected ? "checkmark" : "plus", selected: selected)
             }
-            Spacer(minLength: 4)
-            Group {
-                if saved {
-                    // Jako zhlédnutá epizoda: zelená fajfka v tmavém kolečku.
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(.green)
-                        .padding(6)
-                        .background(.black.opacity(0.35), in: .circle)
-                        .frame(width: 40, height: 40)
-                        .accessibilityLabel("Už v databázi")
-                } else {
-                    SCCCircleIcon(symbol: selected ? "checkmark" : "plus", selected: selected)
-                }
-            }
-            .padding(.top, 2)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(selected ? 0.16 : 0.06), in: .rect(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(selected ? 0.7 : 0.22), lineWidth: selected ? 1.5 : 1))
-        .contentShape(.rect(cornerRadius: 20))
     }
 
-    static var placeholder: some View {
-        HStack(alignment: .top, spacing: 12) {
-            RoundedRectangle(cornerRadius: 9).fill(.white.opacity(0.1)).frame(width: 52, height: 34)
-            VStack(alignment: .leading, spacing: 8) {
-                SkeletonLine(width: 200, height: 14)
-                SkeletonLine(width: 140, height: 10)
-                SkeletonLine(width: 90, height: 10)
-            }
-            Spacer()
-        }
-        .padding(14)
-        .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.08)))
-    }
+    static var placeholder: some View { StreamRowPlaceholder() }
 }
 
 /// Analýza vybraných souborů a uložení zvolených streamů. Karty jako uložené zdroje.
@@ -721,15 +747,15 @@ struct SCCStreamReviewView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     if running { ProgressView() }
                     else if saved != nil { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
                     else if error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-                    Text(error ?? phase).font(.subheadline)
+                    Text(error ?? phase).font(.fuzeSubtitle)
                 }
-                .padding(.horizontal, 6)
-                .padding(.bottom, 4)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
                 ForEach(candidates) { candidate in
                     Button { toggle(candidate) } label: { card(candidate) }
                         .buttonStyle(.plain)
@@ -750,7 +776,7 @@ struct SCCStreamReviewView: View {
                         if saving { ProgressView().tint(.black) }
                         Text(selected.isEmpty ? "Nic není vybráno" : "Uložit vybrané (\(selected.count))")
                     }
-                    .font(.subheadline.weight(.semibold))
+                    .font(.fuzeCardTitle)
                     .foregroundStyle(.black)
                     .frame(maxWidth: .infinity, minHeight: 46)
                     .background(.white, in: .rect(cornerRadius: 13))
@@ -774,6 +800,7 @@ struct SCCStreamReviewView: View {
         let isSelected = selected.contains(candidate.id)
         var info = candidate.info
         info.score = candidate.score
+        if info.provider == nil { info.provider = provider.rawValue }
         let failed = candidate.status == "failed"
         return SCCStreamCard(info: info, selected: isSelected,
                              dimmed: failed || candidate.status == "skipped",
@@ -942,19 +969,19 @@ struct SCCSavedStreamsView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 6)
                 }
                 if let streams {
                     ForEach(shownProviders, id: \.self) { provider in
                         if filter == nil, providers.count > 1, let provider {
                             Text(Self.providerName(provider))
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.top, 10)
+                                .fuzeGroupLabel()
+                                .padding(.horizontal, 10)
+                                .padding(.top, 18)
+                                .padding(.bottom, 2)
                         }
                         ForEach(streams.filter { $0.provider == provider }) { stream in
                             streamRow(stream)
@@ -994,6 +1021,7 @@ struct SCCSavedStreamsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Přidat streamy", systemImage: "plus") { adding = true }
             }
+            ToolbarItem(placement: .topBarTrailing) { SCCCloseButton() }
         }
         .navigationDestination(isPresented: $adding) {
             SCCStreamSearchView(mediaID: mediaID, title: title, terms: terms)
@@ -1150,124 +1178,14 @@ struct SCCStreamCard<Trailing: View>: View {
     let info: SCCStreamInfo
     var selected = false
     var dimmed = false
+    /// Zelená pečeť u služby: stream je ověřený (funkční).
+    var verified = false
     var notes: [(text: String, color: Color)] = []
     @ViewBuilder var trailing: () -> Trailing
 
-    private var quality: String {
-        let height = max(info.height ?? 0, (info.width ?? 0) * 9 / 16)
-        switch height {
-        case 1600...: return "4K"
-        case 1300...: return "1440p"
-        case 1000...: return "1080p"
-        case 700...: return "720p"
-        case 1...: return "SD"
-        default: return "–"
-        }
-    }
-
-    private static func short(_ language: String?) -> String? {
-        guard let code = language?.lowercased().prefix(2) else { return nil }
-        switch code {
-        case "cs", "cz": return "CZ"
-        case "en": return "EN"
-        case "sk": return "SK"
-        default: return nil
-        }
-    }
-
-    private var hdrLabel: String {
-        let hdr = (info.hdr ?? "").lowercased()
-        if hdr.contains("dolby") || hdr.contains("dv") || hdr.contains("dovi") { return "DV" }
-        if hdr.contains("hdr10+") { return "HDR10+" }
-        if hdr.contains("hdr10") { return "HDR10" }
-        if hdr.contains("hlg") { return "HLG" }
-        if hdr.contains("hdr") || hdr.contains("pq") || hdr == "1" || hdr == "true" { return "HDR" }
-        return "SDR"
-    }
-
-    private static func audioName(_ codec: String?) -> String? {
-        guard let codec = codec?.uppercased(), !codec.isEmpty else { return nil }
-        if codec.contains("TRUEHD") || codec.contains("MLP") { return "TrueHD" }
-        if codec.contains("EAC3") || codec.contains("E-AC-3") { return "DDP" }
-        if codec.contains("AC3") || codec.contains("AC-3") { return "DD" }
-        if codec.contains("DTS") { return "DTS" }
-        if codec.contains("AAC") { return "AAC" }
-        if codec.contains("FLAC") { return "FLAC" }
-        if codec.contains("OPUS") { return "Opus" }
-        return codec
-    }
-
-    private var durationText: String? {
-        guard let seconds = info.duration, seconds > 60 else { return nil }
-        let minutes = Int((seconds / 60).rounded())
-        return minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
-    }
-
-    private var lines: [String] {
-        var out: [String] = []
-        if info.codec != nil || info.height != nil {
-            out.append([info.codec.map { "▣ \($0.uppercased())" }, "◆ \(hdrLabel)"].compactMap { $0 }.joined(separator: " "))
-        }
-
-        // Zvuk jako v doplňku: kodeky české stopy (jinak anglické, jinak všech) a nejvíc kanálů.
-        let czech = info.audio.filter { Self.short($0.language) == "CZ" }
-        let english = info.audio.filter { Self.short($0.language) == "EN" }
-        let picked = !czech.isEmpty ? czech : !english.isEmpty ? english : info.audio
-        var names: [String] = []
-        for track in picked { if let name = Self.audioName(track.codec), !names.contains(name) { names.append(name) } }
-        let channels = picked.compactMap { Int(($0.channels ?? "").prefix { $0.isNumber }) }.max() ?? 0
-        if !names.isEmpty {
-            let layout = channels >= 8 ? "7.1" : channels == 7 ? "6.1" : channels == 6 ? "5.1" : channels == 2 ? "2.0" : channels == 1 ? "1.0" : nil
-            out.append("♫ " + names.joined(separator: " · ") + (layout.map { " ♯ \($0)" } ?? ""))
-        }
-
-        let provider = info.provider.map { ["webshare": "Webshare", "fastshare": "Fastshare", "hellspy": "Hellspy"][$0] ?? $0 }
-        let size = info.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-        let sizeLine = [size, durationText, provider, info.score.map { "skóre \($0)" }].compactMap { $0 }
-        if !sizeLine.isEmpty { out.append("◈ " + sizeLine.joined(separator: " · ")) }
-
-        var languages: [String] = []
-        for track in info.audio { if let code = Self.short(track.language), !languages.contains(code) { languages.append(code) } }
-        var subtitles: [String] = []
-        for code in info.subtitles.compactMap({ Self.short($0) }) where !subtitles.contains(code) { subtitles.append(code) }
-        let order = ["CZ", "EN", "SK"]
-        languages.sort { order.firstIndex(of: $0)! < order.firstIndex(of: $1)! }
-        subtitles.sort { order.firstIndex(of: $0)! < order.firstIndex(of: $1)! }
-        var flag = languages.joined(separator: " • ")
-        if !subtitles.isEmpty {
-            let sub = "SUB(" + subtitles.joined(separator: " • ") + ")"
-            flag = flag.isEmpty ? sub : flag + " · " + sub
-        }
-        if !flag.isEmpty { out.append("⚑ " + flag) }
-        return out
-    }
-
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(quality)
-                .font(.system(size: 12, weight: .heavy, design: .rounded))
-                .frame(width: 52, height: 34)
-                .background(.white.opacity(quality == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(info.name).font(.subheadline.weight(.semibold)).lineLimit(2)
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
-                ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
-                    Text(note.text).font(.caption).foregroundStyle(note.color).lineLimit(3)
-                }
-            }
-            Spacer(minLength: 4)
-            trailing()
-                .padding(.top, 2)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(selected ? 0.16 : 0.06), in: .rect(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(selected ? 0.7 : 0.22), lineWidth: selected ? 1.5 : 1))
-        .opacity(dimmed ? 0.6 : 1)
-        .contentShape(.rect(cornerRadius: 20))
+        StreamRow(info: StreamRowInfo(info, verified: verified), selected: selected, dimmed: dimmed, notes: notes,
+                  trailing: trailing)
     }
 }
 
@@ -1295,7 +1213,7 @@ struct SCCSavedStreamCard<Actions: View>: View {
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
-        SCCStreamCard(info: SCCStreamInfo(stream), selected: selected, dimmed: !stream.validated,
+        SCCStreamCard(info: SCCStreamInfo(stream), selected: selected, dimmed: !stream.validated, verified: stream.validated,
                       notes: stream.validated ? [] : [("Označeno jako nefunkční – v doplňku se nezobrazuje", .orange)]) {
             Menu {
                 actions()
@@ -1389,7 +1307,7 @@ struct SCCCheckStreamsView: View {
                 Text(mediaID == nil
                      ? "Projde všechny streamy v databázi. Soubory, které už u služby nejsou, se označí jako nefunkční (nemažou se). U velké databáze to trvá dlouho a server úlohu dokončí, i když okno zavřeš."
                      : "Projde streamy tohoto titulu. Soubory, které už u služby nejsou, se označí jako nefunkční.")
-                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
+                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 6)
                 ForEach(rows) { row in
                     HStack(alignment: .top, spacing: 12) {
                         Group {
@@ -1401,7 +1319,7 @@ struct SCCCheckStreamsView: View {
                         .font(.title3)
                         .frame(width: 28)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(row.id.title).font(.headline)
+                            Text(row.id.title).font(.fuzeRowTitle)
                             Text(row.status).font(.footnote).foregroundStyle(.secondary)
                             if let progress = row.progress, !row.done, !row.failed {
                                 ProgressView(value: progress).tint(.white)
@@ -1426,7 +1344,7 @@ struct SCCCheckStreamsView: View {
                     Task { await run() }
                 } label: {
                     Text(started ? "Zkontrolovat znovu" : "Spustit kontrolu")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.fuzeCardTitle)
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity, minHeight: 46)
                         .background(.white, in: .rect(cornerRadius: 13))

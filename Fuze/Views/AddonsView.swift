@@ -34,7 +34,7 @@ struct AddonsView: View {
                         .buttonBorderShape(.capsule)
                         .disabled(adding || input.isEmpty)
                 }
-                if let error { Text(error).font(.caption).foregroundStyle(.red) }
+                if let error { Text(error).font(.fuzeMeta).foregroundStyle(.red) }
             } footer: {
                 Text("Vlož adresu manifestu doplňku, třeba Stream Cinema. Doplňky dodávají katalogy, informace o titulech a zdroje k přehrání.")
             }
@@ -110,7 +110,7 @@ struct AddonsView: View {
                     .frame(width: 28)
                 // Adresa může obsahovat token, proto se zobrazuje jen server.
                 Text(addon?.manifest.name ?? URL(string: base)?.host() ?? "Doplněk")
-                    .font(.headline)
+                    .font(.fuzeRowTitle)
                 Spacer()
                 Toggle("Zapnuto", isOn: Binding(get: { enabled }, set: { store.setEnabled(base, $0) }))
                     .labelsHidden()
@@ -118,18 +118,18 @@ struct AddonsView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     if let failure = store.failures[base] {
-                        Text(failure).font(.caption).foregroundStyle(.red)
+                        Text(failure).font(.fuzeMeta).foregroundStyle(.red)
                     } else if let description = addon?.manifest.description {
-                        Text(description).font(.subheadline).foregroundStyle(.secondary).lineLimit(open ? nil : 1)
+                        Text(description).font(.fuzeSubtitle).foregroundStyle(.secondary).lineLimit(open ? nil : 1)
                     } else if addon == nil && store.isLoading {
-                        Text("Načítám…").font(.subheadline).foregroundStyle(.secondary)
+                        Text("Načítám…").font(.fuzeSubtitle).foregroundStyle(.secondary)
                     }
                     if let addon {
                         HStack(spacing: 6) {
                             if let version = addon.manifest.version { Text("v\(version)").fontWeight(.semibold) }
                             Text(addon.manifest.resources.map(\.name).joined(separator: ", "))
                         }
-                        .font(.subheadline)
+                        .font(.fuzeSubtitle)
                         .foregroundStyle(.secondary)
                     }
                 }
@@ -221,8 +221,8 @@ struct AddonsView: View {
 
     private func stat(_ value: Int, _ title: String) -> some View {
         VStack(spacing: 2) {
-            Text("\(value)").font(.system(size: 30, weight: .bold, design: .rounded)).monospacedDigit()
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            Text("\(value)").font(.system(.title, design: .rounded, weight: .bold)).monospacedDigit()
+            Text(title).font(.fuzeSubtitle).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
@@ -254,8 +254,8 @@ private struct InfoCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: "info.circle").font(.headline)
-            Text(text).font(.subheadline).foregroundStyle(.secondary)
+            Label(title, systemImage: "info.circle").font(.fuzeRowTitle)
+            Text(text).font(.fuzeSubtitle).foregroundStyle(.secondary)
             if let note { Text(note).font(.footnote).foregroundStyle(.tertiary) }
         }
         .padding(16)
@@ -271,7 +271,7 @@ private struct SheetHeader: View {
 
     var body: some View {
         HStack {
-            Text(title).font(.title3.bold())
+            Text(title).font(.fuzeSection)
             Spacer()
             Button("Zavřít", systemImage: "xmark") { dismiss() }
                 .labelStyle(.iconOnly)
@@ -347,7 +347,7 @@ private struct ImportAddonsView: View {
                                        : "Vlož JSON se seznamem doplňků. Pak si vybereš, které přidat.",
                          note: "Doplňky, které už máš, se přeskočí.")
                 if found.isEmpty {
-                    Text(fromURL ? "Adresa JSON" : "JSON").font(.headline)
+                    Text(fromURL ? "Adresa JSON" : "JSON").font(.fuzeRowTitle)
                     Group {
                         if fromURL {
                             HStack {
@@ -376,7 +376,7 @@ private struct ImportAddonsView: View {
                     .buttonStyle(.glass)
                     .disabled(text.isEmpty || loading)
                 } else {
-                    Text("Nalezeno \(found.count)").font(.headline)
+                    Text("Nalezeno \(found.count)").font(.fuzeRowTitle)
                     ForEach(found, id: \.self) { url in
                         let installed = isInstalled(url)
                         Button {
@@ -386,7 +386,7 @@ private struct ImportAddonsView: View {
                                 Image(systemName: chosen.contains(url) ? "checkmark.circle.fill" : "circle")
                                 Text(URL(string: url)?.host() ?? url).lineLimit(1)
                                 Spacer()
-                                if installed { Text("Už přidáno").font(.caption).foregroundStyle(.secondary) }
+                                if installed { Text("Už přidáno").font(.fuzeMeta).foregroundStyle(.secondary) }
                             }
                         }
                         .disabled(installed)
