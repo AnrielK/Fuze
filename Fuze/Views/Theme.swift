@@ -167,19 +167,19 @@ struct PillLabel: View {
     /// Přes celou šířku jako nadpisy sekcí Trailery a Obsazení.
     var wide = false
 
+    /// Nadpis s šipkami nahoru a dolů bez rámečku (jako výběr řady v aplikaci TV).
     var body: some View {
-        HStack(spacing: 8) {
-            Text(title).font(wide ? .headline : .title3.bold()).lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
+        HStack(spacing: 6) {
+            Text(title).font(.title3.bold()).lineLimit(1)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
             if wide { Spacer(minLength: 0) }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 16)
-        .padding(.vertical, wide ? 9 : 8)
+        .padding(.vertical, 4)
         .frame(maxWidth: wide ? .infinity : nil, alignment: .leading)
-        .background(.white.opacity(0.1), in: .capsule)
-        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
-        .contentShape(.capsule)
+        .contentShape(.rect)
     }
 }
 

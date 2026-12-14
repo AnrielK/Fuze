@@ -733,6 +733,18 @@ struct DetailView: View {
                     }
                 }
             }
+        } preview: {
+            // Náhled po podržení: díl na tmavé kartě s rámečkem (jako aplikace TV).
+            VStack(alignment: .leading, spacing: 6) {
+                FramedImage(url: extra?.still ?? video.thumbnail.flatMap(URL.init(string:)), ratio: 16 / 9, corner: 14)
+                Text("DÍL \(number)").font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.top, 4)
+                Text(extra?.name ?? video.title ?? video.name ?? "Epizoda \(number)")
+                    .font(.headline).lineLimit(2)
+            }
+            .padding(16)
+            .frame(width: 320, alignment: .leading)
+            .background(Color(white: 0.14), in: .rect(cornerRadius: 28, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(.white.opacity(0.15)))
         }
     }
 

@@ -170,6 +170,7 @@ struct SCCImportSheet: View {
 /// Přidat streamy: u filmu rovnou test, u seriálu nejdřív výběr řady a dílu.
 /// Správa streamů titulu: uložené streamy, nebo rovnou hledání nových. U seriálu nejdřív díl.
 struct SCCAddStreamsSheet: View {
+    @Environment(\.dismiss) private var dismiss
     enum Mode { case saved, add, edit }
     let mediaID: String
     let title: String
@@ -195,16 +196,28 @@ struct SCCAddStreamsSheet: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { SCCCloseButton() }
+                ToolbarItem(placement: .topBarTrailing) { SCCCloseButton() }
             }
+            .environment(\.sccCloseSheet, SCCCloseAction { dismiss() })
         }
     }
 }
 
+/// Zavření celého okna správy streamů i z vnořené stránky (dismiss by jen vrátil o krok zpět).
+struct SCCCloseAction {
+    let run: () -> Void
+    func callAsFunction() { run() }
+}
+
+extension EnvironmentValues {
+    @Entry var sccCloseSheet: SCCCloseAction? = nil
+}
+
 private struct SCCCloseButton: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.sccCloseSheet) private var close
     var body: some View {
-        Button { dismiss() } label: { Image(systemName: "xmark") }
+        Button { if let close { close() } else { dismiss() } } label: { Image(systemName: "xmark") }
             .accessibilityLabel("Zavřít")
     }
 }
@@ -239,6 +252,9 @@ private struct SCCChildrenList: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.vertical, 4)
+                    .contextMenu {
+                        Button { editing = EditTarget(id: parentID) } label: { Label("Upravit řadu", systemImage: "pencil") }
+                    }
                 }
                 if let error {
                     Text(error).foregroundStyle(.secondary)
@@ -276,11 +292,9 @@ private struct SCCChildrenList: View {
         .navigationTitle(level == .episodes ? "\(showTitle), \(title)" : title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // Na seznamu dílů jde upravit i samotná řada.
+            // Seznam dílů: vpravo zavřít celé okno (řadu jde upravit podržením hlavičky).
             if level == .episodes {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Upravit řadu", systemImage: "pencil") { editing = EditTarget(id: parentID) }
-                }
+                ToolbarItem(placement: .topBarTrailing) { SCCCloseButton() }
             }
         }
         .sheet(item: $editing) { target in
