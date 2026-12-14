@@ -170,8 +170,12 @@ struct WidgetView: View {
                 ContinueSection(title: widgets.title(widget, addons: store.addons), style: widget.style, items: state.items)
             } else if !state.items.isEmpty || state.loading || state.error != nil {
                 VStack(alignment: .leading, spacing: 12) {
-                    SectionHeader(title: widgets.title(widget, addons: store.addons),
-                                  route: state.row.map { CatalogRoute(row: $0, search: nil) })
+                    if case let .thematic(key) = widget.source {
+                        ThematicHeader(widget: widget, key: key)
+                    } else {
+                        SectionHeader(title: widgets.title(widget, addons: store.addons),
+                                      route: state.row.map { CatalogRoute(row: $0, search: nil) })
+                    }
                     if let error = state.error {
                         Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
                     } else if state.items.isEmpty {
@@ -181,6 +185,45 @@ struct WidgetView: View {
                     }
                 }
             }
+    }
+}
+
+/// Nadpis widgetu tematického seznamu: přepínání seznamů v nabídce a šipka na celý seznam.
+private struct ThematicHeader: View {
+    @Environment(AddonStore.self) private var store
+    @Environment(WidgetStore.self) private var widgets
+    let widget: HomeWidget
+    let key: String
+
+    var body: some View {
+        HStack {
+            Menu {
+                Picker("Tematický seznam", selection: Binding(get: { key }, set: { switchTo($0) })) {
+                    ForEach(ThematicCatalog.all, id: \.key) { list in
+                        Label(list.label, systemImage: list.symbol).tag(list.key)
+                    }
+                }
+            } label: {
+                PillLabel(title: widget.title.flatMap { $0.isEmpty ? nil : $0 } ?? ThematicCatalog.label(key))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            Spacer()
+            if let route = CatalogRoute.thematic(key, addons: store.addons) {
+                NavigationLink(value: route) { CircleIcon(symbol: "arrow.right") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Zobrazit celý seznam")
+            }
+        }
+        .padding(.horizontal)
+    }
+
+    /// Přepnutí se uloží do widgetu (zůstane i po restartu).
+    private func switchTo(_ newKey: String) {
+        widgets.edit(store.addons) { list in
+            guard let index = list.firstIndex(where: { $0.id == widget.id }) else { return }
+            list[index].source = .thematic(key: newKey)
+        }
     }
 }
 

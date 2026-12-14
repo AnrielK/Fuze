@@ -45,6 +45,21 @@ struct HomeRow: Identifiable, Hashable {
 struct CatalogRoute: Hashable {
     let row: HomeRow
     let search: String?
+    /// Tematický seznam Stream Cinema (filmy i seriály s tímto tagem).
+    var tag: String? = nil
+
+    var title: String { tag.map(ThematicCatalog.label) ?? row.title }
+    /// Klíč pro uložené filtry a řazení mřížky.
+    var storageKey: String { tag.map { "tag:\($0)" } ?? row.id }
+
+    /// Celý tematický seznam v mřížce (přes doplněk Stream Cinema).
+    @MainActor
+    static func thematic(_ key: String, addons: [Addon]) -> CatalogRoute? {
+        guard let addon = ThematicCatalog.addon(in: addons),
+              let catalog = addon.manifest.catalogs.first(where: { $0.id == "scc-movies" }) ?? addon.manifest.catalogs.first
+        else { return nil }
+        return CatalogRoute(row: HomeRow(addon: addon, catalog: catalog), search: nil, tag: key)
+    }
 }
 
 struct SectionHeader: View {

@@ -61,6 +61,22 @@ enum ThematicCatalog {
             ?? addons.first { $0.base.contains("/stremio/") }
     }
 
+    /// Další stránka seznamu: filmy a seriály od daných posunů, střídavě.
+    static func page(_ key: String, base: String, skipMovies: Int, skipSeries: Int) async throws
+        -> (items: [MetaPreview], movies: Int, series: Int) {
+        async let movies = AddonClient.catalog(base: base, type: "movie", id: "scc-movies",
+                                               skip: skipMovies == 0 ? nil : skipMovies, tag: key)
+        async let series = AddonClient.catalog(base: base, type: "series", id: "scc-series",
+                                               skip: skipSeries == 0 ? nil : skipSeries, tag: key)
+        let (a, b) = (try await movies, (try? await series) ?? [])
+        var merged: [MetaPreview] = []
+        for index in 0..<max(a.count, b.count) {
+            if index < a.count { merged.append(a[index]) }
+            if index < b.count { merged.append(b[index]) }
+        }
+        return (merged, a.count, b.count)
+    }
+
     /// Filmy a seriály seznamu, střídavě (oba katalogy řadí od nejnověji přidaných).
     static func items(_ key: String, base: String) async throws -> [MetaPreview] {
         async let movies = AddonClient.catalog(base: base, type: "movie", id: "scc-movies", tag: key)

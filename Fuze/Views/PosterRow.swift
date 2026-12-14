@@ -93,6 +93,26 @@ struct CatalogRow: View {
 struct CatalogGridView: View {
     let route: CatalogRoute
 
+    init(route: CatalogRoute) {
+        self.route = route
+        // Uložené řazení a filtry tohoto katalogu.
+        let store = UserDefaults.standard
+        let prefix = "grid.\(route.storageKey)."
+        _sort = State(initialValue: Sort(rawValue: store.string(forKey: prefix + "sort") ?? "") ?? .original)
+        _years = State(initialValue: Years(rawValue: store.string(forKey: prefix + "years") ?? "") ?? .all)
+        _letters = State(initialValue: Letters(rawValue: store.string(forKey: prefix + "letters") ?? "") ?? .all)
+        _hideWithoutPoster = State(initialValue: store.bool(forKey: prefix + "noPoster"))
+    }
+
+    private func savePreferences() {
+        let store = UserDefaults.standard
+        let prefix = "grid.\(route.storageKey)."
+        store.set(sort.rawValue, forKey: prefix + "sort")
+        store.set(years.rawValue, forKey: prefix + "years")
+        store.set(letters.rawValue, forKey: prefix + "letters")
+        store.set(hideWithoutPoster, forKey: prefix + "noPoster")
+    }
+
     private enum Sort: String, CaseIterable {
         case original = "Původní pořadí", random = "Náhodně", titleAZ = "Název A→Z", titleZA = "Název Z→A"
         case newest = "Nejnovější", oldest = "Nejstarší"
@@ -141,6 +161,8 @@ struct CatalogGridView: View {
     @State private var letters = Letters.all
     @State private var hideWithoutPoster = false
     @State private var shuffled: [String] = []
+    @State private var skipMovies = 0
+    @State private var skipSeries = 0
 
     private var filtering: Bool {
         sort != .original || years != .all || letters != .all || hideWithoutPoster
@@ -198,13 +220,17 @@ struct CatalogGridView: View {
             }
         }
         .background(Color.fuzeBackground)
-        .navigationTitle(route.row.title)
+        .navigationTitle(route.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { filterMenu }
         }
         .task { if items.isEmpty { await loadMore() } }
+        .onChange(of: sort) { savePreferences() }
+        .onChange(of: years) { savePreferences() }
+        .onChange(of: letters) { savePreferences() }
+        .onChange(of: hideWithoutPoster) { savePreferences() }
         // S filtrem se načte celý katalog (nejvýš 600 titulů), aby výsledky nebyly jen z první stránky.
         .task(id: filtering) {
             guard filtering else { return }
@@ -255,12 +281,21 @@ struct CatalogGridView: View {
         loading = true
         defer { loading = false }
         do {
-            let page = try await AddonClient.catalog(base: route.row.addon.base, type: route.row.catalog.type,
+            let page: [MetaPreview]
+            if let tag = route.tag {
+                let result = try await ThematicCatalog.page(tag, base: route.row.addon.base,
+                                                            skipMovies: skipMovies, skipSeries: skipSeries)
+                skipMovies += result.movies
+                skipSeries += result.series
+                page = result.items
+            } else {
+                page = try await AddonClient.catalog(base: route.row.addon.base, type: route.row.catalog.type,
                                                      id: route.row.catalog.id, search: route.search,
                                                      skip: items.isEmpty ? nil : items.count)
+            }
             let known = Set(items.map(\.id))
             let fresh = page.filter { !known.contains($0.id) }
-            if fresh.isEmpty || !route.row.catalog.supportsSkip { exhausted = true }
+            if fresh.isEmpty || (route.tag == nil && !route.row.catalog.supportsSkip) { exhausted = true }
             items += fresh
             if sort == .random { shuffled += fresh.map(\.id).shuffled() }
         } catch {
