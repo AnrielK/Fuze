@@ -397,6 +397,10 @@ final class SCCAccount {
         var lastError: Error = Failure(message: "Analýza selhala.")
         for limit in [2 * 1024 * 1024, 6 * 1024 * 1024] {
             let head = try await HeadDownload.fetch(url, limit: limit)
+            // MP4 bez „faststart“ má popis stop (moov) až na konci: dotáhnout ho zvlášť.
+            if let blob = try? await MP4Moov.fetch(url, head: head) {
+                return try await mediaInfo(blob)
+            }
             do {
                 return try await mediaInfo(head)
             } catch let error as Failure where error.code == 422 {
@@ -608,21 +612,76 @@ final class SCCAccount {
 
 /// Stažení začátku souboru s pevným limitem: po limitu se přenos zruší,
 /// i když server ignoruje Range a posílá celý soubor.
+/// MP4 s popisem stop (moov) na konci souboru: najde moov za mdat a vrátí ftyp + moov
+/// pro MediaInfo. Stejná logika jako `fetch_mp4_moov` v scc-api.
+private enum MP4Moov {
+    static let maxSize = 32 * 1024 * 1024
+
+    /// (typ, velikost) boxu na pozici; velikost 0 = do konce souboru.
+    static func box(_ data: Data, at offset: Int) -> (kind: String, size: Int)? {
+        let base = data.startIndex + offset
+        guard offset + 8 <= data.count else { return nil }
+        func uint(_ from: Int, _ count: Int) -> Int {
+            data[(base + from)..<(base + from + count)].reduce(0) { $0 << 8 | Int($1) }
+        }
+        let kind = String(decoding: data[(base + 4)..<(base + 8)], as: UTF8.self)
+        let size = uint(0, 4)
+        if size == 1 {
+            guard offset + 16 <= data.count else { return nil }
+            return (kind, uint(8, 8))
+        }
+        return (kind, size)
+    }
+
+    /// nil = není MP4, nebo je moov celý v začátku.
+    static func plan(_ head: Data) -> (ftyp: Data, offset: Int)? {
+        guard box(head, at: 0)?.kind == "ftyp" else { return nil }
+        var ftyp = Data()
+        var offset = 0
+        while let (kind, size) = box(head, at: offset) {
+            if kind == "ftyp" { ftyp = head.subdata(in: (head.startIndex + offset)..<(head.startIndex + min(head.count, offset + size))) }
+            if kind == "moov" { return offset + size <= head.count ? nil : (ftyp, offset) }
+            guard size >= 8 else { return nil }
+            if offset + size > head.count { return (ftyp, offset + size) }
+            offset += size
+        }
+        return nil
+    }
+
+    static func fetch(_ url: URL, head: Data) async throws -> Data? {
+        guard let (ftyp, start) = plan(head) else { return nil }
+        var offset = start
+        for _ in 0..<6 {
+            let chunk = try await HeadDownload.fetch(url, limit: 16, start: offset)
+            guard let (kind, size) = box(chunk, at: 0) else { return nil }
+            if kind == "moov" {
+                let length = size == 0 || size > maxSize ? maxSize : size
+                return ftyp + (try await HeadDownload.fetch(url, limit: length, start: offset))
+            }
+            guard size >= 8 else { return nil }
+            offset += size
+        }
+        return nil
+    }
+}
+
 private final class HeadDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let limit: Int
+    private let start: Int
     private var buffer = Data()
     private var status = 0
     private var continuation: CheckedContinuation<Data, Error>?
     private let lock = NSLock()
 
-    private init(limit: Int) { self.limit = limit }
+    private init(limit: Int, start: Int) { self.limit = limit; self.start = start }
 
-    static func fetch(_ url: URL, limit: Int) async throws -> Data {
-        let download = HeadDownload(limit: limit)
+    /// `limit` bajtů od pozice `start` (Range); přenos se utne po limitu.
+    static func fetch(_ url: URL, limit: Int, start: Int = 0) async throws -> Data {
+        let download = HeadDownload(limit: limit, start: start)
         let session = URLSession(configuration: .ephemeral, delegate: download, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url, timeoutInterval: 60)
-        request.setValue("bytes=0-\(limit - 1)", forHTTPHeaderField: "Range")
+        request.setValue("bytes=\(start)-\(start + limit - 1)", forHTTPHeaderField: "Range")
         let task = session.dataTask(with: request)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -648,6 +707,10 @@ private final class HeadDownload: NSObject, URLSessionDataDelegate, @unchecked S
             completionHandler(.cancel)
         } else if !(200..<300).contains(status) {
             finish(.failure(SCCAccount.Failure(message: "Soubor nejde stáhnout (HTTP \(status)).")))
+            completionHandler(.cancel)
+        } else if start > 0, status != 206 {
+            // Server Range ignoruje: přišel by začátek souboru, ne požadovaná část.
+            finish(.failure(SCCAccount.Failure(message: "Server nepodporuje stahování části souboru.")))
             completionHandler(.cancel)
         } else {
             completionHandler(.allow)

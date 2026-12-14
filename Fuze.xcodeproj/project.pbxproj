@@ -81,6 +81,7 @@
 		5CC0A0000000000000000007 /* SCCMediaEditForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC0A0000000000000000008 /* SCCMediaEditForm.swift */; };
 		5CC0A0000000000000000009 /* PosterStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC0A000000000000000000A /* PosterStyle.swift */; };
 		5CC0A000000000000000000B /* Quality in Resources */ = {isa = PBXBuildFile; fileRef = 5CC0A000000000000000000C /* Quality */; };
+		5CC0A000000000000000000E /* SCCStreamEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC0A000000000000000000F /* SCCStreamEditView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -172,6 +173,7 @@
 		5CC0A0000000000000000008 /* SCCMediaEditForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SCCMediaEditForm.swift; sourceTree = "<group>"; };
 		5CC0A000000000000000000A /* PosterStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosterStyle.swift; sourceTree = "<group>"; };
 		5CC0A000000000000000000C /* Quality */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Quality; sourceTree = "<group>"; };
+		5CC0A000000000000000000F /* SCCStreamEditView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SCCStreamEditView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -268,6 +270,7 @@
 				9D39BB1148448648402BFA0E /* SettingsView.swift */,
 				5CC0A0000000000000000004 /* SCCAdminViews.swift */,
 				5CC0A000000000000000000A /* PosterStyle.swift */,
+				5CC0A000000000000000000F /* SCCStreamEditView.swift */,
 				5CC0A0000000000000000008 /* SCCMediaEditForm.swift */,
 				05EAA1105D6029E933696796 /* OpenSubtitlesSettingsView.swift */,
 				9849979E9E73430994BFF637 /* TorrentSettingsView.swift */,
@@ -457,6 +460,7 @@
 				0E4E473ABE4FFAF074F0D283 /* PlaybackPreferences.swift in Sources */,
 				F564DB1A17C86083AE2B1D76 /* SystemLoad.swift in Sources */,
 				5CC0A0000000000000000009 /* PosterStyle.swift in Sources */,
+				5CC0A000000000000000000E /* SCCStreamEditView.swift in Sources */,
 				5CC0A0000000000000000007 /* SCCMediaEditForm.swift in Sources */,
 				5CC0A0000000000000000005 /* SCCMediaEditDocument.swift in Sources */,
 				5CC0A0000000000000000003 /* SCCAdminViews.swift in Sources */,

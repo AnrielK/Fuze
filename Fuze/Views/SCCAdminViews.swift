@@ -943,6 +943,7 @@ struct SCCSavedStreamsView: View {
     let title: String
     let terms: [String]
 
+    @State private var editingID: String?
     @State private var account = SCCAccount.shared
     @State private var streams: [SCCAccount.SavedStream]?
     @State private var error: String?
@@ -1023,6 +1024,9 @@ struct SCCSavedStreamsView: View {
             }
             ToolbarItem(placement: .topBarTrailing) { SCCCloseButton() }
         }
+        .navigationDestination(item: $editingID) { id in
+            SCCStreamEditView(streamID: id) { Task { await load() } }
+        }
         .navigationDestination(isPresented: $adding) {
             SCCStreamSearchView(mediaID: mediaID, title: title, terms: terms)
         }
@@ -1046,6 +1050,9 @@ struct SCCSavedStreamsView: View {
 
     @ViewBuilder
     private func actions(_ stream: SCCAccount.SavedStream) -> some View {
+        Button {
+            editingID = stream.id
+        } label: { Label("Upravit údaje", systemImage: "slider.horizontal.3") }
         Button {
             newName = stream.name
             renaming = stream
