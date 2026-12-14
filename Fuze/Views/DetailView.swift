@@ -639,16 +639,6 @@ struct DetailView: View {
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
-                // Editor: úprava údajů vybrané sezóny v databázi.
-                if account.can(.editor), databaseID != nil {
-                    Button {
-                        Task { await editChild(season: current, episode: nil) }
-                    } label: {
-                        SCCCircleIcon(symbol: "pencil")
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Upravit údaje sezóny")
-                }
             }
             .padding(.horizontal)
 
