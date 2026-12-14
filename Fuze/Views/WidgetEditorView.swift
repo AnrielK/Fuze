@@ -998,6 +998,16 @@ private struct WidgetSettingsView: View {
             }
             Button("Můj seznam", systemImage: "bookmark.fill") { catalogMode = false; source = .watchlist }
             Button("Pokračovat ve sledování", systemImage: "play.circle.fill") { catalogMode = false; source = .continueWatching }
+            Menu {
+                ForEach(ThematicCatalog.all, id: \.key) { list in
+                    Button(list.label, systemImage: source == .thematic(key: list.key) ? "checkmark" : list.symbol) {
+                        catalogMode = false
+                        source = .thematic(key: list.key)
+                    }
+                }
+            } label: {
+                Label("Tematický seznam", systemImage: "sparkles.rectangle.stack")
+            }
         } label: {
             Label("Změnit zdroj", systemImage: "arrow.up.arrow.down")
                 .font(.subheadline.weight(.semibold))
