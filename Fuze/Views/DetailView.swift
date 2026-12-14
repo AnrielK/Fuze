@@ -410,7 +410,7 @@ struct DetailView: View {
             NavigationStack {
                 SCCCheckStreamsView(mediaID: target.mediaID, title: displayName)
                     .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
+                        ToolbarItem(placement: .topBarTrailing) {
                             Button("Zavřít", systemImage: "xmark") { checkTarget = nil }
                         }
                     }

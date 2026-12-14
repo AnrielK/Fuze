@@ -534,7 +534,6 @@ struct SCCStreamSearchView: View {
                     }
                 }
             }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
             ToolbarItem(placement: .topBarTrailing) { SCCCloseButton() }
         }
         .onChange(of: providerRaw) { Task { await load() } }
@@ -1022,7 +1021,6 @@ struct SCCSavedStreamsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Přidat streamy", systemImage: "plus") { adding = true }
             }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
             ToolbarItem(placement: .topBarTrailing) { SCCCloseButton() }
         }
         .navigationDestination(isPresented: $adding) {
