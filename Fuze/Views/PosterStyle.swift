@@ -69,8 +69,9 @@ final class PosterStyle {
         store.register(defaults: Self.defaults)
         width = store.double(forKey: "posterWidth")
         corner = store.double(forKey: "posterCorner")
-        landscape = store.bool(forKey: "posterLandscape")
-        hideLabels = store.bool(forKey: "posterHideLabels")
+        // Volby na šířku a skrytí štítků už v nastavení nejsou: vždy vypnuté.
+        landscape = false
+        hideLabels = false
         depth = store.bool(forKey: "posterDepth")
         glow = store.double(forKey: "posterGlow")
         sheen = store.double(forKey: "posterSheen")
@@ -147,13 +148,6 @@ struct PosterStyleSettingsView: View {
                          presets: PosterStyle.widthPresets) { "\(Int($0)) pt" }
             PresetSlider(title: "Poloměr rohů", value: $style.corner, range: PosterStyle.cornerRange, step: 1,
                          presets: PosterStyle.cornerPresets) { "\(Int($0)) pt" }
-
-            Section {
-                Toggle("Plakáty na šířku", isOn: $style.landscape)
-                Toggle("Skrýt štítky", isOn: $style.hideLabels)
-            } footer: {
-                Text("Na šířku se místo plakátu bere pozadí (backdrop). Skrytí štítků nechá jen obrázky bez názvu a roku.")
-            }
 
             Section {
                 Toggle("Zapnout efekt hloubky", isOn: $style.depth.animation(.snappy(duration: 0.2)))
