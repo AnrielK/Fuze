@@ -14,8 +14,10 @@ struct CastRow: View {
                         Color.clear
                             .frame(width: 96, height: 128)
                             .overlay { RemoteImage(url: person.photo, symbol: "person.fill") }
-                            .clipShape(.rect(cornerRadius: 14))
-                        Text(person.name).font(.caption.weight(.medium)).lineLimit(1)
+                            .clipShape(.rect(cornerRadius: PosterStyle.shared.scaled(14), style: .continuous))
+                            // Hloubka a lesk podle Nastavení → Vzhled → Styl karty plakátu.
+                            .overlay { PosterDepthOverlay(corner: PosterStyle.shared.scaled(14)) }
+                        Text(person.name).font(.fuzePosterTitle).lineLimit(1)
                         if let role = person.role {
                             Text(role).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
