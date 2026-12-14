@@ -234,8 +234,20 @@ struct CatalogGridView: View {
         // S filtrem se načte celý katalog (nejvýš 600 titulů), aby výsledky nebyly jen z první stránky.
         .task(id: filtering) {
             guard filtering else { return }
-            while !exhausted && items.count < 600 && !Task.isCancelled {
+            // Pozor: když právě běží jiné načítání, loadMore hned skončí bez čekání – bez pauzy
+            // by smyčka zablokovala hlavní vlákno (zaseknutí po uloženém řazení hned při otevření).
+            var rounds = 0
+            while !exhausted && items.count < 600 && !Task.isCancelled && rounds < 200 {
+                rounds += 1
+                if loading {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    continue
+                }
+                let before = items.count
                 await loadMore()
+                if items.count == before && !exhausted {
+                    try? await Task.sleep(for: .milliseconds(300))
+                }
             }
         }
     }
