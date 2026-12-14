@@ -13,17 +13,17 @@ extension Font {
     /// Nadpis sekce: Obsazení, Trailery, řady, widgety na domovské stránce.
     static let fuzeSection = Font.title3.bold()
     /// Název řádku v seznamu (nastavení, editory, výběry).
-    static let fuzeRowTitle = Font.headline
+    static let fuzeRowTitle = Font.subheadline.weight(.semibold)
     /// Název na kartě: díl, stream, soubor.
-    static let fuzeCardTitle = Font.subheadline.weight(.semibold)
+    static let fuzeCardTitle = Font.footnote.weight(.semibold)
     /// Název pod plakátem.
-    static let fuzePosterTitle = Font.footnote.weight(.medium)
+    static let fuzePosterTitle = Font.caption.weight(.medium)
     /// Druhý řádek, popis.
-    static let fuzeSubtitle = Font.subheadline
+    static let fuzeSubtitle = Font.footnote
     /// Drobné údaje: rok, délka, počet streamů.
-    static let fuzeMeta = Font.caption
+    static let fuzeMeta = Font.caption2
     /// Popisek skupiny („VYBER ZDROJ OBSAHU“, služba u streamů).
-    static let fuzeGroup = Font.footnote.weight(.semibold)
+    static let fuzeGroup = Font.caption.weight(.semibold)
     /// Odznak skóre/kvality na kartě.
     static let fuzeBadge = Font.system(.caption, design: .rounded, weight: .heavy)
 }

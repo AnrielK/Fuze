@@ -200,10 +200,14 @@ struct SCCAddStreamsSheet: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { SCCCloseButton() }
+                // Streamy a hledání mají vlastní křížek (i když jsou otevřené o úroveň níž).
+                if series || mode == .edit {
+                    ToolbarItem(placement: .topBarTrailing) { SCCCloseButton() }
+                }
             }
-            .environment(\.sccCloseSheet, SCCCloseAction { dismiss() })
         }
+        // Na celém zásobníku: křížek zavře okno i z vnořených stránek (řady, díly, hledání).
+        .environment(\.sccCloseSheet, SCCCloseAction { dismiss() })
     }
 }
 
@@ -356,7 +360,7 @@ private struct SCCChildrenList: View {
             } else {
                 thumb(child.thumb, width: 128, ratio: 16 / 9, corner: 10)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("DÍL \(child.episode ?? 0)").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Text("DÍL \(child.episode ?? 0)").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                     Text(child.title ?? String(format: "S%02dE%02d", child.season ?? 0, child.episode ?? 0))
                         .font(.fuzeCardTitle).lineLimit(2)
                     if mode != .edit {
@@ -530,6 +534,8 @@ struct SCCStreamSearchView: View {
                     }
                 }
             }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItem(placement: .topBarTrailing) { SCCCloseButton() }
         }
         .onChange(of: providerRaw) { Task { await load() } }
         .alert("Přihlásit k \(provider.title)", isPresented: $loginShown) {
@@ -1016,6 +1022,8 @@ struct SCCSavedStreamsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Přidat streamy", systemImage: "plus") { adding = true }
             }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItem(placement: .topBarTrailing) { SCCCloseButton() }
         }
         .navigationDestination(isPresented: $adding) {
             SCCStreamSearchView(mediaID: mediaID, title: title, terms: terms)

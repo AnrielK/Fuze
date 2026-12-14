@@ -264,7 +264,7 @@ struct StreamsView: View {
 struct QualityBadge: View {
     let resolution: String?
     let hdr: String?
-    var size: CGFloat = 62
+    var size: CGFloat = 52
 
     private static var cache: [String: UIImage] = [:]
 
@@ -369,9 +369,7 @@ struct StreamRowInfo {
                     codec = parts.first.flatMap { $0.isEmpty ? nil : $0 }
                     if parts.count > 1, parts[1] != "SDR" { hdr = parts[1] }
                 } else if line.hasPrefix("♫") {
-                    let parts = line.dropFirst().components(separatedBy: "♯").map { $0.trimmingCharacters(in: .whitespaces) }
-                    let first = parts.first?.components(separatedBy: "·").first?.trimmingCharacters(in: .whitespaces)
-                    audioFormat = [first, parts.count > 1 ? parts[1] : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+                    // Při přehrávání jen jazyky, bez kodeku a kanálů.
                 } else if line.hasPrefix("◈") {
                     let parts = line.dropFirst().components(separatedBy: "·").map { $0.trimmingCharacters(in: .whitespaces) }
                     size = parts.first
@@ -538,7 +536,7 @@ struct StreamRow<Trailing: View>: View {
         .background(selected ? AnyShapeStyle(.white.opacity(0.1)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 18))
         .overlay(alignment: .bottom) {
             // Čára od textu doprava jako v seznamu dílů.
-            Rectangle().fill(.white.opacity(selected ? 0 : 0.12)).frame(height: 0.5).padding(.leading, 86)
+            Rectangle().fill(.white.opacity(selected ? 0 : 0.12)).frame(height: 0.5).padding(.leading, 76)
         }
         .opacity(dimmed ? 0.55 : 1)
         .contentShape(.rect(cornerRadius: 18))
@@ -556,7 +554,7 @@ private struct StreamRowLabel: LabelStyle {
 struct StreamRowPlaceholder: View {
     var body: some View {
         HStack(spacing: 14) {
-            RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.1)).frame(width: 56, height: 46).frame(width: 62)
+            RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.1)).frame(width: 46, height: 38).frame(width: 52)
             VStack(alignment: .leading, spacing: 8) {
                 SkeletonLine(width: 120, height: 14)
                 SkeletonLine(width: 200, height: 10)
@@ -567,7 +565,7 @@ struct StreamRowPlaceholder: View {
         .padding(.vertical, 12)
         .padding(.horizontal, 10)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(.white.opacity(0.12)).frame(height: 0.5).padding(.leading, 86)
+            Rectangle().fill(.white.opacity(0.12)).frame(height: 0.5).padding(.leading, 76)
         }
     }
 }
