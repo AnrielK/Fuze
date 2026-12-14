@@ -445,10 +445,10 @@ struct SCCStreamSearchView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 6)
                 }
                 if needsLogin, !loading {
                     Button {
@@ -462,7 +462,7 @@ struct SCCStreamSearchView: View {
                     }
                     .buttonStyle(.plain)
                     Text("Přihlášení z doplňku propadlo. Server se přihlásí tvým jménem a heslem, heslo neukládá. Natrvalo to spraví nové nastavení doplňku Stream Cinema.")
-                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 6)
                 }
                 if loading {
                     ForEach(0..<5, id: \.self) { _ in SCCFileCard.placeholder }
@@ -692,95 +692,19 @@ struct SCCFileCard: View {
     let saved: Bool
     let selected: Bool
 
-    private var lower: String { result.name.lowercased() }
-    private func has(_ pattern: String) -> Bool { lower.range(of: pattern, options: .regularExpression) != nil }
-
-    private var quality: String? {
-        if has(#"2160p|\b4k\b|uhd"#) { return "4K" }
-        for value in ["1440p", "1080p", "720p", "576p", "480p"] where lower.contains(value) { return value }
-        return nil
-    }
-
-    private var badges: [String] {
-        var list: [String] = []
-        if has(#"\bdv\b|dovi|dolby.?vision"#) { list.append("DV") }
-        if lower.contains("hdr10+") { list.append("HDR10+") } else if lower.contains("hdr") { list.append("HDR") }
-        if lower.contains("atmos") { list.append("Atmos") }
-        if has(#"hevc|x265|h\.?265"#) { list.append("HEVC") }
-        if has(#"cz.?tit|titulky"#) { list.append("CZ titulky") }
-        else if has(#"cz.?dab|dabing|\bcz\b|\bcze\b"#) { list.append("CZ") }
-        else if let language = result.language { list.append(language.uppercased()) }
-        return list
-    }
-
-    private var details: String {
-        var parts: [String] = []
-        if let size = result.size, size > 0 { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
-        if let match = result.match { parts.append("shoda \(Int((match * 100).rounded())) %") }
-        if result.votes.up + result.votes.down > 0 { parts.append("👍 \(result.votes.up)  👎 \(result.votes.down)") }
-        if saved { parts.append("uloženo") }
-        return parts.joined(separator: " · ")
-    }
-
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(quality ?? "SD")
-                .font(.fuzeBadge)
-                .frame(width: 52, height: 34)
-                .background(.white.opacity(quality == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(result.name).font(.fuzeCardTitle).lineLimit(3)
-                    .foregroundStyle(saved ? .secondary : .primary)
-                if !details.isEmpty {
-                    Text(details).font(.fuzeMeta).foregroundStyle(.secondary)
-                }
-                if !badges.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(badges, id: \.self) { badge in
-                            Text(badge)
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 7).padding(.vertical, 3)
-                                .background(.white.opacity(0.1), in: .capsule)
-                                .overlay(Capsule().stroke(.white.opacity(0.15)))
-                        }
-                    }
-                    .padding(.top, 2)
-                }
+        StreamRow(info: StreamRowInfo(file: result, saved: saved), selected: selected, dimmed: saved) {
+            if saved {
+                // Už v databázi: zelená fajfka v kulatém tlačítku jako po uložení streamu.
+                SCCCircleIcon(symbol: "checkmark", tint: .green)
+                    .accessibilityLabel("Už v databázi")
+            } else {
+                SCCCircleIcon(symbol: selected ? "checkmark" : "plus", selected: selected)
             }
-            Spacer(minLength: 4)
-            Group {
-                if saved {
-                    // Už v databázi: zelená fajfka v kulatém tlačítku jako po uložení streamu.
-                    SCCCircleIcon(symbol: "checkmark", tint: .green)
-                        .accessibilityLabel("Už v databázi")
-                } else {
-                    SCCCircleIcon(symbol: selected ? "checkmark" : "plus", selected: selected)
-                }
-            }
-            .padding(.top, 2)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(selected ? 0.16 : 0.06), in: .rect(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(selected ? 0.7 : 0.22), lineWidth: selected ? 1.5 : 1))
-        .contentShape(.rect(cornerRadius: 20))
     }
 
-    static var placeholder: some View {
-        HStack(alignment: .top, spacing: 12) {
-            RoundedRectangle(cornerRadius: 9).fill(.white.opacity(0.1)).frame(width: 52, height: 34)
-            VStack(alignment: .leading, spacing: 8) {
-                SkeletonLine(width: 200, height: 14)
-                SkeletonLine(width: 140, height: 10)
-                SkeletonLine(width: 90, height: 10)
-            }
-            Spacer()
-        }
-        .padding(14)
-        .background(.white.opacity(0.06), in: .rect(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.08)))
-    }
+    static var placeholder: some View { StreamRowPlaceholder() }
 }
 
 /// Analýza vybraných souborů a uložení zvolených streamů. Karty jako uložené zdroje.
@@ -818,15 +742,15 @@ struct SCCStreamReviewView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     if running { ProgressView() }
                     else if saved != nil { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
                     else if error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
                     Text(error ?? phase).font(.fuzeSubtitle)
                 }
-                .padding(.horizontal, 6)
-                .padding(.bottom, 4)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
                 ForEach(candidates) { candidate in
                     Button { toggle(candidate) } label: { card(candidate) }
                         .buttonStyle(.plain)
@@ -871,6 +795,7 @@ struct SCCStreamReviewView: View {
         let isSelected = selected.contains(candidate.id)
         var info = candidate.info
         info.score = candidate.score
+        if info.provider == nil { info.provider = provider.rawValue }
         let failed = candidate.status == "failed"
         return SCCStreamCard(info: info, selected: isSelected,
                              dimmed: failed || candidate.status == "skipped",
@@ -1039,18 +964,19 @@ struct SCCSavedStreamsView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 6)
                 }
                 if let streams {
                     ForEach(shownProviders, id: \.self) { provider in
                         if filter == nil, providers.count > 1, let provider {
                             Text(Self.providerName(provider))
                                 .fuzeGroupLabel()
-                                .padding(.horizontal, 6)
-                                .padding(.top, 10)
+                                .padding(.horizontal, 10)
+                                .padding(.top, 18)
+                                .padding(.bottom, 2)
                         }
                         ForEach(streams.filter { $0.provider == provider }) { stream in
                             streamRow(stream)
@@ -1246,124 +1172,14 @@ struct SCCStreamCard<Trailing: View>: View {
     let info: SCCStreamInfo
     var selected = false
     var dimmed = false
+    /// Zelená pečeť u služby: stream je ověřený (funkční).
+    var verified = false
     var notes: [(text: String, color: Color)] = []
     @ViewBuilder var trailing: () -> Trailing
 
-    private var quality: String {
-        let height = max(info.height ?? 0, (info.width ?? 0) * 9 / 16)
-        switch height {
-        case 1600...: return "4K"
-        case 1300...: return "1440p"
-        case 1000...: return "1080p"
-        case 700...: return "720p"
-        case 1...: return "SD"
-        default: return "–"
-        }
-    }
-
-    private static func short(_ language: String?) -> String? {
-        guard let code = language?.lowercased().prefix(2) else { return nil }
-        switch code {
-        case "cs", "cz": return "CZ"
-        case "en": return "EN"
-        case "sk": return "SK"
-        default: return nil
-        }
-    }
-
-    private var hdrLabel: String {
-        let hdr = (info.hdr ?? "").lowercased()
-        if hdr.contains("dolby") || hdr.contains("dv") || hdr.contains("dovi") { return "DV" }
-        if hdr.contains("hdr10+") { return "HDR10+" }
-        if hdr.contains("hdr10") { return "HDR10" }
-        if hdr.contains("hlg") { return "HLG" }
-        if hdr.contains("hdr") || hdr.contains("pq") || hdr == "1" || hdr == "true" { return "HDR" }
-        return "SDR"
-    }
-
-    private static func audioName(_ codec: String?) -> String? {
-        guard let codec = codec?.uppercased(), !codec.isEmpty else { return nil }
-        if codec.contains("TRUEHD") || codec.contains("MLP") { return "TrueHD" }
-        if codec.contains("EAC3") || codec.contains("E-AC-3") { return "DDP" }
-        if codec.contains("AC3") || codec.contains("AC-3") { return "DD" }
-        if codec.contains("DTS") { return "DTS" }
-        if codec.contains("AAC") { return "AAC" }
-        if codec.contains("FLAC") { return "FLAC" }
-        if codec.contains("OPUS") { return "Opus" }
-        return codec
-    }
-
-    private var durationText: String? {
-        guard let seconds = info.duration, seconds > 60 else { return nil }
-        let minutes = Int((seconds / 60).rounded())
-        return minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
-    }
-
-    private var lines: [String] {
-        var out: [String] = []
-        if info.codec != nil || info.height != nil {
-            out.append([info.codec.map { "▣ \($0.uppercased())" }, "◆ \(hdrLabel)"].compactMap { $0 }.joined(separator: " "))
-        }
-
-        // Zvuk jako v doplňku: kodeky české stopy (jinak anglické, jinak všech) a nejvíc kanálů.
-        let czech = info.audio.filter { Self.short($0.language) == "CZ" }
-        let english = info.audio.filter { Self.short($0.language) == "EN" }
-        let picked = !czech.isEmpty ? czech : !english.isEmpty ? english : info.audio
-        var names: [String] = []
-        for track in picked { if let name = Self.audioName(track.codec), !names.contains(name) { names.append(name) } }
-        let channels = picked.compactMap { Int(($0.channels ?? "").prefix { $0.isNumber }) }.max() ?? 0
-        if !names.isEmpty {
-            let layout = channels >= 8 ? "7.1" : channels == 7 ? "6.1" : channels == 6 ? "5.1" : channels == 2 ? "2.0" : channels == 1 ? "1.0" : nil
-            out.append("♫ " + names.joined(separator: " · ") + (layout.map { " ♯ \($0)" } ?? ""))
-        }
-
-        let provider = info.provider.map { ["webshare": "Webshare", "fastshare": "Fastshare", "hellspy": "Hellspy"][$0] ?? $0 }
-        let size = info.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-        let sizeLine = [size, durationText, provider, info.score.map { "skóre \($0)" }].compactMap { $0 }
-        if !sizeLine.isEmpty { out.append("◈ " + sizeLine.joined(separator: " · ")) }
-
-        var languages: [String] = []
-        for track in info.audio { if let code = Self.short(track.language), !languages.contains(code) { languages.append(code) } }
-        var subtitles: [String] = []
-        for code in info.subtitles.compactMap({ Self.short($0) }) where !subtitles.contains(code) { subtitles.append(code) }
-        let order = ["CZ", "EN", "SK"]
-        languages.sort { order.firstIndex(of: $0)! < order.firstIndex(of: $1)! }
-        subtitles.sort { order.firstIndex(of: $0)! < order.firstIndex(of: $1)! }
-        var flag = languages.joined(separator: " • ")
-        if !subtitles.isEmpty {
-            let sub = "SUB(" + subtitles.joined(separator: " • ") + ")"
-            flag = flag.isEmpty ? sub : flag + " · " + sub
-        }
-        if !flag.isEmpty { out.append("⚑ " + flag) }
-        return out
-    }
-
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(quality)
-                .font(.fuzeBadge)
-                .frame(width: 52, height: 34)
-                .background(.white.opacity(quality == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(info.name).font(.fuzeCardTitle).lineLimit(2)
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(.fuzeMeta).foregroundStyle(.secondary).lineLimit(2)
-                }
-                ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
-                    Text(note.text).font(.fuzeMeta).foregroundStyle(note.color).lineLimit(3)
-                }
-            }
-            Spacer(minLength: 4)
-            trailing()
-                .padding(.top, 2)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(selected ? 0.16 : 0.06), in: .rect(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(selected ? 0.7 : 0.22), lineWidth: selected ? 1.5 : 1))
-        .opacity(dimmed ? 0.6 : 1)
-        .contentShape(.rect(cornerRadius: 20))
+        StreamRow(info: StreamRowInfo(info, verified: verified), selected: selected, dimmed: dimmed, notes: notes,
+                  trailing: trailing)
     }
 }
 
@@ -1391,7 +1207,7 @@ struct SCCSavedStreamCard<Actions: View>: View {
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
-        SCCStreamCard(info: SCCStreamInfo(stream), selected: selected, dimmed: !stream.validated,
+        SCCStreamCard(info: SCCStreamInfo(stream), selected: selected, dimmed: !stream.validated, verified: stream.validated,
                       notes: stream.validated ? [] : [("Označeno jako nefunkční – v doplňku se nezobrazuje", .orange)]) {
             Menu {
                 actions()
@@ -1485,7 +1301,7 @@ struct SCCCheckStreamsView: View {
                 Text(mediaID == nil
                      ? "Projde všechny streamy v databázi. Soubory, které už u služby nejsou, se označí jako nefunkční (nemažou se). U velké databáze to trvá dlouho a server úlohu dokončí, i když okno zavřeš."
                      : "Projde streamy tohoto titulu. Soubory, které už u služby nejsou, se označí jako nefunkční.")
-                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
+                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 6)
                 ForEach(rows) { row in
                     HStack(alignment: .top, spacing: 12) {
                         Group {

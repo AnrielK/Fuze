@@ -80,6 +80,7 @@
 		5CC0A0000000000000000005 /* SCCMediaEditDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC0A0000000000000000006 /* SCCMediaEditDocument.swift */; };
 		5CC0A0000000000000000007 /* SCCMediaEditForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC0A0000000000000000008 /* SCCMediaEditForm.swift */; };
 		5CC0A0000000000000000009 /* PosterStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC0A000000000000000000A /* PosterStyle.swift */; };
+		5CC0A000000000000000000B /* Quality in Resources */ = {isa = PBXBuildFile; fileRef = 5CC0A000000000000000000C /* Quality */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -170,6 +171,7 @@
 		5CC0A0000000000000000006 /* SCCMediaEditDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SCCMediaEditDocument.swift; sourceTree = "<group>"; };
 		5CC0A0000000000000000008 /* SCCMediaEditForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SCCMediaEditForm.swift; sourceTree = "<group>"; };
 		5CC0A000000000000000000A /* PosterStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosterStyle.swift; sourceTree = "<group>"; };
+		5CC0A000000000000000000C /* Quality */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Quality; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -238,6 +240,7 @@
 				4501F8067763E9771F4C029A /* Player */,
 				F7A00CB27B6FC0AA3B9C9E85 /* Services */,
 				80232614BC646AB3D06BAE42 /* Views */,
+				5CC0A000000000000000000C /* Quality */,
 			);
 			path = Fuze;
 			sourceTree = "<group>";
@@ -338,6 +341,7 @@
 				B1B40D2FFE6EE42F794C4F53 /* Sources */,
 				A79519E3C9D5193BA5C85ACF /* Frameworks */,
 				7EBDC66C9AEBA14593C60697 /* Embed Frameworks */,
+				5CC0A000000000000000000D /* Resources */,
 			);
 			buildRules = (
 			);
@@ -385,6 +389,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		5CC0A000000000000000000D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5CC0A000000000000000000B /* Quality in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		B1B40D2FFE6EE42F794C4F53 /* Sources */ = {
