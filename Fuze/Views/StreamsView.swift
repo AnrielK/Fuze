@@ -534,10 +534,17 @@ struct StreamRow<Trailing: View>: View {
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(selected ? AnyShapeStyle(.white.opacity(0.1)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 18))
+        // Vybraný řádek: tenký světlý rámeček.
+        .overlay {
+            RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(selected ? 0.28 : 0), lineWidth: 1)
+        }
         .overlay(alignment: .bottom) {
             // Čára od textu doprava jako v seznamu dílů.
             Rectangle().fill(.white.opacity(selected ? 0 : 0.12)).frame(height: 0.5).padding(.leading, 76)
         }
+        // Malá mezera kolem vybraného, ať se sousední vybrané neslévají.
+        .padding(.vertical, selected ? 3 : 0)
+        .animation(.snappy(duration: 0.2), value: selected)
         .opacity(dimmed ? 0.55 : 1)
         .contentShape(.rect(cornerRadius: 18))
     }
