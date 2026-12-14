@@ -419,6 +419,16 @@ struct DetailView: View {
             .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
         }
         .sheet(item: $editTarget) { target in
+            if target.series {
+                // Seriál: stejné okno jako streamy – údaje seriálu, řady a díly.
+                SCCAddStreamsSheet(mediaID: target.mediaID, title: displayName, series: true, mode: .edit,
+                                   poster: (current.poster ?? meta?.poster).flatMap(URL.init(string:))) {
+                    CatalogCache.clear()
+                    Task { await store.reload() }
+                }
+                .presentationDetents([.large])
+                .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
+            } else {
             NavigationStack {
                 SCCMediaEditView(mediaID: target.mediaID) {
                     CatalogCache.clear()
@@ -427,6 +437,7 @@ struct DetailView: View {
             }
             .presentationDetents([.large])
             .presentationBackground { GlassSheetBackground(url: art.image ?? art.backdrop) }
+            }
         }
         .confirmationDialog("Smazat „\(displayName)“ z databáze?", isPresented: $deletingFromDatabase,
                             titleVisibility: .visible) {
@@ -568,7 +579,7 @@ struct DetailView: View {
                     Button {
                         editTarget = SheetTarget(id: id, series: current.type == "series")
                     } label: {
-                        Label(current.type == "series" ? "Upravit údaje seriálu" : "Upravit údaje", systemImage: "pencil")
+                        Label(current.type == "series" ? "Upravit seriál" : "Upravit údaje", systemImage: "pencil")
                     }
 
                     if let found = info {

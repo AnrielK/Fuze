@@ -179,6 +179,9 @@ struct SCCAddStreamsSheet: View {
     var mode: Mode = .add
     /// Dotazy pro Hellspy (epizoda: „Seriál S01E04“); jinak název a rok.
     var terms: [String]? = nil
+    /// Úprava seriálu: plakát v hlavičce „Údaje seriálu“ a obnovení po uložení.
+    var poster: URL? = nil
+    var onSaved: () -> Void = {}
 
     private var searchTerms: [String] { terms ?? ([title] + (year.map { ["\(title) \($0)"] } ?? [])) }
 
@@ -186,7 +189,8 @@ struct SCCAddStreamsSheet: View {
         NavigationStack {
             Group {
                 if series {
-                    SCCChildrenList(parentID: mediaID, title: title, showTitle: title, level: .seasons, mode: mode)
+                    SCCChildrenList(parentID: mediaID, title: title, showTitle: title, level: .seasons, mode: mode,
+                                    seriesPoster: poster, onSaved: onSaved)
                 } else if mode == .edit {
                     SCCMediaEditView(mediaID: mediaID)
                 } else if mode == .saved {
@@ -232,6 +236,9 @@ private struct SCCChildrenList: View {
     var mode: SCCAddStreamsSheet.Mode = .add
     /// Hlavička seznamu dílů: plakát a počet dílů řady.
     var header: SCCAccount.Child? = nil
+    /// Úprava seriálu: hlavička seznamu řad vede na údaje seriálu.
+    var seriesPoster: URL? = nil
+    var onSaved: () -> Void = {}
 
     @State private var children: [SCCAccount.Child]?
     @State private var error: String?
@@ -242,18 +249,30 @@ private struct SCCChildrenList: View {
     var body: some View {
         List {
             Group {
-                if level == .episodes, let header {
-                    HStack(spacing: 14) {
-                        thumb(header.poster, width: 56, ratio: 2 / 3, corner: 8)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(title).font(.headline)
-                            Text(countText(children?.count ?? header.count)).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
+                if level == .seasons && mode == .edit {
+                    // Úprava: nahoře údaje celého seriálu, pod nimi řady.
+                    ZStack {
+                        NavigationLink {
+                            SCCMediaEditView(mediaID: parentID, embedded: true, onSaved: onSaved)
+                        } label: { EmptyView() }.opacity(0)
+                        headerRow(poster: seriesPoster, title: "Údaje seriálu", subtitle: title, link: true)
                     }
-                    .padding(.vertical, 4)
-                    .contextMenu {
-                        Button { editing = EditTarget(id: parentID) } label: { Label("Upravit řadu", systemImage: "pencil") }
+                } else if level == .episodes, let header {
+                    if mode == .edit {
+                        // Úprava řady přímo na stránce s díly.
+                        ZStack {
+                            NavigationLink {
+                                SCCMediaEditView(mediaID: parentID, embedded: true, onSaved: onSaved)
+                            } label: { EmptyView() }.opacity(0)
+                            headerRow(poster: header.poster, title: "Údaje řady",
+                                      subtitle: "\(title) · \(countText(children?.count ?? header.count))", link: true)
+                        }
+                    } else {
+                        headerRow(poster: header.poster, title: title,
+                                  subtitle: countText(children?.count ?? header.count), link: false)
+                            .contextMenu {
+                                Button { editing = EditTarget(id: parentID) } label: { Label("Upravit řadu", systemImage: "pencil") }
+                            }
                     }
                 }
                 if let error {
@@ -310,10 +329,10 @@ private struct SCCChildrenList: View {
     @ViewBuilder
     private func destination(_ child: SCCAccount.Child) -> some View {
         if level == .episodes && mode == .edit {
-            SCCMediaEditView(mediaID: child.id, embedded: true)
+            SCCMediaEditView(mediaID: child.id, embedded: true, onSaved: onSaved)
         } else if level == .seasons {
             SCCChildrenList(parentID: child.id, title: seasonName(child), showTitle: showTitle,
-                            level: .episodes, mode: mode, header: child)
+                            level: .episodes, mode: mode, header: child, onSaved: onSaved)
         } else {
             let terms = [showTitle + String(format: " S%02dE%02d", child.season ?? 0, child.episode ?? 0)]
             if mode == .saved {
@@ -347,10 +366,23 @@ private struct SCCChildrenList: View {
                 }
             }
             Spacer(minLength: 4)
-            SCCCircleIcon(symbol: level == .episodes && mode == .edit ? "pencil"
-                          : level == .seasons ? "chevron.right"
-                          : mode == .add ? "plus" : "film.stack")
+            SCCCircleIcon(symbol: "chevron.right")
         }
+        .contentShape(.rect)
+    }
+
+    /// Hlavička: plakát, nadpis a podtitulek; u úprav se šipkou (vede do editoru).
+    private func headerRow(poster: URL?, title: String, subtitle: String, link: Bool) -> some View {
+        HStack(spacing: 14) {
+            thumb(poster, width: 56, ratio: 2 / 3, corner: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline)
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if link { SCCCircleIcon(symbol: "chevron.right") }
+        }
+        .padding(.vertical, 4)
         .contentShape(.rect)
     }
 
