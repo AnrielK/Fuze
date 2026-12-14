@@ -322,7 +322,7 @@ struct AddonConfigPage: View {
             .overlay(alignment: .top) {
                 if let banner {
                     Text(banner)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.fuzeCardTitle)
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .glassEffect()
                         .padding(.top, 8)

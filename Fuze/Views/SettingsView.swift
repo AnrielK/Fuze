@@ -10,7 +10,7 @@ private struct SettingsRow: View {
     var body: some View {
         HStack(spacing: 14) {
             Image(systemName: symbol)
-                .font(.system(size: 19, weight: .regular))
+                .font(.body)
                 .frame(width: 28)
             Text(title)
             Spacer()
@@ -210,7 +210,7 @@ struct MetadataSettingsView: View {
                         message = nil
                     }
                 }
-                if let message { Text(message).font(.caption).foregroundStyle(.red) }
+                if let message { Text(message).font(.fuzeMeta).foregroundStyle(.red) }
             } header: {
                 Text("TMDB")
             } footer: {
@@ -868,9 +868,9 @@ struct TraktSettingsView: View {
                     LabeledContent("Stav", value: "Nepřipojeno")
                     if let code {
                         VStack(spacing: 10) {
-                            Text("Na stránce zadej kód").font(.subheadline).foregroundStyle(.secondary)
+                            Text("Na stránce zadej kód").font(.fuzeSubtitle).foregroundStyle(.secondary)
                             Text(code.userCode)
-                                .font(.system(size: 34, weight: .bold, design: .monospaced))
+                                .font(.system(.largeTitle, design: .monospaced, weight: .bold))
                                 .textSelection(.enabled)
                             ProgressView().padding(.top, 4)
                         }
@@ -907,7 +907,7 @@ struct TraktSettingsView: View {
                     }
                     .disabled(trakt.syncing)
                     if let error = trakt.syncError {
-                        Text(error).font(.caption).foregroundStyle(.red)
+                        Text(error).font(.fuzeMeta).foregroundStyle(.red)
                     }
                 } footer: {
                     Text("Přehrávání se průběžně odesílá (scrobble), od 80 % se titul na Traktu označí jako zhlédnutý. Zhlédnuté filmy a díly i rozkoukané tituly se stahují při spuštění aplikace. Rozkoukané z Traktu zapneš v nabídce sekce Pokračovat ve sledování.")
@@ -922,7 +922,7 @@ struct TraktSettingsView: View {
                 }
             }
             if let message {
-                Section { Text(message).font(.caption).foregroundStyle(.red) }
+                Section { Text(message).font(.fuzeMeta).foregroundStyle(.red) }
             }
             Section {
                 Link("Navštívit trakt.tv", destination: URL(string: "https://trakt.tv")!)
@@ -1027,7 +1027,7 @@ private struct OfflineModelRow: View {
                                 Task { await voiceStore.download() }
                             }
                         }
-                        if let error = voiceStore.error { Text(error).font(.caption).foregroundStyle(.red) }
+                        if let error = voiceStore.error { Text(error).font(.fuzeMeta).foregroundStyle(.red) }
                     }
                     NavigationLink("Rychlost překladu") { OfflineSpeedView() }
                     Button("Smazat model", role: .destructive) { Task { await store.remove() } }
@@ -1036,7 +1036,7 @@ private struct OfflineModelRow: View {
                 }
             }
             if let error = store.error {
-                Text(error).font(.caption).foregroundStyle(.red)
+                Text(error).font(.fuzeMeta).foregroundStyle(.red)
             }
         }
         .onAppear { if translateTarget.isEmpty { translateTarget = "cs" } }
@@ -1128,7 +1128,7 @@ struct DeepLSettingsView: View {
                     Button(loading ? "Ověřuji…" : "Ověřit a uložit") { Task { await save() } }
                         .disabled(loading || input.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                if let message { Text(message).font(.caption).foregroundStyle(.red) }
+                if let message { Text(message).font(.fuzeMeta).foregroundStyle(.red) }
             } footer: {
                 Text("Klíč se před uložením ověří u DeepL a uloží se do Keychainu. Bezplatný účet má měsíční limit znaků, jeho aktuální výši ukazuje řádek Využito. Předchozí repliky posílané jako kontext se do limitu nepočítají.")
             }
@@ -1242,7 +1242,7 @@ struct LLMSettingsView: View {
                         .disabled(loading || input.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 if let sample { LabeledContent("„Hello, how are you?“", value: sample) }
-                if let message { Text(message).font(.caption).foregroundStyle(.red) }
+                if let message { Text(message).font(.fuzeMeta).foregroundStyle(.red) }
             } footer: {
                 Text("Klíč se před uložením ověří krátkým překladem a uloží se do Keychainu.")
             }

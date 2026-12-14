@@ -177,7 +177,7 @@ struct WidgetView: View {
                                       route: state.row.map { CatalogRoute(row: $0, search: nil) })
                     }
                     if let error = state.error {
-                        Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                        Text(error).font(.fuzeMeta).foregroundStyle(.secondary).padding(.horizontal)
                     } else if state.items.isEmpty {
                         ProgressView().frame(maxWidth: .infinity, minHeight: 220)
                     } else {
@@ -284,9 +284,9 @@ private struct ContinueSection: View {
                         .frame(width: 260, height: 146)
                         .overlay {
                             VStack(spacing: 4) {
-                                Text("Zatím nic").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                                Text("Zatím nic").font(.fuzeCardTitle).foregroundStyle(.secondary)
                                 Text("Rozkoukané filmy a díly se objeví tady")
-                                    .font(.caption).foregroundStyle(.tertiary).multilineTextAlignment(.center)
+                                    .font(.fuzeMeta).foregroundStyle(.tertiary).multilineTextAlignment(.center)
                             }
                             .padding()
                         }
@@ -427,9 +427,9 @@ struct CinematicRow: View {
                                             SkeletonLine(width: 170, height: 20)
                                             SkeletonLine(width: 60, height: 12)
                                         } else {
-                                            Text(item.label ?? art.title).font(.title3.bold()).lineLimit(1)
+                                            Text(item.label ?? art.title).font(.fuzeSection).lineLimit(1)
                                             if let year = item.preview.year ?? art.facts.first {
-                                                Text(year).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                                                Text(year).font(.fuzeSubtitle).foregroundStyle(.white.opacity(0.8))
                                             }
                                         }
                                     }
@@ -510,7 +510,7 @@ struct SpotlightCard: View {
                                     ArtTitle(label: first.label, art: art, font: .title2.bold(), lines: 2,
                                              skeletonWidth: 180, skeletonHeight: 22)
                                     if let year = first.preview.year ?? art.facts.first {
-                                        Text(year).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                                        Text(year).font(.fuzeSubtitle).foregroundStyle(.white.opacity(0.8))
                                     }
                                 }
                                 .padding(20)
@@ -527,7 +527,7 @@ struct SpotlightCard: View {
                                         FramedImage(url: art.backdrop ?? art.image, ratio: 16 / 9, corner: 10)
                                         ArtTitle(label: item.label, art: art, font: .subheadline.weight(.medium),
                                                  skeletonWidth: 110)
-                                        Text(item.preview.year ?? " ").font(.caption).foregroundStyle(.secondary)
+                                        Text(item.preview.year ?? " ").font(.fuzeMeta).foregroundStyle(.secondary)
                                     }
                                     .frame(width: 150)
                                 }
@@ -656,7 +656,7 @@ struct StylePreview: View {
                         .overlay(alignment: .topLeading) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(name(0)).font(.title2.bold()).lineLimit(1)
-                                Text(year(0)).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                                Text(year(0)).font(.fuzeSubtitle).foregroundStyle(.white.opacity(0.8))
                             }
                             .padding(16)
                         }
@@ -683,7 +683,7 @@ struct StylePreview: View {
                     .overlay(alignment: .bottom) {
                         VStack(spacing: 2) {
                             Text(name(0)).font(.title.bold()).lineLimit(1)
-                            Text(year(0)).font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                            Text(year(0)).font(.fuzeSubtitle).foregroundStyle(.white.opacity(0.8))
                         }
                         .padding(14)
                     }
@@ -698,8 +698,8 @@ struct StylePreview: View {
                                     ProgressView(value: 0.35 + Double(index) * 0.3).tint(.white).padding(8)
                                 }
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(name(index)).font(.subheadline.weight(.semibold)).lineLimit(2)
-                                Text(year(index)).font(.caption).foregroundStyle(.secondary)
+                                Text(name(index)).font(.fuzeCardTitle).lineLimit(2)
+                                Text(year(index)).font(.fuzeMeta).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 0)
                         }
@@ -718,7 +718,7 @@ struct StylePreview: View {
                                             .padding(.leading, 8)
                                     }
                                 }
-                            Text(name(index)).font(.caption).lineLimit(1)
+                            Text(name(index)).font(.fuzeMeta).lineLimit(1)
                         }
                     }
                 }

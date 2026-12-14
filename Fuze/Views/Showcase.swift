@@ -102,7 +102,7 @@ struct FactsLine: View {
             }
             if !facts.isEmpty { Text(facts.joined(separator: " • ")) }
         }
-        .font(.footnote.weight(.medium))
+        .font(.fuzePosterTitle)
         .lineLimit(1)
     }
 }
@@ -185,7 +185,7 @@ struct ArtHeader<Extra: View>: View {
 
     private var titleText: some View {
         Text(art.title)
-            .font(.system(size: compact ? 36 : 42, weight: .heavy))
+            .font(compact ? .largeTitle.weight(.heavy) : .system(.largeTitle, weight: .black))
             .multilineTextAlignment(.center)
             .lineLimit(2)
             .minimumScaleFactor(0.5)
@@ -282,10 +282,10 @@ struct ArtYear: View {
     var body: some View {
         let value = year ?? (art.pending ? nil : art.facts.first.flatMap { $0.count == 4 && Int($0) != nil ? $0 : nil })
         if let value {
-            Text(value).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.fuzeMeta).foregroundStyle(.secondary)
         } else {
             // Výška jako řádek roku, aby karty v řadě lícovaly.
-            Text(" ").font(.caption).hidden()
+            Text(" ").font(.fuzeMeta).hidden()
                 .overlay(alignment: .leading) {
                     if art.pending { SkeletonLine(width: 44, height: 9) }
                 }

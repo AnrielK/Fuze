@@ -109,8 +109,8 @@ struct SCCImportSheet: View {
                     Text(finished != nil ? (updating ? "Aktualizováno z TMDB" : "Přidáno do databáze")
                          : error != nil ? (updating ? "Aktualizace se nezdařila" : "Import se nezdařil")
                          : (updating ? "Aktualizuji z TMDB" : "Přidávám do databáze"))
-                        .font(.headline)
-                    Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.fuzeRowTitle)
+                    Text(title).font(.fuzeSubtitle).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             if let progress, finished == nil, error == nil {
@@ -127,7 +127,7 @@ struct SCCImportSheet: View {
                 dismiss()
             } label: {
                 Text(finished != nil || error != nil ? "Hotovo" : "Zavřít")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.fuzeCardTitle)
                     .foregroundStyle(.black)
                     .frame(maxWidth: .infinity, minHeight: 42)
                     .background(.white, in: .rect(cornerRadius: 13))
@@ -350,18 +350,18 @@ private struct SCCChildrenList: View {
             if level == .seasons {
                 thumb(child.poster, width: 56, ratio: 2 / 3, corner: 8)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(seasonName(child)).font(.headline)
-                    Text(countText(child.count)).font(.subheadline).foregroundStyle(.secondary)
+                    Text(seasonName(child)).font(.fuzeRowTitle)
+                    Text(countText(child.count)).font(.fuzeSubtitle).foregroundStyle(.secondary)
                 }
             } else {
                 thumb(child.thumb, width: 128, ratio: 16 / 9, corner: 10)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("DÍL \(child.episode ?? 0)").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     Text(child.title ?? String(format: "S%02dE%02d", child.season ?? 0, child.episode ?? 0))
-                        .font(.subheadline.weight(.semibold)).lineLimit(2)
+                        .font(.fuzeCardTitle).lineLimit(2)
                     if mode != .edit {
                         Text(child.streams == 0 ? "bez streamů" : "streamů \(child.streams)")
-                            .font(.caption).foregroundStyle(child.streams == 0 ? .orange : .secondary)
+                            .font(.fuzeMeta).foregroundStyle(child.streams == 0 ? .orange : .secondary)
                     }
                 }
             }
@@ -376,8 +376,8 @@ private struct SCCChildrenList: View {
         HStack(spacing: 14) {
             thumb(poster, width: 56, ratio: 2 / 3, corner: 8)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
-                Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Text(title).font(.fuzeRowTitle)
+                Text(subtitle).font(.fuzeSubtitle).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
             if link { SCCCircleIcon(symbol: "chevron.right") }
@@ -455,7 +455,7 @@ struct SCCStreamSearchView: View {
                         loginShown = true
                     } label: {
                         Text("Přihlásit k \(provider.title)")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.fuzeCardTitle)
                             .foregroundStyle(.black)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background(.white, in: .rect(cornerRadius: 13))
@@ -548,7 +548,7 @@ struct SCCStreamSearchView: View {
                     reviewing = true
                 } label: {
                     Text("Analyzovat vybrané (\(selected.count))")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.fuzeCardTitle)
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity, minHeight: 46)
                         .background(.white, in: .rect(cornerRadius: 13))
@@ -725,15 +725,15 @@ struct SCCFileCard: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Text(quality ?? "SD")
-                .font(.system(size: 12, weight: .heavy, design: .rounded))
+                .font(.fuzeBadge)
                 .frame(width: 52, height: 34)
                 .background(.white.opacity(quality == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
             VStack(alignment: .leading, spacing: 4) {
-                Text(result.name).font(.subheadline.weight(.semibold)).lineLimit(3)
+                Text(result.name).font(.fuzeCardTitle).lineLimit(3)
                     .foregroundStyle(saved ? .secondary : .primary)
                 if !details.isEmpty {
-                    Text(details).font(.caption).foregroundStyle(.secondary)
+                    Text(details).font(.fuzeMeta).foregroundStyle(.secondary)
                 }
                 if !badges.isEmpty {
                     HStack(spacing: 6) {
@@ -823,7 +823,7 @@ struct SCCStreamReviewView: View {
                     if running { ProgressView() }
                     else if saved != nil { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
                     else if error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-                    Text(error ?? phase).font(.subheadline)
+                    Text(error ?? phase).font(.fuzeSubtitle)
                 }
                 .padding(.horizontal, 6)
                 .padding(.bottom, 4)
@@ -847,7 +847,7 @@ struct SCCStreamReviewView: View {
                         if saving { ProgressView().tint(.black) }
                         Text(selected.isEmpty ? "Nic není vybráno" : "Uložit vybrané (\(selected.count))")
                     }
-                    .font(.subheadline.weight(.semibold))
+                    .font(.fuzeCardTitle)
                     .foregroundStyle(.black)
                     .frame(maxWidth: .infinity, minHeight: 46)
                     .background(.white, in: .rect(cornerRadius: 13))
@@ -1048,8 +1048,7 @@ struct SCCSavedStreamsView: View {
                     ForEach(shownProviders, id: \.self) { provider in
                         if filter == nil, providers.count > 1, let provider {
                             Text(Self.providerName(provider))
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .fuzeGroupLabel()
                                 .padding(.horizontal, 6)
                                 .padding(.top, 10)
                         }
@@ -1342,17 +1341,17 @@ struct SCCStreamCard<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Text(quality)
-                .font(.system(size: 12, weight: .heavy, design: .rounded))
+                .font(.fuzeBadge)
                 .frame(width: 52, height: 34)
                 .background(.white.opacity(quality == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
             VStack(alignment: .leading, spacing: 4) {
-                Text(info.name).font(.subheadline.weight(.semibold)).lineLimit(2)
+                Text(info.name).font(.fuzeCardTitle).lineLimit(2)
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(line).font(.fuzeMeta).foregroundStyle(.secondary).lineLimit(2)
                 }
                 ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
-                    Text(note.text).font(.caption).foregroundStyle(note.color).lineLimit(3)
+                    Text(note.text).font(.fuzeMeta).foregroundStyle(note.color).lineLimit(3)
                 }
             }
             Spacer(minLength: 4)
@@ -1498,7 +1497,7 @@ struct SCCCheckStreamsView: View {
                         .font(.title3)
                         .frame(width: 28)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(row.id.title).font(.headline)
+                            Text(row.id.title).font(.fuzeRowTitle)
                             Text(row.status).font(.footnote).foregroundStyle(.secondary)
                             if let progress = row.progress, !row.done, !row.failed {
                                 ProgressView(value: progress).tint(.white)
@@ -1523,7 +1522,7 @@ struct SCCCheckStreamsView: View {
                     Task { await run() }
                 } label: {
                     Text(started ? "Zkontrolovat znovu" : "Spustit kontrolu")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.fuzeCardTitle)
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity, minHeight: 46)
                         .background(.white, in: .rect(cornerRadius: 13))

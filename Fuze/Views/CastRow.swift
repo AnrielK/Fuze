@@ -45,13 +45,13 @@ struct CollapsibleSection<Content: View>: View {
                 withAnimation(.snappy) { open.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    Text(title).font(.title3.bold())
+                    Text(title).font(.fuzeSection)
                     Image(systemName: "chevron.down")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.fuzeCardTitle)
                         .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(open ? 0 : -90))
                     if let note {
-                        Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(note).font(.fuzeMeta).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
@@ -100,8 +100,8 @@ struct PlainSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).font(.title3.bold())
-                if let note { Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                Text(title).font(.fuzeSection)
+                if let note { Text(note).font(.fuzeMeta).foregroundStyle(.secondary).lineLimit(1) }
             }
             .padding(.horizontal)
             content()

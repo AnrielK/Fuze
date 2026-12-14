@@ -190,7 +190,7 @@ struct PosterStyleSettingsView: View {
             Text(name).foregroundStyle(.secondary)
             Text(text).fontWeight(.semibold).monospacedDigit()
         }
-        .font(.subheadline)
+        .font(.fuzeSubtitle)
     }
 }
 
@@ -222,7 +222,7 @@ private struct PresetSlider: View {
                 Slider(value: $value, in: range, step: step)
                     .tint(.white)
                 Text(format(value))
-                    .font(.subheadline.weight(.semibold))
+                    .font(.fuzeCardTitle)
                     .monospacedDigit()
                     .frame(minWidth: 52, alignment: .trailing)
             }

@@ -308,12 +308,12 @@ struct LoadResultsView: View {
             ForEach(results) { result in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(result.player).font(.headline)
+                        Text(result.player).font(.fuzeRowTitle)
                         Spacer()
                         Text(result.date.formatted(Date.FormatStyle(locale: Locale(identifier: "cs_CZ")).day().month().hour().minute()))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.fuzeMeta).foregroundStyle(.secondary)
                     }
-                    Text(result.title).font(.subheadline).lineLimit(1)
+                    Text(result.title).font(.fuzeSubtitle).lineLimit(1)
                     Text(line(result)).font(.caption.monospaced()).foregroundStyle(.secondary)
                 }
             }

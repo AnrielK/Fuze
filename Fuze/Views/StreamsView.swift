@@ -41,8 +41,7 @@ struct StreamsView: View {
                 ForEach(shownGroups, id: \.self) { group in
                     if selectedGroup == nil && groups.count > 1 {
                         Text(group)
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .fuzeGroupLabel()
                             .padding(.horizontal, 6)
                             .padding(.top, 10)
                     }
@@ -52,7 +51,7 @@ struct StreamsView: View {
                 }
                 ForEach(failed, id: \.self) {
                     Label($0, systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
+                        .font(.fuzeMeta).foregroundStyle(.secondary).padding(.horizontal, 6)
                 }
                 if !loaded {
                     ForEach(0..<4, id: \.self) { _ in StreamCard.placeholder }
@@ -299,14 +298,14 @@ private struct StreamCard: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Text(quality ?? "SD")
-                .font(.system(size: 12, weight: .heavy, design: .rounded))
+                .font(.fuzeBadge)
                 .frame(width: 52, height: 34)
                 .background(.white.opacity(quality == "4K" ? 0.22 : 0.12), in: .rect(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.15)))
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                Text(title).font(.fuzeCardTitle).lineLimit(2)
                 ForEach(Array(details.prefix(6).enumerated()), id: \.offset) { _, line in
-                    Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(line).font(.fuzeMeta).foregroundStyle(.secondary).lineLimit(2)
                 }
                 if torrent, cached == nil {
                     Label("Torrent · stahuje se v telefonu", systemImage: "arrow.down.circle")

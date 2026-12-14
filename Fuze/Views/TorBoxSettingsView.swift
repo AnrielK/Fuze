@@ -26,7 +26,7 @@ struct TorBoxSettingsView: View {
                     Button(loading ? "Ověřuji…" : "Ověřit a uložit") { Task { await save() } }
                         .disabled(loading || keyInput.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                if let message { Text(message).font(.caption).foregroundStyle(.red) }
+                if let message { Text(message).font(.fuzeMeta).foregroundStyle(.red) }
             } header: {
                 Text("API klíč")
             } footer: {

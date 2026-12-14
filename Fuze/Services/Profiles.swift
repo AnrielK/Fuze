@@ -176,7 +176,7 @@ struct ProfileGallery: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 8) {
-                Text(onClose == nil ? "Vítej zpět" : "Profily").font(.subheadline).foregroundStyle(.secondary)
+                Text(onClose == nil ? "Vítej zpět" : "Profily").font(.fuzeSubtitle).foregroundStyle(.secondary)
                 Text("Vyber svůj profil").font(.largeTitle.bold()).multilineTextAlignment(.center)
             }
             .padding(.top, 70)
@@ -217,14 +217,14 @@ struct ProfileGallery: View {
             .padding(.horizontal, 28)
 
             Text("Podržením profilu ho přejmenuješ nebo smažeš.")
-                .font(.caption).foregroundStyle(.tertiary)
+                .font(.fuzeMeta).foregroundStyle(.tertiary)
                 .padding(.top, 28)
 
             Spacer(minLength: 24)
 
             VStack(spacing: 2) {
-                Text("Fuze").font(.headline).foregroundStyle(.secondary)
-                Text(Self.version).font(.caption).foregroundStyle(.tertiary)
+                Text("Fuze").font(.fuzeRowTitle).foregroundStyle(.secondary)
+                Text(Self.version).font(.fuzeMeta).foregroundStyle(.tertiary)
             }
             .padding(.bottom, 24)
         }
@@ -271,10 +271,10 @@ struct ProfileGallery: View {
                         .foregroundStyle(.secondary)
                 }
             VStack(spacing: 1) {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(dim ? .secondary : .primary)
+                Text(title).font(.fuzeCardTitle).foregroundStyle(dim ? .secondary : .primary)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 // Stejná výška pod všemi dlaždicemi, aby jména byla v jedné řadě.
-                Text(subtitle ?? " ").font(.caption).foregroundStyle(.secondary)
+                Text(subtitle ?? " ").font(.fuzeMeta).foregroundStyle(.secondary)
             }
         }
         .contentShape(.rect)

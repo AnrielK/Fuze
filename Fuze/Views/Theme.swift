@@ -7,6 +7,34 @@ extension Color {
     }
 }
 
+/// Jednotné písmo aplikace. Jen systémové textové styly: písmo iOS (SF) a velikost
+/// podle Nastavení → Zobrazení a jas → Velikost textu (Dynamic Type), i tučné písmo.
+extension Font {
+    /// Nadpis sekce: Obsazení, Trailery, řady, widgety na domovské stránce.
+    static let fuzeSection = Font.title3.bold()
+    /// Název řádku v seznamu (nastavení, editory, výběry).
+    static let fuzeRowTitle = Font.headline
+    /// Název na kartě: díl, stream, soubor.
+    static let fuzeCardTitle = Font.subheadline.weight(.semibold)
+    /// Název pod plakátem.
+    static let fuzePosterTitle = Font.footnote.weight(.medium)
+    /// Druhý řádek, popis.
+    static let fuzeSubtitle = Font.subheadline
+    /// Drobné údaje: rok, délka, počet streamů.
+    static let fuzeMeta = Font.caption
+    /// Popisek skupiny („VYBER ZDROJ OBSAHU“, služba u streamů).
+    static let fuzeGroup = Font.footnote.weight(.semibold)
+    /// Odznak skóre/kvality na kartě.
+    static let fuzeBadge = Font.system(.caption, design: .rounded, weight: .heavy)
+}
+
+extension View {
+    /// Popisek skupiny: malé verzálky v šedé, všude stejně.
+    func fuzeGroupLabel() -> some View {
+        font(.fuzeGroup).foregroundStyle(.secondary).textCase(.uppercase)
+    }
+}
+
 /// Jedna řada katalogu na domovské obrazovce.
 struct HomeRow: Identifiable, Hashable {
     let addon: Addon
@@ -70,9 +98,9 @@ struct SectionHeader: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.title3.bold()).lineLimit(1)
+                Text(title).font(.fuzeSection).lineLimit(1)
                 if let subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(.fuzeMeta).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer()
@@ -170,9 +198,9 @@ struct PillLabel: View {
     /// Nadpis s šipkami nahoru a dolů bez rámečku (jako výběr řady v aplikaci TV).
     var body: some View {
         HStack(spacing: 6) {
-            Text(title).font(.title3.bold()).lineLimit(1)
+            Text(title).font(.fuzeSection).lineLimit(1)
             Image(systemName: "chevron.up.chevron.down")
-                .font(.subheadline.weight(.semibold))
+                .font(.fuzeCardTitle)
                 .foregroundStyle(.secondary)
             if wide { Spacer(minLength: 0) }
         }

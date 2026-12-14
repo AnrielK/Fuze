@@ -32,7 +32,7 @@ struct PosterCard: View {
                 }
                 .clipShape(.rect(cornerRadius: corner, style: .continuous))
             if !style.hideLabels {
-                Text(item.name).font(.footnote.weight(.medium)).lineLimit(1)
+                Text(item.name).font(.fuzePosterTitle).lineLimit(1)
                 Text(item.year ?? " ").font(.caption2).foregroundStyle(.secondary)
             }
         }
@@ -54,7 +54,7 @@ struct CatalogRow: View {
                 SectionHeader(title: row.title, subtitle: row.subtitle,
                               route: items.isEmpty ? nil : CatalogRoute(row: row, search: search))
                 if let error {
-                    Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                    Text(error).font(.fuzeMeta).foregroundStyle(.secondary).padding(.horizontal)
                 } else if !loaded {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 250)
                 } else {
@@ -192,10 +192,10 @@ struct CatalogGridView: View {
             if filtering {
                 HStack {
                     Label("\(list.count) výsledků", systemImage: "line.3.horizontal.decrease.circle.fill")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.fuzeSubtitle).foregroundStyle(.secondary)
                     if loading { ProgressView().controlSize(.small) }
                     Spacer()
-                    Button("Zrušit") { clearFilters() }.font(.subheadline).foregroundStyle(.secondary)
+                    Button("Zrušit") { clearFilters() }.font(.fuzeSubtitle).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal)
                 .padding(.top, 8)

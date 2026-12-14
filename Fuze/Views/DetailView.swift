@@ -309,11 +309,11 @@ struct DetailView: View {
                     }
                 }
                 if let tmdbError {
-                    Text(tmdbError).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                    Text(tmdbError).font(.fuzeMeta).foregroundStyle(.secondary).padding(.horizontal)
                 } else if tmdb.client == nil && loaded && usesTMDB {
                     Label("Obsazení, trailery, komentáře a podobné tituly doplní TMDB. Klíč zadáš v Nastavení.",
                           systemImage: "info.circle")
-                        .font(.caption)
+                        .font(.fuzeMeta)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal)
                 }
@@ -358,7 +358,7 @@ struct DetailView: View {
         .sheet(isPresented: $showingOverview) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(displayName).font(.headline)
+                    Text(displayName).font(.fuzeRowTitle)
                     if let overview = art.overview { Text(overview).font(.body) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -372,8 +372,8 @@ struct DetailView: View {
         .sheet(item: $episodeOverview) { episode in
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(episode.subtitle).font(.caption).foregroundStyle(.secondary)
-                    Text(episode.title).font(.headline)
+                    Text(episode.subtitle).font(.fuzeMeta).foregroundStyle(.secondary)
+                    Text(episode.title).font(.fuzeRowTitle)
                     Text(episode.text).font(.body).padding(.top, 8)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -511,7 +511,7 @@ struct DetailView: View {
                         Image(systemName: "plus.circle.fill")
                         Text("Přidat do databáze")
                     }
-                        .font(.subheadline.weight(.semibold))
+                        .font(.fuzeCardTitle)
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity, minHeight: 42)
                         .background(.white, in: .rect(cornerRadius: 13))
@@ -526,7 +526,7 @@ struct DetailView: View {
                         Text(target.label)
                         if let episode = target.episode { Text(episode).foregroundStyle(.black.opacity(0.45)) }
                     }
-                        .font(.subheadline.weight(.semibold))
+                        .font(.fuzeCardTitle)
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity, minHeight: 42)
                         .background(.white, in: .rect(cornerRadius: 13))
@@ -683,11 +683,11 @@ struct DetailView: View {
                             .padding(8)
                             .accessibilityLabel(seen ? "Zhlédnuto" : "Nezhlédnuto")
                     }
-                Text("Epizoda \(number)").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+                Text("Epizoda \(number)").font(.fuzeMeta).foregroundStyle(.secondary).padding(.top, 4)
                 Text(extra?.name ?? video.title ?? video.name ?? "Epizoda \(number)")
-                    .font(.subheadline.weight(.semibold)).lineLimit(1)
+                    .font(.fuzeCardTitle).lineLimit(1)
                 if let overview = extra?.overview ?? video.overview {
-                    Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                    Text(overview).font(.fuzeMeta).foregroundStyle(.secondary).lineLimit(3)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                         .contentShape(.rect)
                         // Klepnutí na děj otevře celý popis (jako u filmu), ne přehrávání.
@@ -740,7 +740,7 @@ struct DetailView: View {
                 FramedImage(url: extra?.still ?? video.thumbnail.flatMap(URL.init(string:)), ratio: 16 / 9, corner: 14)
                 Text("DÍL \(number)").font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.top, 4)
                 Text(extra?.name ?? video.title ?? video.name ?? "Epizoda \(number)")
-                    .font(.headline).lineLimit(2)
+                    .font(.fuzeRowTitle).lineLimit(2)
             }
             .padding(16)
             .frame(width: 320, alignment: .leading)
@@ -761,7 +761,7 @@ struct DetailView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             FramedImage(url: video.thumbnail, ratio: 16 / 9, corner: 16)
                                 .overlay { Image(systemName: "play.fill").font(.largeTitle).shadow(radius: 6) }
-                            Text(video.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text(video.name).font(.fuzeCardTitle).lineLimit(1)
                         }
                         .frame(width: 280)
                     }
@@ -782,7 +782,7 @@ struct DetailView: View {
                     } label: {
                         VStack(spacing: 4) {
                             FramedImage(url: provider.logo, ratio: 1, corner: 16).frame(width: 72)
-                            Text(provider.name).font(.caption).lineLimit(1)
+                            Text(provider.name).font(.fuzeMeta).lineLimit(1)
                             Text(provider.kind).font(.caption2).foregroundStyle(.secondary)
                         }
                         .frame(width: 80)
@@ -800,14 +800,14 @@ struct DetailView: View {
             LazyHStack(alignment: .top, spacing: 14) {
                 ForEach(reviews) { review in
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(review.content).font(.subheadline).lineLimit(5)
+                        Text(review.content).font(.fuzeSubtitle).lineLimit(5)
                         Spacer(minLength: 0)
                         Divider()
                         HStack {
                             Text(review.author).font(.caption.weight(.semibold)).lineLimit(1)
                             Spacer()
                             if let date = review.date {
-                                Text(date, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
+                                Text(date, format: .relative(presentation: .named)).font(.fuzeMeta).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -830,7 +830,7 @@ struct DetailView: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Divider() }
                     LabeledContent(row.0, value: row.1)
-                        .font(.subheadline)
+                        .font(.fuzeSubtitle)
                         .padding(.vertical, 10)
                 }
             }

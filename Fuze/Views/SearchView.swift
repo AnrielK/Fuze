@@ -44,7 +44,7 @@ struct SearchView: View {
                     VStack(spacing: 12) {
                         Image(systemName: "magnifyingglass").font(.system(size: 44))
                         Text(tmdb.client == nil ? "Napiš název filmu nebo seriálu…" : "Napiš název filmu, seriálu nebo jméno herce…")
-                            .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            .font(.fuzeSubtitle).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
                     .padding(.horizontal, 40)
                 } else if !searching && searched == query && movies.isEmpty && series.isEmpty && other.isEmpty && people.isEmpty {
@@ -211,7 +211,7 @@ struct PersonCard: View {
         VStack(alignment: .leading, spacing: 4) {
             FramedImage(url: person.photo, corner: 14)
                 .overlay { if person.photo == nil { Image(systemName: "person.fill").font(.largeTitle).foregroundStyle(.tertiary) } }
-            Text(person.name).font(.footnote.weight(.medium)).lineLimit(1)
+            Text(person.name).font(.fuzePosterTitle).lineLimit(1)
             Text(person.role ?? " ").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(width: 125)
@@ -233,7 +233,7 @@ struct PersonView: View {
                 photos
                 if let bio = details?.biography { biography(bio) }
                 if let details { info(details) }
-                if let error { Text(error).font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
+                if let error { Text(error).font(.fuzeMeta).foregroundStyle(.secondary).padding(.horizontal) }
                 if let known = details?.knownFor, !known.isEmpty { knownFor(known) }
                 if let credits = details?.credits, !credits.isEmpty { filmography(credits) }
                 if details == nil && error == nil { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
@@ -301,12 +301,12 @@ struct PersonView: View {
         if let imdb = details.imdbID { rows.append(("IMDb", imdb)) }
         return EditorCard {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Osobní údaje").font(.headline).padding(.bottom, 8)
+                Text("Osobní údaje").font(.fuzeRowTitle).padding(.bottom, 8)
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Divider() }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(row.0).font(.subheadline.weight(.semibold))
-                        Text(row.1).font(.subheadline).foregroundStyle(.secondary)
+                        Text(row.0).font(.fuzeCardTitle)
+                        Text(row.1).font(.fuzeSubtitle).foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 8)
                 }
@@ -317,15 +317,15 @@ struct PersonView: View {
 
     private func knownFor(_ credits: [TMDBClient.Credit]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Známý díky").font(.title3.bold()).padding(.horizontal)
+            Text("Známý díky").font(.fuzeSection).padding(.horizontal)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(credits) { credit in
                         NavigationLink(value: credit.preview) {
                             VStack(alignment: .leading, spacing: 4) {
                                 FramedImage(url: credit.backdrop, ratio: 16 / 9, corner: 16)
-                                Text(credit.preview.name).font(.footnote.weight(.medium)).lineLimit(1)
-                                Text(credit.year.map(String.init) ?? " ").font(.caption).foregroundStyle(.secondary)
+                                Text(credit.preview.name).font(.fuzePosterTitle).lineLimit(1)
+                                Text(credit.year.map(String.init) ?? " ").font(.fuzeMeta).foregroundStyle(.secondary)
                             }
                             .frame(width: 240)
                         }
@@ -348,7 +348,7 @@ struct PersonView: View {
         let years = Dictionary(grouping: titles) { $0.main.year ?? 0 }
         let order = years.keys.sorted(by: >)
         return VStack(alignment: .leading, spacing: 14) {
-            Text("Filmografie").font(.title3.bold()).padding(.horizontal)
+            Text("Filmografie").font(.fuzeSection).padding(.horizontal)
             HStack(spacing: 10) {
                 filterMenu(media == "all" ? "Vše" : media == "movie" ? "Filmy" : "Seriály") {
                     Picker("Typ", selection: $media) {
@@ -392,7 +392,7 @@ struct PersonView: View {
                 Text(title)
                 Image(systemName: "chevron.down").font(.caption.weight(.bold))
             }
-            .font(.subheadline.weight(.semibold))
+            .font(.fuzeCardTitle)
             .foregroundStyle(.white)
             .padding(.horizontal, 4)
             .padding(.vertical, 2)
@@ -445,16 +445,16 @@ struct PersonView: View {
             HStack(alignment: .top, spacing: 12) {
                 FramedImage(url: credit.preview.poster.flatMap(URL.init(string:)), corner: 10).frame(width: 64)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(credit.preview.name).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    Text(credit.preview.name).font(.fuzeCardTitle).lineLimit(2)
                     let parts = [title.departments.map(TMDBPerson.department).joined(separator: ", "),
                                  credit.preview.type == "series" ? "Seriál" : "Film",
                                  title.episodes.map { "\($0) dílů" }].compactMap { $0 }
-                    Text(parts.joined(separator: " • ")).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(parts.joined(separator: " • ")).font(.fuzeMeta).foregroundStyle(.secondary).lineLimit(2)
                     if let rating = credit.rating, rating > 0 {
                         Text("Hodnocení \(rating.formatted(.number.precision(.fractionLength(1))))  \((credit.votes ?? 0).formatted(.number.notation(.compactName))) hlasů")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.fuzeMeta).foregroundStyle(.secondary)
                     }
-                    if !title.roles.isEmpty { Text(title.roles.joined(separator: " · ")).font(.caption).lineLimit(3) }
+                    if !title.roles.isEmpty { Text(title.roles.joined(separator: " · ")).font(.fuzeMeta).lineLimit(3) }
                 }
                 Spacer(minLength: 0)
             }

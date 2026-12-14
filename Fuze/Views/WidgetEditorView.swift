@@ -56,7 +56,7 @@ struct WidgetEditorView: View {
                 .padding()
 
                 Text("Pořadí změníš podržením a přetažením dlaždice.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.fuzeMeta).foregroundStyle(.secondary)
 
                 LazyVGrid(columns: columns, spacing: 12) {
                     actionButton("Obnovit výchozí", "arrow.counterclockwise") {
@@ -102,10 +102,10 @@ struct WidgetEditorView: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
-                    .font(.subheadline)
+                    .font(.fuzeSubtitle)
                     .frame(width: 30, height: 30)
                     .background(.white.opacity(0.1), in: .circle)
-                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                Text(title).font(.fuzeCardTitle).lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
             }
             .editorPill(horizontal: 8, vertical: 7)
@@ -152,12 +152,12 @@ private struct MediaTypePicker: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Image(systemName: symbol)
-                    .font(.subheadline)
+                    .font(.fuzeSubtitle)
                     .frame(width: 34, height: 34)
                     .background(.white.opacity(0.1), in: .circle)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.headline)
-                    Text("Co zobrazit").font(.caption).foregroundStyle(.secondary)
+                    Text(title).font(.fuzeRowTitle)
+                    Text("Co zobrazit").font(.fuzeMeta).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
@@ -248,10 +248,10 @@ private struct StyleGallery: View {
         return ScrollView {
             VStack(spacing: 16) {
                 HStack {
-                    Text("VYBER STYL WIDGETU").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    Text("VYBER STYL WIDGETU").fuzeGroupLabel()
                     Spacer()
                     Button("Zamíchat náhledy") { withAnimation { shuffle += 1 } }
-                        .font(.subheadline.weight(.semibold))
+                        .font(.fuzeCardTitle)
                         .buttonStyle(.glass)
                         .disabled(items.count < 4)
                 }
@@ -263,8 +263,8 @@ private struct StyleGallery: View {
                             VStack(alignment: .leading, spacing: 14) {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(style.name).font(.headline)
-                                        Text(style.summary).font(.caption).foregroundStyle(.secondary)
+                                        Text(style.name).font(.fuzeRowTitle)
+                                        Text(style.summary).font(.fuzeMeta).foregroundStyle(.secondary)
                                     }
                                     Spacer()
                                     RadioMark(on: selected == style)
@@ -305,7 +305,7 @@ private struct ChooseSourceView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("VYBER ZDROJ OBSAHU").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                Text("VYBER ZDROJ OBSAHU").fuzeGroupLabel()
                 option("Katalogy addonů", "Položky z katalogů nainstalovaných addonů", "square.3.layers.3d", on: currentKind == 0) {
                     onPick(nil)
                 }
@@ -343,8 +343,8 @@ private struct ChooseSourceView: View {
                     .frame(width: 46, height: 46)
                     .background(.white.opacity(0.1), in: .circle)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.headline)
-                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                    Text(title).font(.fuzeRowTitle)
+                    Text(detail).font(.fuzeSubtitle).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 if on { RadioMark(on: true).padding(.trailing, 8) }
@@ -363,7 +363,7 @@ private struct ThematicPickerView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                Text("TEMATICKÝ SEZNAM").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                Text("TEMATICKÝ SEZNAM").fuzeGroupLabel()
                 ForEach(ThematicCatalog.all, id: \.key) { list in
                     let on = current == .thematic(key: list.key)
                     Button { onPick(.thematic(key: list.key)) } label: {
@@ -372,7 +372,7 @@ private struct ThematicPickerView: View {
                                 .font(.body)
                                 .frame(width: 38, height: 38)
                                 .background(.white.opacity(0.1), in: .circle)
-                            Text(list.label).font(.headline)
+                            Text(list.label).font(.fuzeRowTitle)
                             Spacer(minLength: 0)
                             if on { RadioMark(on: true).padding(.trailing, 8) }
                         }
@@ -421,7 +421,7 @@ private struct NewWidgetView: View {
                 .padding(14)
                 .background(.white.opacity(0.07), in: .capsule)
 
-                Text("Styl: \(style.name)").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
+                Text("Styl: \(style.name)").font(.fuzeMeta).foregroundStyle(.secondary).padding(.horizontal, 6)
 
                 if let fixedSource {
                     MediaTypePicker(source: fixedSource, selection: $mediaType)
@@ -501,13 +501,13 @@ private struct CatalogPicker: View {
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "square.3.layers.3d")
-                            .font(.subheadline)
+                            .font(.fuzeSubtitle)
                             .frame(width: 34, height: 34)
                             .background(.white.opacity(0.1), in: .circle)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(addon.manifest.name).font(.headline)
+                            Text(addon.manifest.name).font(.fuzeRowTitle)
                             Text(rows.count == 1 ? "1 katalog" : rows.count < 5 ? "\(rows.count) katalogy" : "\(rows.count) katalogů")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.fuzeMeta).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Image(systemName: "chevron.down").rotationEffect(.degrees(expanded ? 180 : 0))
@@ -563,12 +563,12 @@ private struct ExportWidgetsView: View {
                     EditorCard {
                         HStack {
                             Image(systemName: "square.3.layers.3d")
-                            Text("\(widgetCount(list.count)) k dispozici").font(.headline)
+                            Text("\(widgetCount(list.count)) k dispozici").font(.fuzeRowTitle)
                             Spacer()
                             Button(selected.count == list.count ? "Zrušit výběr" : "Vybrat vše") {
                                 selected = selected.count == list.count ? [] : Set(list.map(\.id))
                             }
-                            .font(.subheadline)
+                            .font(.fuzeSubtitle)
                             .foregroundStyle(.secondary)
                         }
                     }
@@ -582,9 +582,9 @@ private struct ExportWidgetsView: View {
                                     HStack(spacing: 14) {
                                         RadioMark(on: selected.contains(widget.id))
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(widgets.title(widget, addons: store.addons)).font(.headline)
+                                            Text(widgets.title(widget, addons: store.addons)).font(.fuzeRowTitle)
                                             Text("\(widget.style.name) · \(WidgetStore.sourceName(widget.source, addons: store.addons))")
-                                                .font(.caption).foregroundStyle(.secondary)
+                                                .font(.fuzeMeta).foregroundStyle(.secondary)
                                         }
                                         Spacer(minLength: 0)
                                     }
@@ -598,13 +598,13 @@ private struct ExportWidgetsView: View {
                     EditorCard {
                         Toggle("Přiložit adresy addonů", isOn: $includeAddons)
                         Text("Při importu se chybějící addony nainstalují samy. Adresa addonu může obsahovat tvůj přístupový token, sdílej ji jen s lidmi, kterým věříš.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.fuzeMeta).foregroundStyle(.secondary)
                     }
                     EditorCard {
-                        Label("Shrnutí exportu", systemImage: "info.circle").font(.headline)
+                        Label("Shrnutí exportu", systemImage: "info.circle").font(.fuzeRowTitle)
                         Text(chosen.isEmpty ? "Nic není vybráno. Vyber aspoň jeden widget."
                              : "\(widgetCount(chosen.count)), addonů: \(bundle.addons?.count ?? 0).")
-                            .font(.subheadline).foregroundStyle(.secondary)
+                            .font(.fuzeSubtitle).foregroundStyle(.secondary)
                     }
                     Button {
                         UIPasteboard.general.string = bundle.json()
@@ -612,14 +612,14 @@ private struct ExportWidgetsView: View {
                     } label: {
                         Label(copied ? "Zkopírováno do schránky" : "Exportovat \(widgetCount(chosen.count)) do schránky",
                               systemImage: copied ? "checkmark" : "doc.on.doc")
-                            .font(.headline)
+                            .font(.fuzeRowTitle)
                             .frame(maxWidth: .infinity, minHeight: 52)
                     }
                     .buttonStyle(.glass)
                     .disabled(chosen.isEmpty)
                     if !chosen.isEmpty {
                         ShareLink(item: bundle.json(), subject: Text("Widgety Fuze")) {
-                            Label("Sdílet…", systemImage: "square.and.arrow.up").font(.subheadline)
+                            Label("Sdílet…", systemImage: "square.and.arrow.up").font(.fuzeSubtitle)
                         }
                     }
                 }
@@ -662,11 +662,11 @@ private struct ImportWidgetsView: View {
                     .pickerStyle(.segmented)
 
                     EditorCard {
-                        Label("O importu", systemImage: "info.circle").font(.headline)
+                        Label("O importu", systemImage: "info.circle").font(.fuzeRowTitle)
                         Text(mode == .url ? "Vlož adresu souboru JSON s widgety. Pak vybereš, které chceš přidat."
                              : "Vlož JSON zkopírovaný při exportu. Pak vybereš, které widgety chceš přidat.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        Text("Chybějící addony z exportu se nainstalují samy.").font(.caption).foregroundStyle(.tertiary)
+                            .font(.fuzeSubtitle).foregroundStyle(.secondary)
+                        Text("Chybějící addony z exportu se nainstalují samy.").font(.fuzeMeta).foregroundStyle(.tertiary)
                     }
 
                     if mode == .url {
@@ -696,13 +696,13 @@ private struct ImportWidgetsView: View {
                         Task { await preview() }
                     } label: {
                         Label(busy ? "Načítám…" : "Náhled widgetů", systemImage: "eye")
-                            .font(.headline)
+                            .font(.fuzeRowTitle)
                             .frame(maxWidth: .infinity, minHeight: 52)
                     }
                     .buttonStyle(.glass)
                     .disabled(busy || (mode == .url ? link.isEmpty : text.isEmpty))
 
-                    if let error { Text(error).font(.caption).foregroundStyle(.red) }
+                    if let error { Text(error).font(.fuzeMeta).foregroundStyle(.red) }
                     if let bundle { previewList(bundle) }
                 }
                 .padding()
@@ -749,8 +749,8 @@ private struct ImportWidgetsView: View {
                         HStack(spacing: 14) {
                             RadioMark(on: selected.contains(widget.id))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(name(widget)).font(.headline)
-                                Text(widget.style.name).font(.caption).foregroundStyle(.secondary)
+                                Text(name(widget)).font(.fuzeRowTitle)
+                                Text(widget.style.name).font(.fuzeMeta).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 0)
                         }
@@ -763,9 +763,9 @@ private struct ImportWidgetsView: View {
         }
         if !toInstall.isEmpty {
             EditorCard {
-                Label("Nainstalují se addony", systemImage: "puzzlepiece.extension").font(.headline)
+                Label("Nainstalují se addony", systemImage: "puzzlepiece.extension").font(.fuzeRowTitle)
                 ForEach(toInstall, id: \.id) { addon in
-                    Text(URL(string: addon.url)?.host() ?? addon.id).font(.subheadline).foregroundStyle(.secondary)
+                    Text(URL(string: addon.url)?.host() ?? addon.id).font(.fuzeSubtitle).foregroundStyle(.secondary)
                 }
             }
         }
@@ -773,7 +773,7 @@ private struct ImportWidgetsView: View {
             Task { await install(bundle) }
         } label: {
             Label("Importovat \(widgetCount(selected.count))", systemImage: "square.and.arrow.down")
-                .font(.headline)
+                .font(.fuzeRowTitle)
                 .frame(maxWidth: .infinity, minHeight: 52)
         }
         .buttonStyle(.glassProminent)
@@ -854,9 +854,9 @@ private struct WidgetTile: View {
             }
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(widgets.title(widget, addons: store.addons)).font(.headline).lineLimit(2)
+                    Text(widgets.title(widget, addons: store.addons)).font(.fuzeRowTitle).lineLimit(2)
                     Text(state.row == nil && isCatalog ? "Addon není dostupný" : widget.style.name)
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.fuzeMeta).foregroundStyle(.secondary)
                 }
                 .padding(14)
             }
@@ -933,14 +933,14 @@ private struct WidgetSettingsView: View {
                         choosingStyle = true
                     } label: {
                         Label("Styl", systemImage: "rectangle.split.2x1")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.fuzeCardTitle)
                             .editorPill(horizontal: 14, vertical: 11)
                     }
                     .buttonStyle(.plain)
                     .accessibilityValue(style.name)
                 }
 
-                Text("Styl: \(style.name)").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
+                Text("Styl: \(style.name)").font(.fuzeMeta).foregroundStyle(.secondary).padding(.horizontal, 6)
 
                 if isCatalog {
                     CatalogPicker(picked: $source)
@@ -1010,7 +1010,7 @@ private struct WidgetSettingsView: View {
             }
         } label: {
             Label("Změnit zdroj", systemImage: "arrow.up.arrow.down")
-                .font(.subheadline.weight(.semibold))
+                .font(.fuzeCardTitle)
                 .editorPill()
         }
         .buttonStyle(.plain)
