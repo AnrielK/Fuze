@@ -571,6 +571,10 @@ final class SCCAccount {
         let episode: Int?
         let title: String?
         let streams: Int
+        /// Plakát (řada) nebo náhled dílu – z překladů, čeština první.
+        let poster: URL?
+        let thumb: URL?
+        let count: Int?
 
         init?(_ json: [String: Any]) {
             guard let id = SCCAccount.objectID(json["_id"]) else { return nil }
@@ -582,6 +586,22 @@ final class SCCAccount {
             title = (i18n.first { $0["lang"] as? String == "cs" } ?? i18n.first)?["title"] as? String
                 ?? labels["title"] as? String
             streams = json["available_streams"].flatMap { ($0 as? [String: Any])?["count"] as? Int } ?? 0
+            let ordered = i18n.sorted { a, b in
+                let rank: (String?) -> Int = { $0 == "cs" ? 0 : $0 == "en" ? 1 : 2 }
+                return rank(a["lang"] as? String) < rank(b["lang"] as? String)
+            }
+            func art(_ keys: [String]) -> URL? {
+                for key in keys {
+                    for entry in ordered {
+                        if let string = (entry["art"] as? [String: Any])?[key] as? String, !string.isEmpty,
+                           let url = URL(string: string) { return url }
+                    }
+                }
+                return nil
+            }
+            poster = art(["poster", "thumb"])
+            thumb = art(["thumb", "fanart", "landscape", "poster"])
+            count = (json["children_count"] as? Int) ?? (labels["episode_count"] as? Int)
         }
     }
 }

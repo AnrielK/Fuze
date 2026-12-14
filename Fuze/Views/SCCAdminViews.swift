@@ -217,6 +217,8 @@ private struct SCCChildrenList: View {
     let showTitle: String
     let level: Level
     var mode: SCCAddStreamsSheet.Mode = .add
+    /// Hlavička seznamu dílů: plakát a počet dílů řady.
+    var header: SCCAccount.Child? = nil
 
     @State private var children: [SCCAccount.Child]?
     @State private var error: String?
@@ -227,60 +229,51 @@ private struct SCCChildrenList: View {
     var body: some View {
         List {
             Group {
-            if let error {
-                Text(error).foregroundStyle(.secondary)
-            } else if let children {
-                if children.isEmpty {
-                    Text(level == .seasons ? "Seriál zatím nemá v databázi žádné řady." : "Řada nemá žádné díly.")
-                        .foregroundStyle(.secondary)
+                if level == .episodes, let header {
+                    HStack(spacing: 14) {
+                        thumb(header.poster, width: 56, ratio: 2 / 3, corner: 8)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title).font(.headline)
+                            Text(countText(children?.count ?? header.count)).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 4)
                 }
-                ForEach(children) { child in
-                    NavigationLink {
-                        if level == .episodes && mode == .edit {
-                            SCCMediaEditView(mediaID: child.id, embedded: true)
-                        } else if level == .seasons {
-                            SCCChildrenList(parentID: child.id, title: seasonName(child), showTitle: showTitle,
-                                            level: .episodes, mode: mode)
-                        } else {
-                            let terms = [showTitle + String(format: " S%02dE%02d", child.season ?? 0, child.episode ?? 0)]
-                            if mode == .saved {
-                                SCCSavedStreamsView(mediaID: child.id, title: "\(title) · \(episodeName(child))", terms: terms)
-                            } else {
-                                SCCStreamSearchView(mediaID: child.id, title: "\(title) · \(episodeName(child))", terms: terms)
+                if let error {
+                    Text(error).foregroundStyle(.secondary)
+                } else if let children {
+                    if children.isEmpty {
+                        Text(level == .seasons ? "Seriál zatím nemá v databázi žádné řady." : "Řada nemá žádné díly.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(children) { child in
+                        // Neviditelný odkaz pod řádkem: bez systémové šipky, vpravo vlastní kulaté tlačítko.
+                        ZStack {
+                            NavigationLink { destination(child) } label: { EmptyView() }.opacity(0)
+                            row(child)
+                        }
+                        .contextMenu {
+                            Button { editing = EditTarget(id: child.id) } label: {
+                                Label(level == .seasons ? "Upravit řadu" : "Upravit díl", systemImage: "pencil")
                             }
                         }
-                    } label: {
-                        HStack {
-                            Text(level == .seasons ? seasonName(child) : episodeName(child)).lineLimit(1)
-                            Spacer()
-                            if level == .episodes && mode == .edit {
-                                Image(systemName: "pencil").foregroundStyle(.secondary)
-                            } else if level == .episodes {
-                                Text(child.streams == 0 ? "bez streamů" : "\(child.streams)")
-                                    .foregroundStyle(child.streams == 0 ? .orange : .secondary)
-                                    .font(.subheadline)
-                            }
+                        .swipeActions(edge: .trailing) {
+                            Button { editing = EditTarget(id: child.id) } label: { Label("Upravit", systemImage: "pencil") }
+                                .tint(.gray)
                         }
                     }
-                    .contextMenu {
-                        Button { editing = EditTarget(id: child.id) } label: {
-                            Label(level == .seasons ? "Upravit řadu" : "Upravit díl", systemImage: "pencil")
-                        }
-                    }
-                    .swipeActions(edge: .trailing) {
-                        Button { editing = EditTarget(id: child.id) } label: { Label("Upravit", systemImage: "pencil") }
-                            .tint(.gray)
-                    }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity)
                 }
-            } else {
-                ProgressView().frame(maxWidth: .infinity)
             }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
         }
-            .listRowBackground(SCCRowBackground())
-        }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .containerBackground(.clear, for: .navigation)
-        .navigationTitle(title)
+        .navigationTitle(level == .episodes ? "\(showTitle), \(title)" : title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // Na seznamu dílů jde upravit i samotná řada.
@@ -298,6 +291,66 @@ private struct SCCChildrenList: View {
             do { children = try await SCCAccount.shared.children(of: parentID) }
             catch { self.error = error.localizedDescription }
         }
+    }
+
+    @ViewBuilder
+    private func destination(_ child: SCCAccount.Child) -> some View {
+        if level == .episodes && mode == .edit {
+            SCCMediaEditView(mediaID: child.id, embedded: true)
+        } else if level == .seasons {
+            SCCChildrenList(parentID: child.id, title: seasonName(child), showTitle: showTitle,
+                            level: .episodes, mode: mode, header: child)
+        } else {
+            let terms = [showTitle + String(format: " S%02dE%02d", child.season ?? 0, child.episode ?? 0)]
+            if mode == .saved {
+                SCCSavedStreamsView(mediaID: child.id, title: "\(title) · \(episodeName(child))", terms: terms)
+            } else {
+                SCCStreamSearchView(mediaID: child.id, title: "\(title) · \(episodeName(child))", terms: terms)
+            }
+        }
+    }
+
+    /// Řádek jako seznam dílů v aplikaci TV: náhled, „DÍL 1“, název a kulaté tlačítko.
+    @ViewBuilder
+    private func row(_ child: SCCAccount.Child) -> some View {
+        HStack(spacing: 14) {
+            if level == .seasons {
+                thumb(child.poster, width: 56, ratio: 2 / 3, corner: 8)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(seasonName(child)).font(.headline)
+                    Text(countText(child.count)).font(.subheadline).foregroundStyle(.secondary)
+                }
+            } else {
+                thumb(child.thumb, width: 128, ratio: 16 / 9, corner: 10)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("DÍL \(child.episode ?? 0)").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Text(child.title ?? String(format: "S%02dE%02d", child.season ?? 0, child.episode ?? 0))
+                        .font(.subheadline.weight(.semibold)).lineLimit(2)
+                    if mode != .edit {
+                        Text(child.streams == 0 ? "bez streamů" : "streamů \(child.streams)")
+                            .font(.caption).foregroundStyle(child.streams == 0 ? .orange : .secondary)
+                    }
+                }
+            }
+            Spacer(minLength: 4)
+            SCCCircleIcon(symbol: level == .episodes && mode == .edit ? "pencil"
+                          : level == .seasons ? "chevron.right"
+                          : mode == .add ? "plus" : "film.stack")
+        }
+        .contentShape(.rect)
+    }
+
+    private func thumb(_ url: URL?, width: CGFloat, ratio: CGFloat, corner: CGFloat) -> some View {
+        Color.clear
+            .frame(width: width, height: width / ratio)
+            .overlay { RemoteImage(url: url, symbol: "tv") }
+            .clipShape(.rect(cornerRadius: corner, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).stroke(.white.opacity(0.15)))
+    }
+
+    private func countText(_ count: Int?) -> String {
+        guard let count else { return " " }
+        return count == 1 ? "1 díl" : count < 5 ? "\(count) díly" : "\(count) dílů"
     }
 
     private func seasonName(_ child: SCCAccount.Child) -> String {

@@ -495,7 +495,14 @@ struct SpotlightCard: View {
                             .aspectRatio(4 / 3, contentMode: .fit)
                             .overlay { RemoteImage(url: art.backdrop ?? art.image) }
                             .overlay {
-                                LinearGradient(colors: [.black.opacity(0.6), .clear, .clear, .black.opacity(0.5)],
+                                LinearGradient(colors: [.black.opacity(0.6), .clear, .clear],
+                                               startPoint: .top, endPoint: .bottom)
+                            }
+                            // Spodek banneru plynule přechází do rozmazaného pozadí (jako karta dílu).
+                            .mask {
+                                LinearGradient(stops: [.init(color: .black, location: 0),
+                                                       .init(color: .black, location: 0.7),
+                                                       .init(color: .clear, location: 1)],
                                                startPoint: .top, endPoint: .bottom)
                             }
                             .overlay(alignment: .topLeading) {
@@ -532,13 +539,21 @@ struct SpotlightCard: View {
                 .contentMargins(16, for: .scrollContent)
             }
             .background {
+                // Stejný obrázek přes celou kartu, rozmazaný: pod banner plynule navazuje matné sklo.
                 ArtLoader(preview: first.preview) { art in
-                    RemoteImage(url: art.backdrop ?? art.image)
-                        .blur(radius: 40)
-                        .overlay(Color.black.opacity(0.45))
+                    GeometryReader { proxy in
+                        RemoteImage(url: art.backdrop ?? art.image)
+                            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                            .blur(radius: 28)
+                            .overlay(Color.black.opacity(0.3))
+                            .overlay {
+                                LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .center, endPoint: .bottom)
+                            }
+                    }
                 }
             }
-            .clipShape(.rect(cornerRadius: PosterStyle.shared.scaled(24)))
+            .overlay { PosterDepthOverlay(corner: PosterStyle.shared.scaled(24)) }
+            .clipShape(.rect(cornerRadius: PosterStyle.shared.scaled(24), style: .continuous))
             .padding(.horizontal)
         }
     }
