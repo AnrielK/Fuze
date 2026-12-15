@@ -451,5 +451,39 @@ check(GenderAgreement.apply("Plivla jsi na něj, když jsi ji přivedla na tuto 
 check(GenderAgreement.apply("Než jsi přišel do Sparty, byl jsem duch.", speaker: .female, addressee: .male),
       "Než jsi přišel do Sparty, byla jsem duch.", "obě osoby v jedné větě")
 
+// MARK: Další díly řady (EpisodeMatcher)
+
+do {
+    let source = EpisodeMatcher.signature("The.Office.S02E03.Office.Olympics.1080p.WEB-DL.DDP5.1.H264.CZ-GRUPA.mkv")!
+    check(source.season, 2, "řada z S02E03")
+    check(source.episode, 3, "díl z S02E03")
+    check(source.prefix, ["the", "office"], "název seriálu před označením")
+    check(source.resolution, "1080p", "rozlišení")
+    check(source.group, "grupa", "skupina za pomlčkou")
+    check(EpisodeMatcher.searchQuery(source, episode: 4), "the office S02E04", "dotaz pro další díl")
+    check(EpisodeMatcher.format(source.style, season: 2, episode: 10), "S02E10", "stejný zápis")
+    check(EpisodeMatcher.score("The.Office.S02E04.The.Fire.1080p.WEB-DL.DDP5.1.H264.CZ-GRUPA.mkv", source: source, episode: 4) != nil,
+          true, "stejné vydání, jiný název dílu")
+    check(EpisodeMatcher.score("The.Office.S02E04.The.Fire.720p.WEB-DL.DDP5.1.H264.CZ-GRUPA.mkv", source: source, episode: 4),
+          nil, "jiné rozlišení")
+    check(EpisodeMatcher.score("The.Office.S02E04.The.Fire.1080p.WEB-DL.DDP5.1.H264.CZ-JINA.mkv", source: source, episode: 4),
+          nil, "jiná skupina")
+    check(EpisodeMatcher.score("The.Office.S02E05.1080p.WEB-DL.DDP5.1.H264.CZ-GRUPA.mkv", source: source, episode: 4),
+          nil, "jiný díl")
+    check(EpisodeMatcher.score("The.Office.US.S02E04.1080p.WEB-DL.DDP5.1.H264.CZ-GRUPA.mkv", source: source, episode: 4),
+          nil, "jiný seriál")
+    check(EpisodeMatcher.score("The.Office.S02E04.1080p.WEB-DL.DDP5.1.H264.CZ-GRUPA.avi", source: source, episode: 4),
+          nil, "jiná přípona")
+
+    let cross = EpisodeMatcher.signature("Přátelé 1x05 CZ dabing.avi")!
+    check([cross.season, cross.episode], [1, 5], "zápis 1x05")
+    check(EpisodeMatcher.searchQuery(cross, episode: 6), "pratele 1x06", "dotaz se zápisem 1x06 bez diakritiky")
+    check(EpisodeMatcher.score("Pratele 1x06 CZ dabing.avi", source: cross, episode: 6) != nil, true, "diakritika nevadí")
+    check(EpisodeMatcher.signature("Film.2019.1920x1080.mkv") == nil, true, "rozlišení 1920x1080 není díl")
+    check(EpisodeMatcher.signature("Serial s1.e3 titulky.mkv")?.episode, 3, "zápis s1.e3")
+    check(EpisodeMatcher.sizeFits(900, source: 1000), true, "podobná velikost")
+    check(EpisodeMatcher.sizeFits(100, source: 1000), false, "výrazně menší soubor")
+}
+
 print(failures == 0 ? "✓ všech \(passed) testů prošlo" : "✗ \(failures) selhalo, \(passed) prošlo")
 exit(failures == 0 ? 0 : 1)

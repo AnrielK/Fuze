@@ -748,6 +748,10 @@ struct SCCStreamReviewView: View {
     @State private var saving = false
     @State private var saved: Int?
     @State private var error: String?
+    /// Díl seriálu a uložené soubory mají v názvu označení dílu → jde doplnit další díly řady.
+    @State private var isEpisode = false
+    @State private var savedFiles: [SCCAccount.FileResult] = []
+    @State private var filling = false
 
     private var local: Bool { provider == .hellspy }
 
@@ -790,9 +794,29 @@ struct SCCStreamReviewView: View {
                 .buttonStyle(.plain)
                 .disabled(selected.isEmpty || saving)
                 .padding()
+            } else if saved != nil, isEpisode, !savedFiles.isEmpty {
+                Button {
+                    filling = true
+                } label: {
+                    Label("Doplnit stejné vydání do dalších dílů řady", systemImage: "rectangle.stack.badge.plus")
+                        .font(.fuzeCardTitle)
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(.white, in: .rect(cornerRadius: 13))
+                }
+                .buttonStyle(.plain)
+                .padding()
             }
         }
+        .navigationDestination(isPresented: $filling) {
+            SCCSeasonFillView(provider: provider, mediaID: mediaID, title: title, sources: savedFiles)
+        }
         .task { if candidates.isEmpty && !running { await run() } }
+        .task {
+            guard files.contains(where: { EpisodeMatcher.token(in: $0.name) != nil }) else { return }
+            let context = try? await SCCAccount.shared.episodeContext(mediaID)
+            isEpisode = context != nil
+        }
     }
 
     private func toggle(_ candidate: Candidate) {
@@ -932,6 +956,7 @@ struct SCCStreamReviewView: View {
                 count = try await SCCAccount.shared.commit(provider, runID: runID, idents: Array(selected))
             }
             saved = count
+            savedFiles = files.filter { selected.contains($0.id) && EpisodeMatcher.token(in: $0.name) != nil }
             phase = count == 1 ? "Uložen 1 stream." : "Uloženo \(count) streamů."
             onSaved()
             CatalogCache.clear()
@@ -939,6 +964,298 @@ struct SCCStreamReviewView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+/// Doplnění stejného vydání do dalších dílů řady: podle názvu právě uloženého souboru
+/// (`…S01E03…`) najde soubory ostatních dílů (`…S01E04…`) se stejným názvem seriálu,
+/// rozlišením, skupinou a vydáním, nechá je analyzovat (server ověří i délku a jazyky
+/// proti dílu) a vybrané uloží. Nic se neuloží bez potvrzení.
+struct SCCSeasonFillView: View {
+    @Environment(AddonStore.self) private var store
+    let provider: SCCAccount.Provider
+    /// Díl, ke kterému se streamy právě uložily.
+    let mediaID: String
+    let title: String
+    /// Uložené soubory (vzor vydání).
+    let sources: [SCCAccount.FileResult]
+
+    enum Status { case waiting, searching, notFound, analyzing, ready, nothing, failed, saved }
+
+    struct Row: Identifiable {
+        let id: String              // media ID dílu
+        let episode: Int
+        let title: String?
+        var status: Status = .waiting
+        var files: [SCCAccount.FileResult] = []
+        var ready: [String] = []    // identy k uložení
+        var include = true
+        var runID: String?
+        var infos: [String: [String: Any]] = [:]   // Hellspy: výsledek analýzy v telefonu
+        var note: String?
+    }
+
+    @State private var rows: [Row] = []
+    @State private var phase = "Načítám díly řady…"
+    @State private var running = false
+    @State private var finished = false
+    @State private var saving = false
+    @State private var savedCount: Int?
+    @State private var error: String?
+
+    private var local: Bool { provider == .hellspy }
+    private var toSave: [Row] { rows.filter { $0.status == .ready && $0.include } }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    if running { ProgressView() }
+                    else if savedCount != nil { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                    else if error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                    Text(error ?? phase).font(.fuzeSubtitle)
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 4)
+                ForEach(rows) { row in
+                    Button { toggle(row) } label: { card(row) }
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.bottom, 90)
+        }
+        .containerBackground(.clear, for: .navigation)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            if finished, savedCount == nil, rows.contains(where: { $0.status == .ready }) {
+                Button {
+                    Task { await save() }
+                } label: {
+                    HStack {
+                        if saving { ProgressView().tint(.black) }
+                        Text(toSave.isEmpty ? "Nic není vybráno" : "Uložit do \(toSave.count) dílů")
+                    }
+                    .font(.fuzeCardTitle)
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(.white, in: .rect(cornerRadius: 13))
+                }
+                .buttonStyle(.plain)
+                .disabled(toSave.isEmpty || saving)
+                .padding()
+            }
+        }
+        .task { if rows.isEmpty && !running { await run() } }
+    }
+
+    private func toggle(_ row: Row) {
+        guard row.status == .ready, savedCount == nil, let index = rows.firstIndex(where: { $0.id == row.id }) else { return }
+        rows[index].include.toggle()
+    }
+
+    private func card(_ row: Row) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Díl \(row.episode)" + (row.title.map { " · \($0)" } ?? ""))
+                    .font(.fuzeCardTitle)
+                    .lineLimit(1)
+                Text(row.note ?? Self.text(row.status))
+                    .font(.fuzeMeta)
+                    .foregroundStyle(row.status == .failed ? Color.red : Color.secondary)
+                    .lineLimit(3)
+            }
+            Spacer(minLength: 0)
+            Group {
+                switch row.status {
+                case .waiting:
+                    SCCCircleIcon(symbol: "clock")
+                case .searching, .analyzing:
+                    ProgressView().frame(width: 40, height: 40)
+                case .ready:
+                    SCCCircleIcon(symbol: row.include ? "checkmark" : "plus", selected: row.include)
+                case .saved:
+                    SCCCircleIcon(symbol: "checkmark", tint: .green)
+                case .nothing, .notFound:
+                    SCCCircleIcon(symbol: "minus")
+                case .failed:
+                    SCCCircleIcon(symbol: "xmark", tint: .red)
+                }
+            }
+        }
+        .padding(12)
+        .background(.white.opacity(row.status == .ready && row.include ? 0.12 : 0.05), in: .rect(cornerRadius: 13))
+        .opacity(row.status == .notFound || row.status == .nothing ? 0.6 : 1)
+    }
+
+    private static func text(_ status: Status) -> String {
+        switch status {
+        case .waiting: "Čeká…"
+        case .searching: "Hledám…"
+        case .notFound: "Stejné vydání nenalezeno."
+        case .analyzing: "Analyzuji…"
+        case .ready: "Připraveno k uložení."
+        case .nothing: "Nic k uložení."
+        case .failed: "Chyba."
+        case .saved: "Uloženo."
+        }
+    }
+
+    // MARK: Hledání a analýza
+
+    private func run() async {
+        running = true
+        defer { running = false; finished = true }
+        let patterns = sources.compactMap { file in EpisodeMatcher.signature(file.name).map { (file, $0) } }
+        guard !patterns.isEmpty else {
+            error = "Z názvu souboru nejde poznat číslo dílu (např. S01E03)."
+            return
+        }
+        do {
+            guard let context = try await SCCAccount.shared.episodeContext(mediaID) else {
+                error = "Titul není díl seriálu."
+                return
+            }
+            let episodes = try await SCCAccount.shared.children(of: context.seasonID)
+                .filter { $0.id != mediaID && $0.episode != nil }
+                .sorted { ($0.episode ?? 0) < ($1.episode ?? 0) }
+            rows = episodes.map { Row(id: $0.id, episode: $0.episode ?? 0, title: $0.title) }
+            guard !rows.isEmpty else {
+                phase = "Řada nemá další díly."
+                return
+            }
+            if !local { try await SCCAccount.shared.prepare(provider) }
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
+            return
+        }
+
+        for index in rows.indices {
+            guard !Task.isCancelled else { return }
+            phase = "Díl \(rows[index].episode) – \(index + 1). z \(rows.count)…"
+            await process(index, patterns: patterns)
+        }
+        let ready = rows.filter { $0.status == .ready }.count
+        if error == nil {
+            phase = ready == 0 ? "Pro další díly se nic nenašlo." : "Hotovo – připraveno \(ready) dílů. Vyber, co uložit."
+        }
+    }
+
+    private func process(_ index: Int, patterns: [(SCCAccount.FileResult, EpisodeMatcher.Signature)]) async {
+        let episode = rows[index].episode
+        rows[index].status = .searching
+        do {
+            let saved = await SCCAccount.shared.savedIdents(provider, mediaID: rows[index].id)
+            var matched: [SCCAccount.FileResult] = []
+            var alreadySaved = false
+            for (source, signature) in patterns {
+                let query = EpisodeMatcher.searchQuery(signature, episode: episode, fallbackTitle: title)
+                let results = local
+                    ? try await HellspySearch.search([query], filterBy: nil)
+                    : try await SCCAccount.shared.search(provider, query: query)
+                let best = results
+                    .filter { EpisodeMatcher.sizeFits($0.size, source: source.size) }
+                    .compactMap { file in EpisodeMatcher.score(file.name, source: signature, episode: episode).map { (file, $0) } }
+                    .max { $0.1 < $1.1 }?.0
+                guard let best else { continue }
+                if saved.contains(best.id) { alreadySaved = true; continue }
+                if !matched.contains(best) { matched.append(best) }
+            }
+            rows[index].files = matched
+            guard !matched.isEmpty else {
+                rows[index].status = alreadySaved ? .nothing : .notFound
+                if alreadySaved { rows[index].note = "Stejné vydání už je uložené." }
+                return
+            }
+            rows[index].status = .analyzing
+            rows[index].note = matched.map(\.name).joined(separator: "\n")
+            if local { try await analyzeLocal(index) } else { try await analyzeServer(index) }
+        } catch {
+            guard !Task.isCancelled else { return }
+            rows[index].status = .failed
+            rows[index].note = error.localizedDescription
+        }
+    }
+
+    private func analyzeServer(_ index: Int) async throws {
+        let files = rows[index].files
+        var reasons: [String] = []
+        for try await event in SCCAccount.shared.analyze(provider, mediaID: rows[index].id, files: files) {
+            let raw = event.raw
+            switch event.step {
+            case "result":
+                guard let ident = raw["ident"] as? String else { break }
+                if raw["status"] as? String == "would_add" {
+                    rows[index].ready.append(ident)
+                } else if let reason = raw["reason"] as? String {
+                    reasons.append(reason)
+                }
+            case "done":
+                rows[index].runID = raw["run_id"] as? String
+            case "error":
+                throw SCCAccount.Failure(message: event.message ?? "Analýza selhala.")
+            default:
+                break
+            }
+        }
+        finish(index, reasons: reasons)
+    }
+
+    private func analyzeLocal(_ index: Int) async throws {
+        var reasons: [String] = []
+        for file in rows[index].files {
+            do {
+                rows[index].infos[file.id] = try await SCCAccount.shared.analyzeHead(of: file)
+                rows[index].ready.append(file.id)
+            } catch {
+                reasons.append(error.localizedDescription)
+            }
+        }
+        finish(index, reasons: reasons)
+    }
+
+    private func finish(_ index: Int, reasons: [String]) {
+        let names = rows[index].files.filter { rows[index].ready.contains($0.id) }.map(\.name)
+        if rows[index].ready.isEmpty {
+            rows[index].status = .nothing
+            rows[index].note = reasons.first.map { "Neprošlo kontrolou: \($0)" } ?? "Nic k uložení."
+        } else {
+            rows[index].status = .ready
+            rows[index].note = names.joined(separator: "\n")
+        }
+    }
+
+    // MARK: Uložení
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        var total = 0
+        for index in rows.indices where rows[index].status == .ready && rows[index].include {
+            do {
+                if local {
+                    for file in rows[index].files where rows[index].ready.contains(file.id) {
+                        guard let info = rows[index].infos[file.id] else { continue }
+                        try await SCCAccount.shared.addStream(provider, mediaID: rows[index].id, file: file, fileInfo: info)
+                        total += 1
+                    }
+                } else {
+                    guard let runID = rows[index].runID else {
+                        throw SCCAccount.Failure(message: "Výsledky analýzy vypršely, spusť ji znovu.")
+                    }
+                    total += try await SCCAccount.shared.commit(provider, runID: runID, idents: rows[index].ready)
+                }
+                rows[index].status = .saved
+            } catch {
+                rows[index].status = .failed
+                rows[index].note = error.localizedDescription
+            }
+        }
+        savedCount = total
+        phase = total == 1 ? "Uložen 1 stream." : "Uloženo \(total) streamů."
+        CatalogCache.clear()
+        Task { await store.reload() }
     }
 }
 
