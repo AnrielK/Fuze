@@ -20,6 +20,10 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<!-- Výjimka z ATS zůstává záměrně: doplňky, titulky a streamy (AVPlayer i URLSession)
+	     často chodí přes http a cizí servery nejdou vyjmenovat. Citlivé věci se přes http
+	     neposílají: přihlášení ke Stream Cinema jen přes https (SCCAdmin.sccAddonURL),
+	     u adres doplňků a WebDAV appka na http upozorní. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

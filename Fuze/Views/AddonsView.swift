@@ -35,6 +35,11 @@ struct AddonsView: View {
                         .disabled(adding || input.isEmpty)
                 }
                 if let error { Text(error).font(.fuzeMeta).foregroundStyle(.red) }
+                if input.lowercased().hasPrefix("http://") {
+                    // Adresa doplňku často nese osobní klíč (Stream Cinema: přihlášení k Webshare).
+                    Text("Přes http jde adresa i s klíčem nezašifrovaně. Stream Cinema přes http nepůjde použít pro přihlášení k databázi.")
+                        .font(.fuzeMeta).foregroundStyle(.orange)
+                }
             } footer: {
                 Text("Vlož adresu manifestu doplňku, třeba Stream Cinema. Doplňky dodávají katalogy, informace o titulech a zdroje k přehrání.")
             }
