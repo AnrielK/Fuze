@@ -562,6 +562,15 @@ final class SCCAccount {
         try await send("/admin/api/media/\(id)")
     }
 
+    /// Řada a číslo dílu (nil = titul není díl). Pro doplnění dalších dílů řady.
+    func episodeContext(_ id: String) async throws -> (seasonID: String, season: Int?, episode: Int?)? {
+        let json = try await media(id)
+        let doc = json["media"] as? [String: Any] ?? json
+        let labels = doc["info_labels"] as? [String: Any] ?? [:]
+        guard labels["mediatype"] as? String == "episode", let parent = Self.objectID(doc["parent_id"]) else { return nil }
+        return (parent, labels["season"] as? Int, labels["episode"] as? Int)
+    }
+
     /// Úprava libovolných polí (kromě chráněných) – `PATCH /admin/api/media/{id}/full`.
     func updateMedia(_ id: String, set: [String: Any], unset: [String] = []) async throws {
         var body: [String: Any] = ["set": set]
