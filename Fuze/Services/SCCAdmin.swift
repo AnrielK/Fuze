@@ -35,25 +35,67 @@ final class SCCAccount {
     private static let userKey = "sccAdminUser"
     private static let accessKey = "sccAdminAccess"
     private static let refreshKey = "sccAdminRefresh"
+    /// Server, na který se uživatel přihlásil. Heslo, JWT i klíč doplňku jdou jen sem –
+    /// pozdější instalace jiného doplňku přihlášení nikam nepřesměruje.
+    private static let serverKey = "sccAdminServer"
 
-    /// Adresa scc-api: vždy server nainstalovaného doplňku Stream Cinema.
-    var server: String? { Self.serverFromAddons(AddonStore.loadURLs()) }
+    /// ID manifestu doplňku Stream Cinema (scc-api `api/stremio.py`).
+    static let manifestID = "cz.streamcinema.addon"
+
+    /// Adresa scc-api: po přihlášení pevně ta, kam se uživatel přihlásil,
+    /// jinak server nainstalovaného doplňku Stream Cinema.
+    var server: String? {
+        if isSignedIn, let pinned = UserDefaults.standard.string(forKey: Self.serverKey) { return pinned }
+        return Self.serverFromAddons(AddonStore.loadURLs())
+    }
 
     private init() {
         if let data = UserDefaults.standard.data(forKey: Self.userKey),
            Keychain.read(Self.accessKey) != nil {
             user = try? JSONDecoder().decode(User.self, from: data)
         }
+        // Přihlášení ze starší verze (bez uloženého serveru): připnout současný.
+        if user != nil, UserDefaults.standard.string(forKey: Self.serverKey) == nil,
+           let current = Self.serverFromAddons(AddonStore.loadURLs()) {
+            UserDefaults.standard.set(current, forKey: Self.serverKey)
+        }
+    }
+
+    /// Adresa nainstalovaného doplňku Stream Cinema. Bere se jen doplněk s manifestem
+    /// Stream Cinema a přes https (http jen na místní síti) – cizí doplněk s `/stremio/`
+    /// v adrese tak nedostane heslo ani klíč s přihlášením k Webshare.
+    static func sccAddonURL(_ urls: [String]) -> String? {
+        urls.first { url in
+            guard url.contains("/stremio/"), let components = URLComponents(string: url),
+                  let scheme = components.scheme?.lowercased(), let host = components.host,
+                  scheme == "https" || (scheme == "http" && isLocalHost(host)) else { return false }
+            return AddonStore.cachedManifest(url)?.id == manifestID
+        }
     }
 
     /// Server z nainstalovaného doplňku (`…/stremio/<klíč>/manifest.json`).
     static func serverFromAddons(_ urls: [String]) -> String? {
-        for url in urls {
-            guard url.contains("/stremio/"), let components = URLComponents(string: url),
-                  let scheme = components.scheme, let host = components.host else { continue }
-            return "\(scheme)://\(host)" + (components.port.map { ":\($0)" } ?? "")
-        }
-        return nil
+        guard let url = sccAddonURL(urls), let components = URLComponents(string: url),
+              let scheme = components.scheme, let host = components.host else { return nil }
+        return "\(scheme)://\(host)" + (components.port.map { ":\($0)" } ?? "")
+    }
+
+    /// Stejný původ (schéma, host, port)?
+    static func sameOrigin(_ a: String, _ b: String) -> Bool {
+        guard let x = URLComponents(string: a), let y = URLComponents(string: b) else { return false }
+        return x.scheme?.lowercased() == y.scheme?.lowercased()
+            && x.host?.lowercased() == y.host?.lowercased()
+            && (x.port ?? -1) == (y.port ?? -1)
+    }
+
+    /// localhost, .local nebo privátní IPv4 (vývoj na místní síti).
+    static func isLocalHost(_ host: String) -> Bool {
+        let h = host.lowercased()
+        if h == "localhost" || h.hasSuffix(".local") { return true }
+        let parts = h.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 4 else { return false }
+        return parts[0] == 10 || parts[0] == 127 || (parts[0] == 192 && parts[1] == 168)
+            || (parts[0] == 172 && (16...31).contains(parts[1]))
     }
 
     private var baseURL: URL? {
@@ -93,6 +135,9 @@ final class SCCAccount {
         _ = Keychain.write(Data(access.utf8), for: Self.accessKey)
         _ = Keychain.write(Data(refresh.utf8), for: Self.refreshKey)
         UserDefaults.standard.set(data, forKey: Self.userKey)
+        if let server = baseURL?.absoluteString, UserDefaults.standard.string(forKey: Self.serverKey) == nil {
+            UserDefaults.standard.set(server, forKey: Self.serverKey)
+        }
         self.user = user
     }
 
@@ -100,6 +145,7 @@ final class SCCAccount {
         Keychain.delete(Self.accessKey)
         Keychain.delete(Self.refreshKey)
         UserDefaults.standard.removeObject(forKey: Self.userKey)
+        UserDefaults.standard.removeObject(forKey: Self.serverKey)
         user = nil
     }
 
@@ -277,13 +323,13 @@ final class SCCAccount {
     // MARK: Streamy
 
     /// Klíč z adresy doplňku Stream Cinema (`…/stremio/<klíč>/manifest.json`), nese přihlášení k Webshare.
-    static func addonKey(_ urls: [String]) -> String? {
-        for url in urls {
-            guard let range = url.range(of: "/stremio/") else { continue }
-            let key = url[range.upperBound...].prefix { $0 != "/" }
-            if !key.isEmpty { return String(key) }
-        }
-        return nil
+    /// Jen z doplňku Stream Cinema (viz `sccAddonURL`) a jen když vede na server,
+    /// kam je uživatel přihlášený (`server`) – klíč nese přihlášení k Webshare.
+    static func addonKey(_ urls: [String], server: String? = nil) -> String? {
+        guard let url = sccAddonURL(urls), let range = url.range(of: "/stremio/") else { return nil }
+        if let server, !sameOrigin(url, server) { return nil }
+        let key = url[range.upperBound...].prefix { $0 != "/" }
+        return key.isEmpty ? nil : String(key)
     }
 
     enum Provider: String, CaseIterable, Identifiable {
@@ -333,7 +379,7 @@ final class SCCAccount {
     func prepare(_ provider: Provider) async throws {
         let status = try await send("/admin/api/\(provider.rawValue)/status")
         if status["ready"] as? Bool == true || provider == .hellspy { return }
-        guard let key = Self.addonKey(AddonStore.loadURLs()) else {
+        guard let key = Self.addonKey(AddonStore.loadURLs(), server: server) else {
             throw Failure(message: "Doplněk Stream Cinema nemá přihlášení k \(provider.title).")
         }
         do {

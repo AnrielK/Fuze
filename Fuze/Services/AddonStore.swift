@@ -42,7 +42,13 @@ final class AddonStore {
         }
     }
 
-    private static func cacheFile(_ base: String) -> URL {
+    /// Uložený manifest addonu (bez sítě; nil = addon ještě nebyl načten).
+    nonisolated static func cachedManifest(_ base: String) -> Manifest? {
+        guard let data = try? Data(contentsOf: cacheFile(base)) else { return nil }
+        return try? JSONDecoder().decode(Manifest.self, from: data)
+    }
+
+    private nonisolated static func cacheFile(_ base: String) -> URL {
         // Adresa může obsahovat token, v názvu souboru je proto jen její otisk.
         let hash = SHA256.hash(data: Data(base.utf8)).map { String(format: "%02x", $0) }.joined()
         return URL.cachesDirectory.appending(path: "manifest-\(hash).json")

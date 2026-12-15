@@ -498,7 +498,7 @@ private struct ConfigWebView: UIViewRepresentable {
                   let text = body["url"] as? String, let url = AddonConfigPage.installURL(text) else { return }
             let webView = message.webView
             Task {
-                let error = await parent.onInstall(url)
+                let error = await guardedInstall(url, from: webView)
                 let escaped = (error ?? "").replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
                 // Bez čekání na výsledek: asynchronní varianta padá, když skript vrátí undefined.
                 webView?.evaluateJavaScript("window.fuzeInstalled('\(id)', \(error == nil ? "null" : "'\(escaped)'"))",
@@ -506,10 +506,38 @@ private struct ConfigWebView: UIViewRepresentable {
             }
         }
 
+        /// Instalace bez dotazu jen pro doplněk na stejném serveru jako stránka nastavení.
+        /// Jiný server (stránka může odkázat kamkoli, i bez kliknutí) potvrdí uživatel –
+        /// cizí doplněk by jinak mohl nahradit nainstalovaný nebo se tvářit jako Stream Cinema.
+        private func guardedInstall(_ url: URL, from webView: WKWebView?) async -> String? {
+            let pageHost = parent.url.host()?.lowercased()
+            let host = url.host()?.lowercased()
+            if let host, host == pageHost { return await parent.onInstall(url) }
+            guard await confirm(host: host ?? url.absoluteString, from: webView) else {
+                return "Instalace zrušena"
+            }
+            return await parent.onInstall(url)
+        }
+
+        private func confirm(host: String, from webView: WKWebView?) async -> Bool {
+            guard var top = webView?.window?.rootViewController else { return false }
+            while let presented = top.presentedViewController { top = presented }
+            let presenter = top
+            return await withCheckedContinuation { continuation in
+                let alert = UIAlertController(
+                    title: "Instalovat doplněk z jiného serveru?",
+                    message: "Stránka nastavení chce nainstalovat doplněk ze serveru \(host). Pokračuj, jen pokud mu věříš.",
+                    preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "Zrušit", style: .cancel) { _ in continuation.resume(returning: false) })
+                alert.addAction(UIAlertAction(title: "Instalovat", style: .default) { _ in continuation.resume(returning: true) })
+                presenter.present(alert, animated: true)
+            }
+        }
+
         /// Instalace zachycená z odkazu (ne z tlačítka): výsledek jako zpráva nad stránkou.
-        private func installFromLink(_ url: URL) {
+        private func installFromLink(_ url: URL, from webView: WKWebView?) {
             Task {
-                let error = await parent.onInstall(url)
+                let error = await guardedInstall(url, from: webView)
                 parent.notify(error.map { "Chyba: \($0)" } ?? "Doplněk nainstalován")
             }
         }
@@ -518,7 +546,7 @@ private struct ConfigWebView: UIViewRepresentable {
             guard let target = action.request.url, let install = AddonConfigPage.installURL(target.absoluteString) else {
                 return .allow
             }
-            installFromLink(install)
+            installFromLink(install, from: webView)
             return .cancel
         }
 
@@ -527,7 +555,7 @@ private struct ConfigWebView: UIViewRepresentable {
                      for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             if let target = action.request.url {
                 if let install = AddonConfigPage.installURL(target.absoluteString) {
-                    installFromLink(install)
+                    installFromLink(install, from: webView)
                 } else {
                     webView.load(action.request)
                 }

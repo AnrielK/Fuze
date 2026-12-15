@@ -13,7 +13,7 @@ struct SCCAccountView: View {
         Form {
             if account.server == nil {
                 Section {
-                    Label("Nejdřív nainstaluj doplněk Stream Cinema v Nastavení → Doplňky. Přihlášení jde na jeho server.",
+                    Label("Nejdřív nainstaluj doplněk Stream Cinema (přes https) v Nastavení → Doplňky. Přihlášení jde na jeho server.",
                           systemImage: "puzzlepiece.extension")
                         .foregroundStyle(.secondary)
                 }
@@ -21,6 +21,9 @@ struct SCCAccountView: View {
                 Section {
                     LabeledContent("Uživatel", value: user.username)
                     LabeledContent("Role", value: user.role.title)
+                    if let host = account.server.flatMap({ URL(string: $0)?.host() }) {
+                        LabeledContent("Server", value: host)
+                    }
                     Button("Odhlásit", role: .destructive) {
                         Task { await account.signOut() }
                     }
@@ -52,6 +55,9 @@ struct SCCAccountView: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         if let error { Text(error).foregroundStyle(.red) }
+                        if let host = account.server.flatMap({ URL(string: $0)?.host() }) {
+                            Text("Přihlášení jde na server \(host).")
+                        }
                         Button(registering ? "Už mám účet" : "Nemám účet – vytvořit") { registering.toggle() }
                             .font(.footnote)
                     }
